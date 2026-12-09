@@ -15,6 +15,7 @@ local UIManager = require("ui/uimanager")
 local WidgetContainer = require("ui/widget/container/widgetcontainer")
 local logger = require("logger")
 local _ = require("gettext")
+local T = require("ffi/util").template
 
 local logic = require("deskclock_logic")
 local sleeper = require("deskclock_sleeper")
@@ -43,6 +44,9 @@ local DEFAULTS = {
     show_date = false,        -- small date line under the time
     classic_stacked = false,  -- Classic face: hours over minutes instead of one line
     battery_log = true,       -- append a battery line to BATTERY_LOG every 10 min
+    charge_limit = false,     -- pause charging at charge_stop %, resume at charge_resume % (Kindle)
+    charge_stop = 80,
+    charge_resume = 40,
 }
 
 local function settings()
@@ -160,11 +164,20 @@ function Ctl:start()
     -- its timeout counted in *awake* seconds (monotonic time stops in sleep).
     PluginShare.pause_auto_suspend = true
 
+    self.chg_paused, self.chg_relatch, self.chg_plan, self.chg_qi_check = false, false, nil, false
+    self.chg_ok = IS_KINDLE and s.charge_limit and sleeper.charge_switch_supported() or false
     if IS_KINDLE then
         sleeper.restore_leftovers()   -- an earlier crashed run, if any
-        saved.pss = sleeper.prevent_screensaver() or 0
+        -- nil if lipc didn't answer (twice): then exit leaves it alone.
+        saved.pss = sleeper.prevent_screensaver() or sleeper.prevent_screensaver()
         if s.wifi_off then saved.wifi = sleeper.wifi_enabled() end
         sleeper.save_state(saved)     -- before changing anything
+        local okp, pid = pcall(function()
+            local ffi = require("ffi")
+            pcall(ffi.cdef, "int getpid(void);")
+            return ffi.C.getpid()
+        end)
+        sleeper.start_watchdog(okp and tonumber(pid) or nil)
         -- Same as the KeepAlive plugin: stop powerd's screensaver timeout, and
         -- tell AutoSuspend not to reset powerd's t1 timer (crashes otherwise).
         sleeper.set_prevent_screensaver(1)
@@ -178,6 +191,12 @@ function Ctl:start()
     local powerd = Device:getPowerDevice()
     if s.frontlight_off and Device:hasFrontlight() and powerd:isFrontlightOn() then
         saved.frontlight_was_on = true
+        if IS_KINDLE then
+            -- the user's level, so a crash restore isn't "level 1"
+            local okl, lvl = pcall(powerd.frontlightIntensity, powerd)
+            saved.fl = okl and tonumber(lvl) and lvl > 0 and lvl or 1
+            sleeper.save_state(saved)
+        end
         powerd:turnOffFrontlight()
     end
 
@@ -187,34 +206,64 @@ function Ctl:start()
     self.stats = new_stats(now)
     self:logBattery("start", now)
     self.next_log = math.floor(now / LOG_EVERY) * LOG_EVERY + LOG_EVERY
-    logger.info("deskclock: started")
+    logger.info("deskclock: started, touch irqs", IS_KINDLE and sleeper.touch_irqs() or "-")
     UIManager:nextTick(self.tick_fn)
 end
 
 function Ctl:stop()
     if not self.active then return end
     self.active = false
-    UIManager:unschedule(self.tick_fn)
-    UIManager:unschedule(self.sleep_fn)
-    UIManager:unschedule(self.retry_fn)
+    -- Each undo step runs on its own (pcall): one failing step must never
+    -- leave the others (Wi-Fi, screensaver, alarm, paused apps) undone.
+    local function try(what, fn)
+        local ok, err = pcall(fn)
+        if not ok then logger.err("deskclock: restore step failed:", what, err) end
+    end
+    try("unschedule", function()
+        UIManager:unschedule(self.tick_fn)
+        UIManager:unschedule(self.sleep_fn)
+        UIManager:unschedule(self.retry_fn)
+    end)
     local saved = self.saved or {}
     if IS_KINDLE then
-        sleeper.clear_alarm()
-        sleeper.resume_paused()
+        try("alarm", function()                       -- no RTC self-wake after exit
+            sleeper.clear_alarm()
+            if sleeper.alarm_armed() then
+                sleeper.clear_alarm()
+                logger.warn("deskclock: wake alarm needed a second clear; armed now:", sleeper.alarm_armed())
+            end
+        end)
+        try("apps", sleeper.resume_paused)
         self.paused_apps = false
-        if saved.wifi == 1 then sleeper.set_wifi(true) end
-        sleeper.set_prevent_screensaver(saved.pss or 0)
-        sleeper.clear_state()
+        try("wifi", function() if saved.wifi == 1 then sleeper.set_wifi(true) end end)
+        try("screensaver", function()
+            local want = saved.pss
+            if want == nil then return end           -- unknown at start: leave as is
+            sleeper.set_prevent_screensaver(want)
+            if sleeper.prevent_screensaver() ~= want then sleeper.set_prevent_screensaver(want) end
+        end)
+        try("charging", function()
+            local plan = self.chg_plan or saved
+            if plan.chg == 1 or plan.wpc == 1 then sleeper.resume_charging(plan) end
+            self.chg_paused, self.chg_plan = false, nil
+        end)
+        try("state", sleeper.clear_state)
+        -- Last: it exits by itself once the state file is gone.
+        try("watchdog", sleeper.stop_watchdog)
     end
-    PluginShare.keepalive = saved.keepalive
-    PluginShare.pause_auto_suspend = saved.pause_auto_suspend
-    if saved.frontlight_was_on then Device:getPowerDevice():turnOnFrontlight() end
-    self:logBattery("stop", self:now())
-    if self.s then self:saveTimer() end
+    try("keepalive", function()
+        PluginShare.keepalive = saved.keepalive
+        PluginShare.pause_auto_suspend = saved.pause_auto_suspend
+    end)
+    try("frontlight", function()
+        if saved.frontlight_was_on then Device:getPowerDevice():turnOnFrontlight() end
+    end)
+    try("log", function() self:logBattery("stop", self:now()) end)
+    try("timer", function() if self.s then self:saveTimer() end end)
     local screen = self.screen
     self.screen, self.saved = nil, nil
-    if screen then UIManager:close(screen, "full") end
-    logger.info("deskclock: stopped")
+    if screen then try("close", function() UIManager:close(screen, "full") end) end
+    logger.info("deskclock: stopped, everything restored; touch irqs", IS_KINDLE and sleeper.touch_irqs() or "-")
 end
 
 -- ------------------------------------------------------------------ the loop
@@ -276,6 +325,7 @@ function Ctl:tick()
         self.last_draw = nil
     end
     self:draw(now)
+    self:chargeStep(now)
     if now >= self.next_log then
         self:logBattery("row", now)
         self.next_log = math.floor(now / LOG_EVERY) * LOG_EVERY + LOG_EVERY
@@ -329,7 +379,8 @@ function Ctl:sleepUntil(target)
         UIManager:nextTick(self.tick_fn)
     elseif kind == "failed" then
         -- Suspend refused (a wakeup source was busy): retry a few times, then
-        -- back off and stay awake for a while.
+        -- back off and stay awake for a while. rtcwake may leave its alarm set.
+        sleeper.clear_alarm()
         self.fails = self.fails + 1
         if self.fails <= MAX_FAILS then
             UIManager:scheduleIn(2, self.retry_fn)
@@ -347,6 +398,7 @@ function Ctl:sleepUntil(target)
         for k, v in pairs(irq_after) do
             if irq_before[k] and v > irq_before[k] then logger.info("deskclock: early wake irq", k, v - irq_before[k]) end
         end
+        logger.info("deskclock: touch irqs after early wake", sleeper.touch_irqs())
         self.touch_until = t_ret + self.s.touch_window
         -- Woken by hand: show the controls straight away.
         self.controls_until = t_ret + CONTROLS_SECS
@@ -416,6 +468,74 @@ function Ctl:action(id, arg)
     self:touched(self.controls_until > now)
 end
 
+-- ------------------------------------------------------------------ charge limit
+-- While the clock runs: pause charging at charge_stop % when on a charger (USB
+-- or Qi), and switch it back on only at charge_resume %. USB: the battery's
+-- charge switch. Qi: the receiver's off switch as well (see sleeper), so the
+-- puck idles with its light off and restarts by itself on resume. Exit,
+-- KOReader's own suspend, crash recovery and a reboot switch both back on.
+
+function Ctl:setChargePaused(paused, why)
+    local saved = self.saved
+    if paused then
+        local was_qi = sleeper.on_qi()
+        -- before(): record what we're about to switch off, before switching.
+        self.chg_plan = sleeper.pause_charging(self.chg_plan, function(plan)
+            if saved then
+                saved.chg, saved.wpc, saved.tlnz = plan.chg, plan.wpc, plan.tlnz
+                sleeper.save_state(saved)
+            end
+        end)
+        -- Next tick: the puck must really have gone off (finding: the switch
+        -- file only reflects a software flag, not the pin).
+        self.chg_qi_check = was_qi
+    else
+        sleeper.resume_charging(self.chg_plan or saved)
+        self.chg_plan, self.chg_qi_check = nil, false
+        if saved then
+            saved.chg, saved.wpc, saved.tlnz = nil, nil, nil
+            sleeper.save_state(saved)
+        end
+    end
+    self.chg_paused = paused
+    logger.info("deskclock: charging", paused and "paused" or "resumed", why or "")
+    self:logBattery(paused and "charge_paused" or "charge_resumed", self:now())
+end
+
+function Ctl:chargeStep(now)
+    if not self.chg_ok then return end
+    local pct = sleeper.battery_percent()
+    if not pct then return end
+    if self.chg_qi_check and self.chg_paused then
+        self.chg_qi_check = false
+        if sleeper.on_qi() then
+            logger.warn("deskclock: Qi charger still on after switching the receiver off; charge limit off")
+            self:setChargePaused(false, "qi switch had no effect")
+            self.chg_ok = false
+            return
+        end
+    end
+    local stop_at = self.s.charge_stop
+    local resume_at = math.min(self.s.charge_resume, stop_at - 5)
+    -- chg_relatch: a pause interrupted by KOReader's own suspend continues.
+    local want = self.chg_paused or self.chg_relatch or false
+    self.chg_relatch = false
+    if pct <= resume_at then
+        want = false
+    elseif pct >= stop_at and sleeper.charger_online() then
+        -- On Qi only with the receiver switch: the battery switch alone
+        -- leaves the puck powering an idle receiver (link drops, chip heats).
+        want = not sleeper.on_qi() or sleeper.wireless_switch_supported()
+    end
+    if want ~= self.chg_paused then
+        self:setChargePaused(want, ("at %d%%"):format(pct))
+    elseif want and sleeper.charging_allowed() == true then
+        -- Something else switched it back on (battstressd, or a charger
+        -- change while paused, e.g. lifted off the puck onto USB).
+        self:setChargePaused(true, "re-pause: charging was on again")
+    end
+end
+
 -- KOReader is entering its own (powerd) suspend: never call rtcwake now.
 function Ctl:onHostSuspend()
     if not self.active then return end
@@ -423,8 +543,15 @@ function Ctl:onHostSuspend()
     UIManager:unschedule(self.tick_fn)
     UIManager:unschedule(self.sleep_fn)
     UIManager:unschedule(self.retry_fn)
+    -- No stray self-wake from an alarm a refused rtcwake left behind.
+    if IS_KINDLE then sleeper.clear_alarm() end
     -- Don't leave Amazon's apps frozen through powerd's suspend handshake.
     if IS_KINDLE and self.paused_apps then sleeper.resume_paused() end
+    -- Nor charging paused while the clock isn't ticking: re-checked on resume.
+    if self.chg_paused then
+        self:setChargePaused(false, "host suspend")
+        self.chg_relatch = true
+    end
 end
 
 function Ctl:onHostResume()
@@ -452,7 +579,16 @@ local DeskClock = WidgetContainer:extend{
 
 function DeskClock:init()
     -- An earlier run that crashed may have left Wi-Fi off / apps paused.
-    if IS_KINDLE and not Ctl.active then sleeper.restore_leftovers() end
+    if IS_KINDLE and not Ctl.active then
+        local ok, left = pcall(sleeper.restore_leftovers)
+        if ok and left and left.fl and left.fl > 0 then
+            pcall(function()
+                local p = Device:getPowerDevice()
+                p:setIntensity(left.fl)
+                p:turnOnFrontlight()
+            end)
+        end
+    end
     self.ui.menu:registerToMainMenu(self)
 end
 
@@ -472,7 +608,7 @@ end
 function DeskClock:addToMainMenu(menu_items)
     menu_items.deskclock = {
         text = _("Desk clock"),
-        sorting_hint = "more_tools",
+        sorting_hint = "tools",
         sub_item_table = {
             {
                 text = _("Start desk clock"),
@@ -487,10 +623,24 @@ function DeskClock:addToMainMenu(menu_items)
                     local f = ClockScreen.FACE_BY_ID[settings().face] or ClockScreen.FACES[1]
                     return _("Clock face") .. ": " .. f.name
                 end,
+                -- One submenu per family (Digits, Dials, Type, Ambient).
                 sub_item_table_func = function()
-                    local items = {}
+                    local items, by_family = {}, {}
                     for _, f in ipairs(ClockScreen.FACES) do
-                        items[#items + 1] = {
+                        local fam = f.family or "Digits"
+                        if not by_family[fam] then
+                            by_family[fam] = {}
+                            local list = by_family[fam]
+                            items[#items + 1] = {
+                                text_func = function()
+                                    local cur = ClockScreen.FACE_BY_ID[settings().face]
+                                    return fam .. ((cur and cur.family == fam) and "  ✓" or "")
+                                end,
+                                sub_item_table = list,
+                            }
+                        end
+                        local list = by_family[fam]
+                        list[#list + 1] = {
                             text = f.name .. "   21:45",
                             -- draw this entry in the face's own font
                             font_func = function(size) return ClockScreen.menuFaceFor(f, size) end,
@@ -542,6 +692,19 @@ function DeskClock:addToMainMenu(menu_items)
             toggle_item(_("Show the date"), "show_date"),
             toggle_item(_("Battery log"), "battery_log",
                 _("Every 10 minutes, add a line with the battery level and how often the clock slept and woke to /mnt/us/deskclock-battery.csv.")),
+            {
+                text_func = function()
+                    local s = settings()
+                    return T(_("Charge limit: pause at %1 %, resume at %2 %"), s.charge_stop, s.charge_resume)
+                end,
+                help_text = _("Kindle only, while the clock runs. On a charger (USB or Qi), charging pauses at the first level and switches back on at the second, so the battery doesn't sit full all day. On Qi the Kindle's wireless receiver is switched off, so the charger idles with its light off, and starts again by itself when charging resumes. Exiting the clock, KOReader's own sleep, a restart and a reboot always switch charging back on."),
+                checked_func = function() return settings().charge_limit end,
+                callback = function()
+                    local s = settings()
+                    s.charge_limit = not s.charge_limit
+                    save_settings(s)
+                end,
+            },
             toggle_item(_("Classic face: hours above minutes"), "classic_stacked"),
             {
                 text = _("About face fonts"),

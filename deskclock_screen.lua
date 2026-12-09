@@ -25,6 +25,7 @@ local RenderText = require("ui/rendertext")
 local TextWidget = require("ui/widget/textwidget")
 local UIManager = require("ui/uimanager")
 local logic = require("deskclock_logic")
+local logger = require("logger")
 local Screen = Device.screen
 
 local BLACK, WHITE = Blitbuffer.COLOR_BLACK, Blitbuffer.COLOR_WHITE
@@ -42,169 +43,38 @@ local FACES = {
     { id = "callig", name = "Calligraphy", file = "KaushanScript-Regular.ttf", fallback = "NotoSerif-BoldItalic.ttf", layout = "stacked", sep = "dots" },
     { id = "words", name = "Words", file = "DancingScript-SemiBold.ttf", fallback = "NotoSerif-Italic.ttf", layout = "words" },
 }
+-- More faces live in family modules (see deskclock_faces_*.lua): each returns
+-- a list of face defs with a paint(bb, ctx) function. A module that fails to
+-- load is skipped, so one broken face can't stop the clock.
+local FAMILIES = {
+    { module = "deskclock_faces_dials", name = "Dials" },
+    { module = "deskclock_faces_type", name = "Type" },
+    { module = "deskclock_faces_ambient", name = "Ambient" },
+}
+for _, fam in ipairs(FACES) do fam.family = fam.family or "Digits" end
+for _, fam in ipairs(FAMILIES) do
+    local ok, list = pcall(require, fam.module)
+    if ok and type(list) == "table" then
+        for _, f in ipairs(list) do
+            if type(f) == "table" and f.id and type(f.paint) == "function" then
+                f.family = f.family or fam.name
+                f.layout = "module"
+                FACES[#FACES + 1] = f
+            end
+        end
+    else
+        logger.warn("deskclock: face module not loaded:", fam.module, list)
+    end
+end
 local FACE_BY_ID = {}
 for i, f in ipairs(FACES) do f.index = i; FACE_BY_ID[f.id] = f end
 
--- This plugin's folder, from this file's path (e.g. "plugins/deskclock.koplugin").
-local PLUGIN_DIR = (debug.getinfo(1, "S").source or ""):match("^@(.*)/[^/]*$") or "plugins/deskclock.koplugin"
-
-local function file_exists(p)
-    local f = io.open(p, "rb")
-    if f then f:close(); return true end
-    return false
-end
-
--- Font:getFace() opens "./fonts/<name>" first, so turn a file path into a name
--- relative to that folder (absolute paths: enough "../" to reach "/").
-local function path_to_font_name(path)
-    local inside = path:match("^%./fonts/(.+)$") or path:match("^fonts/(.+)$")
-    if inside then return inside end
-    if path:sub(1, 1) == "/" then return string.rep("../", 16) .. path:sub(2) end
-    return "../" .. path:gsub("^%./", "")
-end
-
--- override: a font file path chosen from KOReader's font list (or nil).
-local function font_name(face_def, override)
-    if override and file_exists(override) then return path_to_font_name(override) end
-    local path = PLUGIN_DIR .. "/fonts/" .. face_def.file
-    if not file_exists(path) then return face_def.fallback end
-    return path_to_font_name(path)
-end
-
--- pcall: a broken font file (or odd characters in its path) must not stop the
--- clock. Falls back to `fallback`, then KOReader's UI font.
-local function get_face(name, size, fallback)
-    local ok, f = pcall(Font.getFace, Font, name, size)
-    if ok and f then return f end
-    if fallback then
-        ok, f = pcall(Font.getFace, Font, fallback, size)
-        if ok and f then return f end
-    end
-    return Font:getFace("cfont", size)
-end
-
--- ---------------------------------------------------------------- measuring
-
-local PROBE = 100
-
--- Big digit glyphs are rendered here and kept in the layout (not in KOReader's
--- GlyphCache, which has no byte limit and which we can't purge): freed in
--- free_glyphs() when the layout is dropped or the clock closes.
-local function own_glyph(m, ch)
-    local g = m.glyphs[ch]
-    if g ~= nil then return g or nil end
-    local code = ch:byte()
-    local ok, r = pcall(function()
-        if m.face.ftsize:hasGlyph(code) then return m.face.ftsize:renderGlyph(code, false) end
-    end)
-    g = ok and r or nil
-    if g then m.owned[#m.owned + 1] = g.bb else g = RenderText:getGlyph(m.face, code) end
-    m.glyphs[ch] = g or false
-    return g
-end
-
-local function free_glyphs(m)
-    if not m or not m.owned then return end
-    for _, bb in ipairs(m.owned) do pcall(bb.free, bb) end
-    m.owned, m.glyphs = {}, {}
-end
-
--- Ink box of a set of characters: max height above / below the baseline, and
--- the widest glyph. getg(ch) returns a glyph.
-local function ink(getg, chars)
-    local top, bottom, w = 0, 0, 0
-    for i = 1, #chars do
-        local g = getg(chars:sub(i, i))
-        if g then
-            top = max(top, g.t)
-            bottom = max(bottom, g.bb:getHeight() - g.t)
-            w = max(w, g.bb:getWidth())
-        end
-    end
-    return top, bottom, w
-end
-
-local DIGITS = "0123456789"
-
--- Digit face sized so `cells` digit cells (+ colon if any) fit in w x h.
--- Returns { face, top, bottom, cell, gap, colon_cell, glyphs, owned }.
-local function fit_digits(name, fallback, cells, with_colon, w, h)
-    local pf = get_face(name, PROBE, fallback)
-    local small = function(ch) return RenderText:getGlyph(pf, ch:byte()) end
-    local top, bottom, cw = ink(small, DIGITS)
-    local _, _, colw = ink(small, ":")
-    cw = max(1, cw)
-    local gap = cw * 0.06
-    local need_w = cells * cw + (cells - 1) * gap
-    if with_colon then need_w = need_w + max(colw * 1.8, cw * 0.45) + gap end
-    local s = min(w / max(1, need_w), h / max(1, top + bottom), 20)
-    local size = max(8, floor(PROBE * s * 0.98))
-    local m = { face = get_face(name, size, fallback), glyphs = {}, owned = {} }
-    local big = function(ch) return own_glyph(m, ch) end
-    top, bottom, cw = ink(big, DIGITS)
-    _, _, colw = ink(big, ":")
-    m.top, m.bottom, m.cell = top, bottom, max(1, cw)
-    m.gap = floor(m.cell * 0.06)
-    m.colon_cell = floor(max(colw * 1.8, m.cell * 0.45))
-    return m
-end
-
--- Width of a string of digits (and ':') laid out in cells.
-local function cells_width(m, text)
-    local w = 0
-    for i = 1, #text do
-        w = w + ((text:sub(i, i) == ":") and m.colon_cell or m.cell)
-        if i > 1 then w = w + m.gap end
-    end
-    return w
-end
-
--- Draw digits (and ':') each centred in its cell; centred on cx; baseline y.
-local function draw_cells(bb, m, text, cx, baseline)
-    local x = cx - cells_width(m, text) / 2
-    for i = 1, #text do
-        local ch = text:sub(i, i)
-        local cell = (ch == ":") and m.colon_cell or m.cell
-        local g = own_glyph(m, ch)
-        if g then
-            local gw, gh = g.bb:getWidth(), g.bb:getHeight()
-            bb:colorblitFrom(g.bb, floor(x + (cell - gw) / 2), floor(baseline - g.t), 0, 0, gw, gh, BLACK)
-        end
-        x = x + cell + m.gap
-    end
-end
-
--- Baseline that vertically centres the digit ink on cy.
-local function baseline_for(m, cy)
-    return floor(cy + (m.top - m.bottom) / 2)
-end
-
--- Text face sized so the widest of `samples` fits w and the line fits h.
-local function fit_text(name, samples, w, h, fallback)
-    local pf = get_face(name, PROBE, fallback)
-    local widest, lh = 1, 1
-    for _, s in ipairs(samples) do
-        local tw = TextWidget:new{ text = s, face = pf }
-        local sz = tw:getSize()
-        widest, lh = max(widest, sz.w), max(lh, sz.h)
-        tw:free()
-    end
-    return get_face(name, max(8, floor(PROBE * min(w / widest, h / lh) * 0.98)), fallback)
-end
-
-local function draw_text(bb, face, text, cx, cy, bold)
-    local tw = TextWidget:new{ text = text, face = face, bold = bold }
-    local sz = tw:getSize()
-    tw:paintTo(bb, floor(cx - sz.w / 2), floor(cy - sz.h / 2))
-    tw:free()
-end
-
-local function outline(bb, x, y, w, h, t)
-    bb:paintRect(x, y, w, t, BLACK)
-    bb:paintRect(x, y + h - t, w, t, BLACK)
-    bb:paintRect(x, y, t, h, BLACK)
-    bb:paintRect(x + w - t, y, t, h, BLACK)
-end
+local D = require("deskclock_draw")
+local PROBE = D.PROBE
+local path_to_font_name, get_face, own_glyph, free_glyphs = D.path_to_font_name, D.get_face, D.own_glyph, D.free_glyphs
+local fit_digits, draw_cells, baseline_for, fit_text, draw_text, outline =
+    D.fit_digits, D.draw_cells, D.baseline_for, D.fit_text, D.draw_text, D.outline
+local function font_name(face_def, override) return D.font_name(face_def.file, face_def.fallback, override) end
 
 -- ---------------------------------------------------------------- widget
 
@@ -275,6 +145,9 @@ function ClockScreen:layout(face_def, show_date, stacked, override)
         L.cy1 = top + row_h / 2
         L.cy2 = top + row_h + gap + row_h / 2
         L.sep_y = top + row_h + gap / 2
+    elseif layout == "module" then
+        L.store = {}            -- the face's own cache (faces, sizes, glyphs)
+        L.override = override
     else -- words
         -- 2-3 lines ("eleven / forty / seven"), sized each minute to fill the
         -- screen (see word_face). Lines overlap their tall script line boxes a
@@ -283,7 +156,7 @@ function ClockScreen:layout(face_def, show_date, stacked, override)
         L.word_area = bottom - top
         L.word_cy = (top + bottom) / 2
     end
-    if show_date then
+    if show_date and layout ~= "module" then   -- module faces draw their own date
         L.f_date = fit_text(name, { "Wed 30 Sep" }, W * 0.5, H * 0.045, fb)
         L.date_cy = H * 0.92
     end
@@ -296,6 +169,24 @@ end
 
 function ClockScreen:paintClock(bb, L, face_def, now)
     local W = self.W
+    if L.layout == "module" then
+        local c = self.controller
+        local ctx = {
+            D = D, logic = logic, W = W, H = self.H,
+            now = now, t = os.date("*t", now),
+            twelve = c:twelveHour(), show_date = c:showDate(),
+            font = L.override, store = L.store,
+        }
+        local ok, err = pcall(face_def.paint, bb, ctx)
+        if not ok then
+            -- A face bug must not blank the clock: log it, show plain digits.
+            logger.err("deskclock: face", face_def.id, "failed:", err)
+            bb:paintRect(0, 0, W, self.H, WHITE)
+            L.err_face = L.err_face or fit_text("cfont", { "00:00" }, W * 0.8, self.H * 0.2)
+            draw_text(bb, L.err_face, self:smallClock(now), W / 2, self.H / 2)
+        end
+        return
+    end
     if L.layout == "single" then
         local hh, mm = logic.clock_parts(now, self.controller:twelveHour())
         draw_cells(bb, L.m, hh .. ":" .. mm, W / 2, baseline_for(L.m, L.cy))
@@ -417,7 +308,20 @@ function ClockScreen:paintControls(bb, face_def)
     self.buttons = buttons
 end
 
+-- Repaints can come from UIManager itself (a popup closing, resume), outside
+-- the controller's guard: a paint error must not crash KOReader with the
+-- clock's changes applied. Paint white and stop the clock instead.
 function ClockScreen:paintTo(bb, x, y)
+    local ok, err = pcall(self.paintUnsafe, self, bb, x, y)
+    if not ok then
+        logger.err("deskclock: paint failed, stopping:", err)
+        bb:paintRect(x, y, self.W, self.H, WHITE)
+        local c = self.controller
+        UIManager:nextTick(function() if c then pcall(c.stop, c) end end)
+    end
+end
+
+function ClockScreen:paintUnsafe(bb, x, y)
     local c = self.controller
     local now = c:now()
     local face_def = FACE_BY_ID[c:faceId()] or FACES[1]
@@ -450,6 +354,10 @@ function ClockScreen:clearCache()
     for _, L in pairs(self.cache or {}) do
         free_glyphs(L.m)
         free_glyphs(L.tm)
+        -- glyph sets a module face kept in its store (D.fit_digits results)
+        for _, v in pairs(L.store or {}) do
+            if type(v) == "table" and v.owned then free_glyphs(v) end
+        end
     end
     self.cache = {}
 end
@@ -457,11 +365,24 @@ end
 -- Closed (exit / KOReader quit): give the big glyph bitmaps back.
 function ClockScreen:onCloseWidget()
     self:clearCache()
+    -- Closed by something other than our own Exit (e.g. KOReader closing all
+    -- widgets): still undo everything the clock changed.
+    local c = self.controller
+    if c and c.active and c.screen == self then
+        c.screen = nil          -- already closing: stop() must not close it again
+        pcall(c.stop, c)
+    end
 end
 
 -- ---------------------------------------------------------------- input
 
-function ClockScreen:onTap(_, ges)
+function ClockScreen:onTap(arg, ges)
+    local c = self.controller
+    if c then c:guard(function() self:tapUnsafe(ges) end) end
+    return true
+end
+
+function ClockScreen:tapUnsafe(ges)
     local p = ges and ges.pos
     local c = self.controller
     if not p then return true end
@@ -485,11 +406,13 @@ end
 
 -- KOReader's own suspend (power button while awake, via powerd).
 function ClockScreen:onSuspend()
-    self.controller:onHostSuspend()
+    local c = self.controller
+    c:guard(function() c:onHostSuspend() end)
 end
 
 function ClockScreen:onResume()
-    self.controller:onHostResume()
+    local c = self.controller
+    c:guard(function() c:onHostResume() end)
 end
 
 -- Broadcast on poweroff / reboot / USB / Alt+F4: restore everything.

@@ -1,12 +1,14 @@
 # Desk clock for KOReader
 
-A battery-friendly desk clock for KOReader on Kindle. It shows the time in large type and includes a one-tap timer. Between minute updates, the Kindle deep-sleeps and wakes itself on an RTC alarm, so a clock on your desk uses as little battery as possible.
+A battery-friendly desk clock for KOReader on Kindle. It has 21 clock faces and a one-tap timer. Between minute updates, the Kindle deep-sleeps and wakes itself on an RTC alarm, so a clock on your desk uses as little battery as possible. An optional charge limit keeps the battery between 40 % and 80 % while it sits on a charger.
 
-![The six clock faces](docs/faces-preview.png)
+![The six Digits faces](docs/faces-preview.png)
 
 ## Features
 
-- **Six clock faces:**
+- **21 clock faces in four families.** Switch with `‹ face ›`, or pick one from the menu, grouped by family.
+
+  **Digits** (the original six):
 
   | Face | Font | Layout |
   |---|---|---|
@@ -18,6 +20,12 @@ A battery-friendly desk clock for KOReader on Kindle. It shows the time in large
   | Words | Dancing Script | *"eleven / forty / seven"* |
 
   The Words face sizes itself every minute to fill the screen.
+
+  **Dials:** Quiet (a hairline dial with an italic hour), Platform (a station clock), Sixty (a ring of 60 ticks), Daylight (a 24-hour dial with today's daylight) and Orbit (minute and hour orbits).
+
+  **Type:** Letter grid (a word clock in a letter grid), Fuzzy time (*"nearly ten past ten"*), Poster (giant minutes), Desk Gazette (a newspaper front page for each hour) and Typewriter (a desk log of the last minutes).
+
+  **Ambient:** Day Grid (the day as a grid of 10-minute cells), Flip Deck (flip-clock cards), Tear-off (a desk calendar page), Horizon (the sun over a horizon, light by day, dark by night) and Tally Wall (tally marks for the minutes).
 - **Only the time on screen.** A tap shows a control strip for 10 seconds:
   - **Timer:** `5 / 10 / 20 min`; while a timer runs, `+5 min` and `Cancel`.
   - **Face:** `‹ face ›` to switch faces.
@@ -35,15 +43,20 @@ A battery-friendly desk clock for KOReader on Kindle. It shows the time in large
   - Wi-Fi off while the clock runs;
   - optional 10-minute updates at night (01:00–06:00);
   - an optional battery log in CSV, so you can measure the drain.
+- **Charge limit (Kindle, optional, off by default):** while the clock runs on a charger, charging pauses at 80 % and resumes at 40 %. It works on USB and on a Qi charger; see [Charge limit](#charge-limit-kindle).
 
 ![Word clock](docs/words-preview.png)
 
+| Dials | Type | Ambient |
+|---|---|---|
+| ![Dials faces](docs/faces-dials.png) | ![Type faces](docs/faces-type.png) | ![Ambient faces](docs/faces-ambient.png) |
+
 ## Install
 
-1. Download this repository: use **Code › Download ZIP**, or `git clone`.
-2. Copy the folder to `koreader/plugins/` on your device. The folder **must** be named `deskclock.koplugin`; a ZIP download unpacks as `deskclock.koplugin-main`, so rename it.
+1. Download `deskclock.koplugin-vX.Y.Z.zip` from the [latest release](https://github.com/athrvk/deskclock.koplugin/releases/latest).
+2. Unzip it into `koreader/plugins/` on your device, so you get `koreader/plugins/deskclock.koplugin/`. If you download the repository instead (**Code › Download ZIP**), rename the folder from `deskclock.koplugin-main` to `deskclock.koplugin`.
 3. Restart KOReader.
-4. Open the **Tools** menu (🛠) › **More tools** › **Desk clock**, then tap **Start desk clock**.
+4. Open the **Tools** menu (🛠) › **Desk clock**, then tap **Start desk clock**.
 
 The plugin is also tagged `koreader-plugin`, so you can find and install it with the community [AppStore plugin](https://github.com/omer-faruq/appstore.koplugin).
 
@@ -58,13 +71,14 @@ The plugin is also tagged `koreader-plugin`, so you can find and install it with
 | Power button (while it deep-sleeps) | Wakes it and shows the controls; touch works for about 60 s |
 
 You can also set the following in the **Desk clock** menu:
-- clock face and font;
+- clock face (by family) and font;
 - date line;
 - stacked Classic;
 - deep sleep, and Wi-Fi off;
 - frontlight off;
 - night thinning;
 - battery log;
+- charge limit;
 - pausing background apps (experimental).
 
 ## How the battery saving works (Kindle)
@@ -78,13 +92,28 @@ You can also set the following in the **Desk clock** menu:
   - A press wakes it early. The clock spots this, cancels the alarm and stays awake about 60 s for touch.
   - KOReader's own power-button suspend is respected: the clock steps aside.
 - **When suspend is refused** (for example, the Wi-Fi driver is busy), it retries a few times and then stays awake for 5 min.
-- **Crash safety:** what it changes (Wi-Fi, `preventScreenSaver`) is saved to `/tmp` first and restored at the next start if KOReader crashes.
+- **Exit safety:** Exit restores every setting it changed (Wi-Fi, `preventScreenSaver`, frontlight, charging, the RTC alarm, paused apps), each step on its own, so one failure can't skip the rest.
+- **Crash safety:** what it changes is first saved to `koreader/settings/deskclock.state`, so it survives a reboot. If KOReader dies without a clean exit, a small watchdog script in `/tmp` restores it straight away; otherwise the next KOReader start does.
 
 Battery log: `/mnt/us/deskclock-battery.csv`. It gets a row every 10 min, with columns for:
 - battery %, charge, current, voltage and temperature;
 - the PMIC coulomb counter;
 - wakes, early wakes and failed suspends;
 - seconds slept and seconds awake.
+
+## Charge limit (Kindle)
+
+Keeping a battery at 100 % all day wears it faster. With **Charge limit** on, while the clock runs:
+
+- At **80 %** on a charger, charging pauses:
+  - **USB:** the PMIC's charge switch (`bd71827_bat/charging`) is turned off.
+  - **Qi:** the wireless receiver is switched off (`Wireless/input_current_limit`, the receiver's enable pin, the same switch Amazon's thermal protection uses). The charger finds nothing to power and idles with its light off.
+- At **40 %**, charging resumes. On Qi the charger starts again by itself within a few seconds; no need to lift the Kindle.
+- **Exit, KOReader's own sleep, a crash and a reboot** always switch charging back on, but never over one of Amazon's thermal cut-offs.
+
+Only switching off battery charging on Qi is *not* safe, and the plugin never does it: the charger keeps powering an idle receiver, the link drops in and out, and the receiver chip runs hot. If a Kindle's receiver doesn't react to the switch, the plugin turns the limit off by itself.
+
+Tested on a Paperwhite 5 Signature Edition with a Qi charger; other models may not have these switches, in which case the option does nothing.
 
 ## Compatibility
 
@@ -107,9 +136,18 @@ cd tests && TZ=UTC luajit test_logic.lua   # 90 tests
 | File | Role |
 |---|---|
 | `main.lua` | Plugin entry, menu, controller (sleep loop, timer, restore) |
-| `deskclock_screen.lua` | Full-screen widget: faces, fixed-width digit cells, control strip |
+| `deskclock_screen.lua` | Full-screen widget: Digits faces, control strip, the face hook |
+| `deskclock_draw.lua` | Drawing toolkit for faces: fonts, text, discs, rings, lines |
+| `deskclock_faces_*.lua` | The Dials, Type and Ambient face families |
 | `deskclock_logic.lua` | Pure time, wake, timer, word-clock and pomodoro logic |
-| `deskclock_sleeper.lua` | `rtcwake`, sysfs, `lipc`, battery and crash-safe state |
+| `deskclock_sleeper.lua` | `rtcwake`, sysfs, `lipc`, battery, charge limit, crash-safe state and watchdog |
+
+To preview faces on a PC, `tools/preview` runs the real face code and renders it with the real fonts (Windows Python with Pillow, plus LuaJIT in WSL):
+
+```sh
+python tools/preview/render.py out/ all "10:08,21:45"   # PNGs plus a contact sheet
+python tools/preview/render.py out/ all sweep           # every minute of the day, reports errors
+```
 
 The pomodoro mode is on hold. Its logic is still in `deskclock_logic.lua`.
 
