@@ -1,0 +1,119 @@
+# Desk clock for KOReader
+
+A battery-friendly desk clock for KOReader on Kindle. It shows the time in large type and includes a one-tap timer. Between minute updates, the Kindle deep-sleeps and wakes itself on an RTC alarm, so a clock on your desk uses as little battery as possible.
+
+![The six clock faces](docs/faces-preview.png)
+
+## Features
+
+- **Six clock faces:**
+
+  | Face | Font | Layout |
+  |---|---|---|
+  | Classic | Inter | `21:45` on one line |
+  | Serif | Fraunces | hours stacked over minutes |
+  | Bold | Inter Black | hours stacked over minutes |
+  | Handwritten | Caveat | hours stacked over minutes |
+  | Calligraphy | Kaushan Script | hours stacked over minutes |
+  | Words | Dancing Script | *"eleven / forty / seven"* |
+
+  The Words face sizes itself every minute to fill the screen.
+- **Only the time on screen.** A tap shows a control strip for 10 seconds:
+  - **Timer:** `5 / 10 / 20 min`; while a timer runs, `+5 min` and `Cancel`.
+  - **Face:** `‹ face ›` to switch faces.
+  - **Exit**, plus the battery level.
+- **One-tap timer:**
+  - It shows a big countdown with a progress bar and a small clock.
+  - When it ends, the screen flashes and then shows "Done". The device has no speaker.
+- **Display options:**
+  - a small date line;
+  - Classic with hours stacked over minutes;
+  - any font from KOReader's font list in place of the face's font. The menus show each face and font in its own typeface.
+- **12/24-hour time** follows KOReader's own setting (*Settings › Time and date › 12-hour clock*).
+- **Battery saving (Kindle):**
+  - deep sleep between updates;
+  - Wi-Fi off while the clock runs;
+  - optional 10-minute updates at night (01:00–06:00);
+  - an optional battery log in CSV, so you can measure the drain.
+
+![Word clock](docs/words-preview.png)
+
+## Install
+
+1. Download this repository: use **Code › Download ZIP**, or `git clone`.
+2. Copy the folder to `koreader/plugins/` on your device. The folder **must** be named `deskclock.koplugin`; a ZIP download unpacks as `deskclock.koplugin-main`, so rename it.
+3. Restart KOReader.
+4. Open the **Tools** menu (🛠) › **More tools** › **Desk clock**, then tap **Start desk clock**.
+
+The plugin is also tagged `koreader-plugin`, so you can find and install it with the community [AppStore plugin](https://github.com/omer-faruq/appstore.koplugin).
+
+## Using it
+
+| Action | What happens |
+|---|---|
+| Tap the screen (while awake) | Shows the control strip for 10 s |
+| Tap `5` / `10` / `20 min` | Starts a timer |
+| `‹` / `›`, or tap the face name | Switches to the previous / next face |
+| **Exit** | Closes the clock and restores Wi-Fi and the other settings |
+| Power button (while it deep-sleeps) | Wakes it and shows the controls; touch works for about 60 s |
+
+You can also set the following in the **Desk clock** menu:
+- clock face and font;
+- date line;
+- stacked Classic;
+- deep sleep, and Wi-Fi off;
+- frontlight off;
+- night thinning;
+- battery log;
+- pausing background apps (experimental).
+
+## How the battery saving works (Kindle)
+
+- **Each minute:**
+  1. The clock draws the new time and waits for the e-ink refresh to finish.
+  2. It suspends to RAM with `rtcwake -d /dev/rtc0 -m mem`. The alarm is set for the next minute, or for the end of a timer, whichever comes first.
+  3. A whole suspend-and-resume cycle takes about 0.3 s.
+- **Times are wall-clock.** All times use `os.time()`, because the monotonic clock stops during suspend.
+- **Power button:**
+  - A press wakes it early. The clock spots this, cancels the alarm and stays awake about 60 s for touch.
+  - KOReader's own power-button suspend is respected: the clock steps aside.
+- **When suspend is refused** (for example, the Wi-Fi driver is busy), it retries a few times and then stays awake for 5 min.
+- **Crash safety:** what it changes (Wi-Fi, `preventScreenSaver`) is saved to `/tmp` first and restored at the next start if KOReader crashes.
+
+Battery log: `/mnt/us/deskclock-battery.csv`. It gets a row every 10 min, with columns for:
+- battery %, charge, current, voltage and temperature;
+- the PMIC coulomb counter;
+- wakes, early wakes and failed suspends;
+- seconds slept and seconds awake.
+
+## Compatibility
+
+| Device | Status |
+|---|---|
+| Kindle Paperwhite 5 / Signature Edition (11th gen), firmware 5.19.2, KOReader v2026.07.1 | Tested |
+| Other Kindles | Should work. Deep sleep needs `rtcwake` and `/dev/rtc0`. The battery readout and log use the `bd71827_bat` gauge, so they may be blank on other models. Untested. |
+| Kobo, PocketBook, Android, desktop | The clock, faces and timer work. Deep sleep and Wi-Fi control are turned off (Kindle only). |
+
+> **Note:** deep sleep goes around the Kindle's power manager, `powerd`. It worked reliably in testing, but treat it as experimental. Turn off *Deep sleep between updates* in the menu if anything misbehaves. A reboot, or holding power for about 40 s, always recovers the device.
+
+## Development
+
+The pure logic has no KOReader dependencies, so you can unit-test it with plain LuaJIT:
+
+```sh
+cd tests && TZ=UTC luajit test_logic.lua   # 90 tests
+```
+
+| File | Role |
+|---|---|
+| `main.lua` | Plugin entry, menu, controller (sleep loop, timer, restore) |
+| `deskclock_screen.lua` | Full-screen widget: faces, fixed-width digit cells, control strip |
+| `deskclock_logic.lua` | Pure time, wake, timer, word-clock and pomodoro logic |
+| `deskclock_sleeper.lua` | `rtcwake`, sysfs, `lipc`, battery and crash-safe state |
+
+The pomodoro mode is on hold. Its logic is still in `deskclock_logic.lua`.
+
+## Licence
+
+- **Code:** [AGPL-3.0](LICENSE), the same as KOReader.
+- **Fonts** in `fonts/`: [SIL Open Font License 1.1](fonts/OFL.txt). They are unmodified files from Google Fonts. See `fonts/README.txt`.

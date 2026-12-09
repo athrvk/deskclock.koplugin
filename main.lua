@@ -1,0 +1,572 @@
+--[[
+Desk clock + simple timer for KOReader on Kindle (PW5 SE, fw 5.19.2).
+
+Battery strategy: draw, wait for the e-ink update to finish, give KOReader one
+input poll, then deep-sleep with an RTC alarm until the next minute (or the
+timer's end). See DESIGN.md. (Pomodoro logic is kept in deskclock_logic, on hold.)
+
+The controller (Ctl) is a module-level singleton: KOReader creates one plugin
+instance per UI (file manager, reader), but there is only ever one clock.
+]]
+
+local Device = require("device")
+local PluginShare = require("pluginshare")
+local UIManager = require("ui/uimanager")
+local WidgetContainer = require("ui/widget/container/widgetcontainer")
+local logger = require("logger")
+local _ = require("gettext")
+
+local logic = require("deskclock_logic")
+local sleeper = require("deskclock_sleeper")
+local ClockScreen = require("deskclock_screen")
+
+local IS_KINDLE = Device:isKindle()
+local SETTINGS_KEY = "deskclock"
+local MAX_FAILS = 5
+local FAIL_BACKOFF = 5 * 60   -- after MAX_FAILS refused suspends, stay awake this long
+local CONTROLS_SECS = 10      -- tap-revealed controls auto-hide after this
+local BATTERY_LOG = "/mnt/us/deskclock-battery.csv"
+local LOG_EVERY = 10 * 60
+local LOG_HEADER = "time,event,pct,charge_uah,current_ua,current_avg_ua,voltage_uv,temp,status,"
+    .. "pmic_cc,pmic_curr,wakes,early,failed,slept_s,awake_s,face,timer_running"
+
+local DEFAULTS = {
+    deep_sleep = true,        -- rtcwake between updates (Kindle only)
+    wifi_off = true,          -- turn Wi-Fi off while the clock runs
+    frontlight_off = false,   -- turn the frontlight off while the clock runs
+    thin_night = false,       -- 01:00-06:00: update every 10 min
+    pause_apps = false,       -- SIGSTOP background apps (unmeasured: off)
+    pause_list = { "KPPMainApp", "cvm", "phd" },
+    touch_window = 60,        -- seconds touch stays live after a wake/tap
+    refresh_mode = "ui",      -- minute refresh: "ui" (clean) or "fast" (A2/DU)
+    face = "classic",         -- clock face id (see deskclock_screen FACES)
+    show_date = false,        -- small date line under the time
+    classic_stacked = false,  -- Classic face: hours over minutes instead of one line
+    battery_log = true,       -- append a battery line to BATTERY_LOG every 10 min
+}
+
+local function settings()
+    local s = G_reader_settings:readSetting(SETTINGS_KEY) or {}
+    for k, v in pairs(DEFAULTS) do
+        if s[k] == nil then s[k] = v end
+    end
+    return s
+end
+
+local function save_settings(s)
+    G_reader_settings:saveSetting(SETTINGS_KEY, s)
+end
+
+-- ===================================================================== controller
+
+local Ctl = {
+    active = false,
+    host_suspended = false,
+    screen = nil,
+    timer = nil,
+    s = nil,             -- settings table
+    saved = nil,         -- device state to restore on stop
+    touch_until = 0,
+    controls_until = 0,
+    no_sleep_until = 0,
+    last_draw = nil,
+    fails = 0,
+    paused_apps = false,
+    stats = nil,         -- wake counters since the last log line
+    next_log = 0,
+}
+
+local function new_stats(now)
+    return { since = now, wakes = 0, early = 0, failed = 0, slept = 0 }
+end
+
+-- One CSV line: battery gauge + what the clock did since the previous line.
+function Ctl:logBattery(event, now)
+    if not (IS_KINDLE and self.s and self.s.battery_log) then return end
+    local ok, err = pcall(function()
+        local f = io.open(BATTERY_LOG, "r")
+        if f then f:close() else sleeper.append_line(BATTERY_LOG, LOG_HEADER) end
+        local b = sleeper.battery_snapshot()
+        local st = self.stats or new_stats(now)
+        local span = math.max(0, now - st.since)
+        local function v(x) return x == nil and "" or tostring(x) end
+        sleeper.append_line(BATTERY_LOG, table.concat({
+            os.date("%Y-%m-%d %H:%M:%S", now), event, v(b.pct), v(b.charge_uah), v(b.current_ua),
+            v(b.current_avg_ua), v(b.voltage_uv), v(b.temp), v(b.status), v(b.cc), v(b.pmic_curr),
+            st.wakes, st.early, st.failed, st.slept, math.max(0, span - st.slept),
+            self:faceId(), logic.timer_running(self.timer or {}) and 1 or 0,
+        }, ","))
+        self.stats = new_stats(now)
+    end)
+    if not ok then logger.warn("deskclock: battery log failed:", err) end
+end
+
+function Ctl:now() return os.time() end
+
+function Ctl:faceId() return self.s and self.s.face or DEFAULTS.face end
+function Ctl:showDate() return self.s and self.s.show_date or false end
+function Ctl:classicStacked() return self.s and self.s.classic_stacked or false end
+function Ctl:fontOverride() return self.s and self.s.font_path or nil end
+-- KOReader's own 12/24-hour setting (Settings > Time and date > 12-hour clock).
+function Ctl:twelveHour() return G_reader_settings:isTrue("twelve_hour_clock") end
+
+function Ctl:controlsVisible() return self:now() < self.controls_until end
+
+function Ctl:batteryText()
+    if not IS_KINDLE then return nil end
+    local p = sleeper.battery_percent()
+    if not p then return nil end
+    return (sleeper.charging() and "charging " or "battery ") .. p .. "%"
+end
+
+function Ctl:saveTimer()
+    self.s.timer_state = self.timer
+    save_settings(self.s)
+end
+
+-- Run fn; on any Lua error, log it and stop the clock (restoring Wi-Fi etc.)
+-- instead of letting KOReader crash with our changes still applied.
+function Ctl:guard(fn)
+    local ok, err = pcall(fn)
+    if not ok then
+        logger.err("deskclock: error, stopping:", err)
+        pcall(function() self:stop() end)
+    end
+end
+
+-- ------------------------------------------------------------------ start / stop
+
+function Ctl:start()
+    if self.active then return end
+    local s = settings()
+    local now = self:now()
+
+    -- Build the widget first: if that fails, nothing on the device has changed.
+    self.s = s
+    self.timer = logic.timer_sanitize(s.timer_state, now)
+    local screen = ClockScreen:new{ controller = self }
+
+    self.screen = screen
+    self.active, self.host_suspended, self.fails, self.last_draw = true, false, 0, nil
+    self.no_sleep_until, self.controls_until = 0, 0
+
+    local saved = {
+        keepalive = PluginShare.keepalive,
+        pause_auto_suspend = PluginShare.pause_auto_suspend,
+    }
+    self.saved = saved
+
+    -- Minute ticks aren't user input, so AutoSuspend would otherwise fire after
+    -- its timeout counted in *awake* seconds (monotonic time stops in sleep).
+    PluginShare.pause_auto_suspend = true
+
+    if IS_KINDLE then
+        sleeper.restore_leftovers()   -- an earlier crashed run, if any
+        saved.pss = sleeper.prevent_screensaver() or 0
+        if s.wifi_off then saved.wifi = sleeper.wifi_enabled() end
+        sleeper.save_state(saved)     -- before changing anything
+        -- Same as the KeepAlive plugin: stop powerd's screensaver timeout, and
+        -- tell AutoSuspend not to reset powerd's t1 timer (crashes otherwise).
+        sleeper.set_prevent_screensaver(1)
+        PluginShare.keepalive = true
+        if saved.wifi == 1 then sleeper.set_wifi(false) end
+        if s.pause_apps then
+            sleeper.pause_apps(s.pause_list)
+            self.paused_apps = true
+        end
+    end
+    local powerd = Device:getPowerDevice()
+    if s.frontlight_off and Device:hasFrontlight() and powerd:isFrontlightOn() then
+        saved.frontlight_was_on = true
+        powerd:turnOffFrontlight()
+    end
+
+    UIManager:show(screen, "full")
+    self.last_draw = now      -- show() already does the full refresh
+    self.touch_until = now + s.touch_window
+    self.stats = new_stats(now)
+    self:logBattery("start", now)
+    self.next_log = math.floor(now / LOG_EVERY) * LOG_EVERY + LOG_EVERY
+    logger.info("deskclock: started")
+    UIManager:nextTick(self.tick_fn)
+end
+
+function Ctl:stop()
+    if not self.active then return end
+    self.active = false
+    UIManager:unschedule(self.tick_fn)
+    UIManager:unschedule(self.sleep_fn)
+    UIManager:unschedule(self.retry_fn)
+    local saved = self.saved or {}
+    if IS_KINDLE then
+        sleeper.clear_alarm()
+        sleeper.resume_paused()
+        self.paused_apps = false
+        if saved.wifi == 1 then sleeper.set_wifi(true) end
+        sleeper.set_prevent_screensaver(saved.pss or 0)
+        sleeper.clear_state()
+    end
+    PluginShare.keepalive = saved.keepalive
+    PluginShare.pause_auto_suspend = saved.pause_auto_suspend
+    if saved.frontlight_was_on then Device:getPowerDevice():turnOnFrontlight() end
+    self:logBattery("stop", self:now())
+    if self.s then self:saveTimer() end
+    local screen = self.screen
+    self.screen, self.saved = nil, nil
+    if screen then UIManager:close(screen, "full") end
+    logger.info("deskclock: stopped")
+end
+
+-- ------------------------------------------------------------------ the loop
+
+-- Draw now and block until the e-ink update has finished, so the display's
+-- wakelock is released before we try to suspend.
+function Ctl:draw(now, mode)
+    mode = mode or self.s.refresh_mode
+    if not self.last_draw or logic.hour_changed(self.last_draw, now) then mode = "full" end
+    self.screen:refresh(mode)
+    UIManager:forceRePaint()
+    UIManager:waitForVSync()
+    self.last_draw = now
+end
+
+-- Invert the whole screen a few times: the timer alert (no speaker).
+function Ctl:flash()
+    for _ = 1, 3 do
+        for _, inv in ipairs({ true, false }) do
+            self.screen.inverted = inv
+            self.screen:refresh("full")
+            UIManager:forceRePaint()
+            UIManager:waitForVSync()
+        end
+    end
+end
+
+-- Next time we must be awake for, and whether deep sleep is allowed now.
+function Ctl:plan(now)
+    -- No night thinning while a timer runs or "Done" shows.
+    local busy = logic.timer_running(self.timer) or self.timer.done_until
+    local target = logic.wake_target(now, self.timer, { thin = {
+        enabled = self.s.thin_night and not busy, from_h = 1, to_h = 6, step_min = 10 } })
+    local awake_until = math.max(self.touch_until, self.controls_until)
+    -- Also wake to hide the controls, end the touch window, or drop "Done".
+    target = logic.earliest(target, now, self.controls_until, self.touch_until,
+        self.timer.done_until, logic.timer_next_change(self.timer, now))
+    local may_sleep = IS_KINDLE and self.s.deep_sleep
+        and now >= awake_until and now >= self.no_sleep_until
+        and target - now >= logic.MIN_SLEEP
+    return target, may_sleep
+end
+
+function Ctl:tick()
+    if not self.active or self.host_suspended then return end
+    UIManager:unschedule(self.tick_fn)
+    UIManager:unschedule(self.sleep_fn)
+    UIManager:unschedule(self.retry_fn)
+
+    local now = self:now()
+    local ev = logic.timer_check(self.timer, now)
+    if ev == "ended" then
+        self:saveTimer()
+        self.controls_until = 0
+        self:flash()
+        self.last_draw = now   -- the flash ended on a full refresh
+    elseif ev then             -- "late" / "expired": whole screen changes
+        self:saveTimer()
+        self.last_draw = nil
+    end
+    self:draw(now)
+    if now >= self.next_log then
+        self:logBattery("row", now)
+        self.next_log = math.floor(now / LOG_EVERY) * LOG_EVERY + LOG_EVERY
+    end
+
+    local target, may_sleep = self:plan(now)
+    if may_sleep then
+        -- Let KOReader poll input once first (a power press / tap during the
+        -- draw must be seen before we suspend).
+        self.sleep_target = target
+        UIManager:nextTick(self.sleep_fn)
+    else
+        UIManager:scheduleIn(math.max(1, target - now), self.tick_fn)
+    end
+end
+
+-- Runs one UI tick after tick(): re-check everything, then suspend.
+function Ctl:sleepStep()
+    if not self.active or self.host_suspended then return end
+    local now = self:now()
+    local target, may_sleep = self:plan(now)
+    if not may_sleep then
+        return UIManager:scheduleIn(math.max(1, target - now), self.tick_fn)
+    end
+    -- powerd must be idle: if it is entering its own suspend, stand aside.
+    local pst = sleeper.powerd_state()
+    if pst and pst ~= "" and pst ~= "active" then
+        logger.dbg("deskclock: powerd busy:", pst)
+        return UIManager:scheduleIn(2, self.tick_fn)
+    end
+    self:sleepUntil(target)
+end
+
+function Ctl:sleepUntil(target)
+    local t_call = self:now()
+    local irq_before = sleeper.irq_snapshot()
+    sleeper.rtc_sleep(logic.sleep_seconds(target, t_call))
+    local t_ret = self:now()
+    local kind = logic.classify_wake(t_call, t_ret, target)
+    logger.dbg("deskclock: wake", kind, t_ret - t_call, "s")
+    local st = self.stats
+    if st then
+        st.wakes = st.wakes + 1
+        if kind == "failed" then st.failed = st.failed + 1
+        else st.slept = st.slept + math.max(0, t_ret - t_call) end
+        if kind == "early" then st.early = st.early + 1 end
+    end
+
+    if kind == "normal" then
+        self.fails = 0
+        UIManager:nextTick(self.tick_fn)
+    elseif kind == "failed" then
+        -- Suspend refused (a wakeup source was busy): retry a few times, then
+        -- back off and stay awake for a while.
+        self.fails = self.fails + 1
+        if self.fails <= MAX_FAILS then
+            UIManager:scheduleIn(2, self.retry_fn)
+        else
+            self.fails = 0
+            self.no_sleep_until = t_ret + FAIL_BACKOFF
+            logger.warn("deskclock: suspend keeps failing, staying awake for", FAIL_BACKOFF, "s")
+            UIManager:scheduleIn(math.max(1, target - t_ret), self.tick_fn)
+        end
+    else -- early: power button (or another wake source)
+        self.fails = 0
+        sleeper.clear_alarm()
+        -- Debug aid: which interrupt line woke us (power key vs Qi vs hall).
+        local irq_after = sleeper.irq_snapshot()
+        for k, v in pairs(irq_after) do
+            if irq_before[k] and v > irq_before[k] then logger.info("deskclock: early wake irq", k, v - irq_before[k]) end
+        end
+        self.touch_until = t_ret + self.s.touch_window
+        -- Woken by hand: show the controls straight away.
+        self.controls_until = t_ret + CONTROLS_SECS
+        UIManager:nextTick(self.tick_fn)
+    end
+end
+
+function Ctl:retry()
+    if not self.active or self.host_suspended then return end
+    self:tick()   -- re-plans from now; tick sleeps again if still allowed
+end
+
+-- ------------------------------------------------------------------ input / events
+
+-- Any tap: keep touch alive and re-plan. With show_controls, reveal them.
+function Ctl:touched(show_controls)
+    if not self.active then return end
+    local now = self:now()
+    self.touch_until = now + self.s.touch_window
+    if show_controls then self.controls_until = now + CONTROLS_SECS end
+    UIManager:nextTick(self.tick_fn)
+end
+
+function Ctl:showControls() self:touched(true) end
+
+function Ctl:hideControls()
+    self.controls_until = 0
+    self:touched(false)
+end
+
+function Ctl:dismissDone()
+    self.timer.done_until = nil
+    self:saveTimer()
+    self.last_draw = nil          -- whole screen changes: one full refresh
+    self:touched(false)
+end
+
+-- Step through the faces (delta = +1 / -1), keeping the controls up.
+function Ctl:stepFace(delta)
+    local faces = ClockScreen.FACES
+    local cur = (ClockScreen.FACE_BY_ID[self:faceId()] or faces[1]).index
+    local nxt = (cur - 1 + delta) % #faces + 1
+    self.s.face = faces[nxt].id
+    save_settings(self.s)
+    -- "ui" refresh (no flash) while browsing; the hourly full refresh cleans up.
+    self:touched(true)
+end
+
+-- A control-strip button (see deskclock_screen paintControls).
+function Ctl:action(id, arg)
+    if not self.active then return end
+    local now = self:now()
+    if id == "exit" then return self:stop() end
+    if id == "face" then return self:stepFace(arg) end
+    if id == "timer_start" then
+        logic.timer_start(self.timer, now, arg)
+        self.controls_until = 0   -- show the countdown right away
+        self.last_draw = nil
+    elseif id == "timer_add" then
+        logic.timer_add(self.timer, now, arg)
+    elseif id == "timer_cancel" then
+        logic.timer_cancel(self.timer)
+        self.controls_until = 0
+        self.last_draw = nil
+    end
+    self:saveTimer()
+    self:touched(self.controls_until > now)
+end
+
+-- KOReader is entering its own (powerd) suspend: never call rtcwake now.
+function Ctl:onHostSuspend()
+    if not self.active then return end
+    self.host_suspended = true
+    UIManager:unschedule(self.tick_fn)
+    UIManager:unschedule(self.sleep_fn)
+    UIManager:unschedule(self.retry_fn)
+    -- Don't leave Amazon's apps frozen through powerd's suspend handshake.
+    if IS_KINDLE and self.paused_apps then sleeper.resume_paused() end
+end
+
+function Ctl:onHostResume()
+    if not self.active then return end
+    self.host_suspended = false
+    if IS_KINDLE and self.paused_apps then sleeper.pause_apps(self.s.pause_list) end
+    -- KOReader already queues a full refresh on resume: don't add a second one.
+    self.last_draw = self:now()
+    self.touch_until = self:now() + self.s.touch_window
+    UIManager:nextTick(self.tick_fn)
+end
+
+-- Stable function references (unschedule() matches by reference), each
+-- wrapped so a Lua error stops the clock cleanly.
+Ctl.tick_fn = function() Ctl:guard(function() Ctl:tick() end) end
+Ctl.sleep_fn = function() Ctl:guard(function() Ctl:sleepStep() end) end
+Ctl.retry_fn = function() Ctl:guard(function() Ctl:retry() end) end
+
+-- ===================================================================== plugin
+
+local DeskClock = WidgetContainer:extend{
+    name = "deskclock",
+    is_doc_only = false,
+}
+
+function DeskClock:init()
+    -- An earlier run that crashed may have left Wi-Fi off / apps paused.
+    if IS_KINDLE and not Ctl.active then sleeper.restore_leftovers() end
+    self.ui.menu:registerToMainMenu(self)
+end
+
+local function toggle_item(text, key, help)
+    return {
+        text = text,
+        help_text = help,
+        checked_func = function() return settings()[key] end,
+        callback = function()
+            local s = settings()
+            s[key] = not s[key]
+            save_settings(s)
+        end,
+    }
+end
+
+function DeskClock:addToMainMenu(menu_items)
+    menu_items.deskclock = {
+        text = _("Desk clock"),
+        sorting_hint = "more_tools",
+        sub_item_table = {
+            {
+                text = _("Start desk clock"),
+                callback = function(touchmenu_instance)
+                    if touchmenu_instance then touchmenu_instance:closeMenu() end
+                    UIManager:nextTick(function() Ctl:guard(function() Ctl:start() end) end)
+                end,
+                separator = true,
+            },
+            {
+                text_func = function()
+                    local f = ClockScreen.FACE_BY_ID[settings().face] or ClockScreen.FACES[1]
+                    return _("Clock face") .. ": " .. f.name
+                end,
+                sub_item_table_func = function()
+                    local items = {}
+                    for _, f in ipairs(ClockScreen.FACES) do
+                        items[#items + 1] = {
+                            text = f.name .. "   21:45",
+                            -- draw this entry in the face's own font
+                            font_func = function(size) return ClockScreen.menuFaceFor(f, size) end,
+                            radio = true,
+                            checked_func = function() return settings().face == f.id end,
+                            callback = function()
+                                local s = settings(); s.face = f.id; save_settings(s)
+                            end,
+                        }
+                    end
+                    return items
+                end,
+            },
+            {
+                text_func = function()
+                    local p = settings().font_path
+                    local f = p and io.open(p, "rb")
+                    if f then f:close() else p = nil end
+                    return _("Font") .. ": " .. (p and p:match("([^/]+)$") or _("face default"))
+                end,
+                sub_item_table_func = function()
+                    local items = { {
+                        text = _("Face default"),
+                        radio = true,
+                        checked_func = function() return settings().font_path == nil end,
+                        callback = function() local s = settings(); s.font_path = nil; save_settings(s) end,
+                        separator = true,
+                    } }
+                    local ok, FontList = pcall(require, "fontlist")
+                    local list = ok and FontList:getFontList() or {}
+                    local seen = {}
+                    for _, path in ipairs(list) do
+                        local base = path:match("([^/]+)$") or path
+                        if not seen[base] and base:lower():match("%.[ot]t[fc]$") then
+                            seen[base] = true
+                            items[#items + 1] = {
+                                text = base:gsub("%.[^.]+$", "") .. "   21:45",
+                                -- draw this entry in the font itself
+                                font_func = function(size) return ClockScreen.menuFaceForPath(path, size) end,
+                                radio = true,
+                                checked_func = function() return settings().font_path == path end,
+                                callback = function() local s = settings(); s.font_path = path; save_settings(s) end,
+                            }
+                        end
+                    end
+                    return items
+                end,
+            },
+            toggle_item(_("Show the date"), "show_date"),
+            toggle_item(_("Battery log"), "battery_log",
+                _("Every 10 minutes, add a line with the battery level and how often the clock slept and woke to /mnt/us/deskclock-battery.csv.")),
+            toggle_item(_("Classic face: hours above minutes"), "classic_stacked"),
+            {
+                text = _("About face fonts"),
+                keep_menu_open = true,
+                callback = function()
+                    UIManager:show(require("ui/widget/infomessage"):new{
+                        text = _("Each face has its own open-licence font. Put the .ttf files in deskclock.koplugin/fonts/. Until then the faces use KOReader's built-in fonts. \"Font\" above overrides the face's font."),
+                    })
+                end,
+                separator = true,
+            },
+            toggle_item(_("Deep sleep between updates"), "deep_sleep",
+                _("Sleep between minute updates and wake on a timer. Uses far less battery. Press the power button to use touch.")),
+            toggle_item(_("Turn Wi-Fi off while running"), "wifi_off"),
+            toggle_item(_("Turn frontlight off while running"), "frontlight_off"),
+            toggle_item(_("Update every 10 min at night (1-6 am)"), "thin_night"),
+            toggle_item(_("Pause background apps (experimental)"), "pause_apps",
+                _("Pauses Amazon's background apps while the clock runs and resumes them on exit. Untested: leave off unless you know you want it.")),
+        },
+    }
+end
+
+-- KOReader exiting / restarting: these are broadcast before UIManager:quit()
+-- empties the window stack, so restore everything here.
+function DeskClock:onExit() Ctl:stop() end
+function DeskClock:onRestart() Ctl:stop() end
+
+return DeskClock
