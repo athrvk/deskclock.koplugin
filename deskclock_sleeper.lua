@@ -122,7 +122,8 @@ end
 -- A small shell in /tmp that waits for KOReader's process to end. If KOReader
 -- dies without the clock's own exit (crash, kill, out of memory) it undoes
 -- what the state file lists, so the stock UI isn't left with Wi-Fi off,
--- the screensaver blocked, charging paused or apps frozen. stop() kills it.
+-- the screensaver blocked or apps frozen. stop() kills it. (Charging is the
+-- Smart charge limit plugin's job, with its own watchdog.)
 M.WATCHDOG = "/tmp/deskclock-watchdog.sh"
 M.WATCHDOG_PID = "/tmp/deskclock-watchdog.pid"
 local WATCHDOG_SH = [[
@@ -135,16 +136,6 @@ rm -f /tmp/deskclock-watchdog.pid
 [ -f "$STATE" ] || exit 0
 v() { sed -n "s/^$1=//p" "$STATE" | head -n 1; }
 { echo 0 > /sys/class/rtc/rtc0/wakealarm; } 2>/dev/null
-# Charging back on, but never over one of Amazon's thermal cut-offs.
-CS=1
-for d in /sys/class/thermal/cooling_device*; do
-  [ "$(cat "$d/type" 2>/dev/null)" = bd71827_cooling_dev ] && CS=$(cat "$d/cur_state" 2>/dev/null)
-done
-[ "$(v chg)" = 1 ] && [ "$CS" != 0 ] && { echo 1 > /sys/class/power_supply/bd71827_bat/charging; } 2>/dev/null
-TL=$(cat /sys/class/power_supply/bd71827_bat/thermal_input_power_limit 2>/dev/null)
-if [ "$(v wpc)" = 1 ] && ! { [ "$TL" = 0 ] && [ "$(v tlnz)" = 1 ]; }; then
-  { echo 1 > /sys/class/power_supply/Wireless/input_current_limit; } 2>/dev/null
-fi
 P=$(v pss); [ -n "$P" ] && lipc-set-prop com.lab126.powerd preventScreenSaver "$P" >/dev/null 2>&1
 [ "$(v wifi)" = 1 ] && lipc-set-prop com.lab126.wifid enable 1 >/dev/null 2>&1
 [ -f "$PAUSED" ] && kill -CONT $(cat "$PAUSED") 2>/dev/null
@@ -210,7 +201,7 @@ M.STATE_FILE = (ok_ds and DataStorage and DataStorage:getSettingsDir() or "/tmp"
 -- at the next plugin init. Values are small integers.
 function M.save_state(t)
     local lines = {}
-    for _, k in ipairs({ "wifi", "pss", "fl", "chg", "wpc", "tlnz" }) do
+    for _, k in ipairs({ "wifi", "pss", "fl" }) do
         if tonumber(t[k]) then table.insert(lines, k .. "=" .. math.floor(t[k])) end
     end
     write_file(M.STATE_FILE, table.concat(lines, "\n") .. "\n")
@@ -228,6 +219,39 @@ function M.clear_state()
     os.remove(M.STATE_FILE)
 end
 
+-- ---------------------------------------------------------------- legacy charging restore
+-- The charge limit now lives in the Smart charge limit plugin. Desk clock
+-- 1.3.0 and older paused charging themselves and noted it in the state file
+-- (chg / wpc / tlnz). If such a run ended in a crash or a reboot, switch
+-- charging back on once, here: only ever "1", never over one of Amazon's
+-- thermal cut-offs (same rules as 1.3.0). This version never writes these.
+local function legacy_resume_charging(t)
+    local function num(path) return tonumber((read_file(path) or ""):match("%-?%d+")) end
+    if t.chg == 1 then
+        local cut = false
+        for i = 0, 127 do   -- it's cooling_device49 on a PW5 SE
+            local d = "/sys/class/thermal/cooling_device" .. i
+            local ty = read_file(d .. "/type")
+            if ty and ty:match("^%s*(.-)%s*$") == "bd71827_cooling_dev" then
+                cut = num(d .. "/cur_state") == 0
+                break
+            end
+        end
+        if cut then logger.warn("deskclock: battery charging is cut by Amazon's thermal control; left off")
+        else write_file(M.BATT .. "/charging", "1") end
+    end
+    local wpc = "/sys/class/power_supply/Wireless/input_current_limit"
+    local f = t.wpc == 1 and io.open(wpc, "r+")
+    if f then
+        f:close()
+        if num(M.BATT .. "/thermal_input_power_limit") == 0 and t.tlnz == 1 then
+            logger.warn("deskclock: Qi receiver is cut by Amazon's thermal control; left off")
+        else
+            write_file(wpc, "1")
+        end
+    end
+end
+
 -- Restore a state saved by an earlier run that never reached stop().
 -- After a crash (KOReader restarted without our stop()): undo what the state
 -- file says we changed. Every step on its own, so one failure can't skip the
@@ -238,141 +262,12 @@ function M.restore_leftovers()
         logger.warn("deskclock: restoring state left by an earlier run")
         if t.wifi == 1 then pcall(M.set_wifi, true) end
         if t.pss then pcall(M.set_prevent_screensaver, t.pss) end
-        if t.chg == 1 or t.wpc == 1 then pcall(M.resume_charging, t) end
+        if t.chg == 1 or t.wpc == 1 then pcall(legacy_resume_charging, t) end
         pcall(M.clear_alarm)
         pcall(M.clear_state)
     end
     pcall(M.resume_paused)
     return t
-end
-
--- ---------------------------------------------------------------- charge limit
--- The charger driver's own on/off switch (the same file Amazon's battstressd
--- uses; it sets it back to 1 at every boot). We only ever write "0"/"1" here,
--- and always "1" again on exit, on KOReader's suspend and after a crash.
-M.CHARGE_SWITCH = M.BATT .. "/charging"
-
-function M.charge_switch_supported()
-    local f = io.open(M.CHARGE_SWITCH, "r+")
-    if f then f:close(); return true end
-    return false
-end
-
--- The Qi receiver's own off switch (its /EN pin, via Amazon's idtp922x
--- driver; the same switch Amazon's thermal protection uses). Off: the
--- receiver stops answering the charger, so the charger idles with its light
--- off. On: the charger starts again by itself at its next check, no lifting.
--- Pausing with only the battery switch on Qi is NOT safe: the charger keeps
--- powering an idle receiver, which drops the link and runs the chip hot.
-M.WPC_SWITCH = "/sys/class/power_supply/Wireless/input_current_limit"
-
-function M.wireless_switch_supported()
-    local f = io.open(M.WPC_SWITCH, "r+")
-    if f then f:close(); return true end
-    return false
-end
-
--- true = receiver on, false = off, nil = no such switch
-function M.wireless_enabled()
-    local v = tonumber((read_file(M.WPC_SWITCH) or ""):match("%d+"))
-    if v == nil then return nil end
-    return v ~= 0
-end
-
--- Qi charger connected and powering the receiver right now.
-M.WPC_ONLINE = "/sys/class/power_supply/Wireless/online"
-function M.on_qi()
-    local v = tonumber((read_file(M.WPC_ONLINE) or ""):match("%d+"))
-    return v ~= nil and v > 0
-end
-
--- true = charging allowed (battery switch on with a charger, or the Qi
--- receiver on), false = paused, nil = unknown
-function M.charging_allowed()
-    local v = tonumber((read_file(M.CHARGE_SWITCH) or ""):match("%d+"))
-    if v == nil then return nil end
-    return v ~= 0 or M.wireless_enabled() == true
-end
-
--- Amazon's own thermal cut-offs, which a resume must never override:
---  * battery charging: cooling device "bd71827_cooling_dev", cur_state 0 = cut
---  * Qi receiver: bd71827_bat/thermal_input_power_limit 0 = cut. It also reads
---    0 if Amazon never set it, so it only counts as a cut if it was non-zero
---    when we paused (state key tlnz).
-local cdev_state_path
-function M.thermal_charge_cut()
-    if cdev_state_path == nil then
-        cdev_state_path = false
-        for i = 0, 127 do   -- it's cooling_device49 on a PW5 SE
-            local p = "/sys/class/thermal/cooling_device" .. i
-            local ty = read_file(p .. "/type")
-            if ty and ty:match("^%s*(.-)%s*$") == "bd71827_cooling_dev" then
-                cdev_state_path = p .. "/cur_state"
-                break
-            end
-        end
-    end
-    if not cdev_state_path then return false end
-    return tonumber((read_file(cdev_state_path) or ""):match("%d+")) == 0
-end
-
-M.WPC_LIMIT = M.BATT .. "/thermal_input_power_limit"
-function M.wpc_thermal_limit()
-    return tonumber((read_file(M.WPC_LIMIT) or ""):match("%-?%d+"))
-end
-
--- Pause charging. On Qi: only the receiver goes off (battery switch stays on,
--- so nobody re-enabling the receiver can make the bad "receiver on, battery
--- off" state). Elsewhere (USB): receiver off too if it's on, then battery
--- switch off. `prev` = what an earlier pause switched off (merged in);
--- `before(plan)` is called before any switch moves, so the state file is
--- written first. Returns the plan: chg / wpc / tlnz = 1 for what we turned off.
-function M.pause_charging(prev, before)
-    local plan = {}
-    for k, v in pairs(prev or {}) do plan[k] = v end
-    local qi = M.on_qi()
-    local wpc_now = M.wireless_switch_supported() and M.wireless_enabled() == true
-    if wpc_now then
-        local l = M.wpc_thermal_limit()
-        plan.wpc = 1
-        plan.tlnz = (l ~= nil and l ~= 0) and 1 or nil
-    end
-    if not qi then plan.chg = 1 end
-    if before then before(plan) end
-    if wpc_now then write_file(M.WPC_SWITCH, "0") end
-    if not qi then write_file(M.CHARGE_SWITCH, "0") end
-    return plan
-end
-
--- Undo a pause: battery switch first, then the receiver; each only if we
--- switched it off and Amazon's thermal code hasn't cut it since.
-function M.resume_charging(plan)
-    plan = plan or {}
-    if plan.chg == 1 then
-        if M.thermal_charge_cut() then
-            logger.warn("deskclock: battery charging is cut by Amazon's thermal control; left off")
-        else
-            write_file(M.CHARGE_SWITCH, "1")
-        end
-    end
-    if plan.wpc == 1 and M.wireless_switch_supported() then
-        if M.wpc_thermal_limit() == 0 and plan.tlnz == 1 then
-            logger.warn("deskclock: Qi receiver is cut by Amazon's thermal control; left off")
-        else
-            write_file(M.WPC_SWITCH, "1")
-        end
-    end
-end
-
--- A charger (USB or Qi) is connected: some non-battery supply reports online=1.
-local SUPPLY_DIR = "/sys/class/power_supply/"
-local SUPPLIES = { "bd71827_ac", "Wireless", "bd71827_usb", "idt_wireless_power", "usb", "ac", "wireless" }
-function M.charger_online()
-    for _, name in ipairs(SUPPLIES) do
-        local v = tonumber((read_file(SUPPLY_DIR .. name .. "/online") or ""):match("%d+"))
-        if v and v > 0 then return true end
-    end
-    return false
 end
 
 -- Touch controller interrupt count (from /proc/interrupts only; never the

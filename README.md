@@ -2,7 +2,7 @@
 
 **Turn your Kindle into a beautiful e-ink desk clock that runs for weeks on a charge.**
 
-It has 26 hand-tuned clock faces, a one-tap timer and a focus (pomodoro) timer, all on a paper-like screen that doesn't glow. Between minute updates the Kindle deep-sleeps, drawing only about **2–3 mA**. In our tests that works out to roughly **three weeks on one charge** with the frontlight off. On a charger it can run indefinitely, with an optional charge limit to protect the battery.
+It has 26 hand-tuned clock faces, a one-tap timer and a focus (pomodoro) timer, all on a paper-like screen that doesn't glow. Between minute updates the Kindle deep-sleeps, drawing only about **2–3 mA**. In our tests that works out to roughly **three weeks on one charge** with the frontlight off. On a charger it can run indefinitely, with an optional charge limit ([Smart charge limit](https://github.com/athrvk/smartchargelimit.koplugin) plugin) to protect the battery.
 
 ![The six Digits faces](docs/faces-preview.png)
 
@@ -21,7 +21,7 @@ It has 26 hand-tuned clock faces, a one-tap timer and a focus (pomodoro) timer, 
   - At night, it can update every 10 minutes instead.
 - 🍅 **It helps you focus.** One tap starts a 25/5 focus timer, shown as a calm ring of ticks. Breaks turn the screen white on black, so you know you're on a break without reading anything.
 - 🌅 **It knows your sky.** The Daylight and Horizon faces can show your real sunrise and sunset (optional).
-- 🔌 **It can live on any stand, or on a charger.** Prop it up anywhere, or snap it onto a MagSafe or Qi charging stand and leave it there. An optional limit keeps the battery between 40 % and 80 %, switching the charger off and on by itself. [See the setup](#make-it-a-permanent-desk-clock).
+- 🔌 **It can live on any stand, or on a charger.** Prop it up anywhere, or snap it onto a MagSafe or Qi charging stand and leave it there. An optional limit (the separate [Smart charge limit](https://github.com/athrvk/smartchargelimit.koplugin) plugin) keeps the battery between 40 % and 80 %, switching the charger off and on by itself. [See the setup](#make-it-a-permanent-desk-clock).
 - 💤 **It can be your lock screen.** Turn on *Show the clock instead of sleeping*, and when you put the Kindle down the clock takes over from KOReader's idle sleep. One tap and Exit, and you're back on your page.
 - 🛟 **It's safe.** Exiting, a crash or a reboot always puts every setting back the way it was.
 
@@ -98,16 +98,16 @@ The plugin is also tagged `koreader-plugin`, so you can find and install it with
 - **Any Qi wireless charging stand or pad** also works, as long as your Kindle has wireless charging (for example, the Paperwhite Signature Edition).
 - **A USB cable** works on any Kindle.
 
-**On a charger, turn on Charge limit:**
-1. Open **Tools › Desk clock** and tick **Charge limit: pause at 80 %, resume at 40 %**.
+**On a charger, turn on a charge limit:**
+1. Install the [Smart charge limit](https://github.com/athrvk/smartchargelimit.koplugin) plugin and turn it on: **Settings › Device › Smart charge limit › Charge limit** (pause at 80 %, resume at 40 %).
 2. For the lowest drain, also tick **Turn frontlight off while running** and **Update every 10 min at night (1-6 am)**.
 3. Tap **Start desk clock**.
 
 **What happens next:**
-- **At 80 %, charging stops.** On a wireless charger, the plugin switches off the Kindle's wireless receiver, so the charger has nothing to power and idles. On USB, it switches off battery charging.
+- **At 80 %, charging stops.** On a wireless charger, Smart charge limit switches off the Kindle's wireless receiver, so the charger has nothing to power and idles. On USB, it switches off battery charging.
 - **At 40 %, charging starts again by itself,** within a few seconds. You never need to lift the Kindle off or replug it.
 - **The charger is idle most of the time.** The clock draws only a few mA, so the battery takes days to fall from 80 % to 40 %, and it never sits at 100 % all day.
-- **Exiting the clock, a crash or a reboot** always turns charging back on.
+- **Exiting KOReader, KOReader's own sleep, a crash or a reboot** always turns charging back on. The desk clock asks Smart charge limit to check at every wake, so the limit keeps working while the clock deep-sleeps.
 
 **Tested setup:** a Paperwhite 5 Signature Edition on a MagSafe charger stand with a metal ring.
 
@@ -127,7 +127,7 @@ You can also set the following in the **Desk clock** menu:
 - deep sleep, Wi-Fi off and frontlight off;
 - night thinning (10-minute updates from 01:00 to 06:00);
 - battery log, and clearing it;
-- charge limit;
+- charge limit (shows the Smart charge limit plugin's setting, or how to get it);
 - finding your location (for real sunrise and sunset);
 - pausing background apps (experimental).
 
@@ -169,7 +169,7 @@ You can also set the following in the **Desk clock** menu:
 - **When suspend is refused,** it retries after 0.5 s, then every 2 s. After 5 refusals in a row it stays awake for 5 min.
   - On a Paperwhite 5 the kernel refuses about 1 wake in 3 with "Device or resource busy", about 2 s after the RTC wake, without logging a reason.
   - The quick retry always works.
-- **Exit safety:** Exit restores every setting it changed: Wi-Fi, `preventScreenSaver`, the frontlight, charging, the RTC alarm and paused apps. Each step runs on its own, so one failure can't skip the rest.
+- **Exit safety:** Exit restores every setting it changed: Wi-Fi, `preventScreenSaver`, the frontlight, the RTC alarm and paused apps. Each step runs on its own, so one failure can't skip the rest.
 - **Crash safety:** everything it changes is first saved to `koreader/settings/deskclock.state`, so it survives a reboot. If KOReader dies without a clean exit, a small watchdog script in `/tmp` restores the settings straight away; otherwise the next KOReader start does.
 
 </details>
@@ -177,17 +177,11 @@ You can also set the following in the **Desk clock** menu:
 <details>
 <summary><b>Charge limit (Kindle)</b></summary>
 
-Keeping a battery at 100 % all day wears it faster. With **Charge limit** on, while the clock runs:
+Keeping a battery at 100 % all day wears it faster. The charge limit is now a separate plugin, **[Smart charge limit](https://github.com/athrvk/smartchargelimit.koplugin)**, so it also works while you read, not only while the clock runs. It has the same safety rules (Qi: only the wireless receiver is switched off; exit, KOReader's own sleep, a crash and a reboot switch charging back on, never over Amazon's thermal cut-offs).
 
-- At **80 %** on a charger, charging pauses:
-  - **USB:** the PMIC's charge switch (`bd71827_bat/charging`) is turned off.
-  - **Qi:** the wireless receiver is switched off (`Wireless/input_current_limit`, the receiver's enable pin, the same switch Amazon's thermal protection uses). The charger finds nothing to power and idles with its light off.
-- At **40 %**, charging resumes. On Qi the charger starts again by itself within a few seconds, so there's no need to lift the Kindle.
-- **Exit, KOReader's own sleep, a crash and a reboot** always switch charging back on, but never over one of Amazon's thermal cut-offs.
+While the clock runs, it asks Smart charge limit to check at every wake (KOReader's own timers don't run while the clock deep-sleeps). With pauses and resumes, the battery log gets `charge_paused` / `charge_resumed` rows as before.
 
-Switching off only the battery charging while staying on Qi is *not* safe, and the plugin never does it: the charger keeps powering an idle receiver, the link drops in and out, and the receiver chip runs hot. If a Kindle's receiver doesn't react to the switch, the plugin turns the limit off by itself.
-
-Tested on a Paperwhite 5 Signature Edition with a Qi charger. Other models may not have these switches; if not, the option does nothing.
+**Moving from Desk clock 1.3.0 or older:** those versions had the limit built in (*Charge limit: pause at 80 %, resume at 40 %* in the Desk clock menu). Install Smart charge limit: on its first start it takes over that setting (on/off and both levels). The Desk clock menu item now shows the plugin's setting, or *Install the Smart charge limit plugin* when it's missing. If a 1.3.0 run crashed or rebooted with charging paused, this version still switches charging back on at its next start.
 
 </details>
 
@@ -230,7 +224,7 @@ cd tests && TZ=UTC luajit test_logic.lua   # 142 tests
 | `deskclock_faces_*.lua` | The Dials, Type and Ambient face families |
 | `deskclock_logic.lua` | Pure time, wake, timer, focus (pomodoro), word-clock and sunrise logic |
 | `deskclock_location.lua` | The optional IP-based location lookup |
-| `deskclock_sleeper.lua` | `rtcwake`, sysfs, `lipc`, battery, charge limit, crash-safe state and watchdog |
+| `deskclock_sleeper.lua` | `rtcwake`, sysfs, `lipc`, battery, crash-safe state and watchdog |
 
 To preview faces on a PC (all families), `tools/preview` runs the real face code and renders it with the real fonts. It needs Windows Python with Pillow, plus LuaJIT in WSL.
 
