@@ -451,6 +451,17 @@ function M.append_line(path, line)
     return true
 end
 
+-- Rewrite a text file through a temporary file and a rename, so a crash
+-- midway leaves either the old file or the new one, never half of it.
+function M.rewrite_lines(path, lines)
+    local tmp = path .. ".tmp"
+    local f = io.open(tmp, "w")
+    if not f then return false end
+    for _, line in ipairs(lines) do f:write(line, "\n") end
+    f:close()
+    return os.rename(tmp, path) and true or false
+end
+
 -- ---------------------------------------------------------------- pausing
 
 local function pids_of(name)

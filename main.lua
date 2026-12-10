@@ -14,6 +14,7 @@ local PluginShare = require("pluginshare")
 local UIManager = require("ui/uimanager")
 local WidgetContainer = require("ui/widget/container/widgetcontainer")
 local logger = require("logger")
+local lfs = require("libs/libkoreader-lfs")
 local _ = require("gettext")
 local T = require("ffi/util").template
 
@@ -43,7 +44,7 @@ local DEFAULTS = {
     refresh_mode = "ui",      -- minute refresh: "ui" (clean) or "fast" (A2/DU)
     face = "classic",         -- clock face id (see deskclock_screen FACES)
     show_date = false,        -- small date line under the time
-    battery_log = true,       -- append a battery line to BATTERY_LOG every 10 min
+    battery_log = false,      -- append a battery line to BATTERY_LOG every 10 min (kept 30 days)
     charge_limit = false,     -- pause charging at charge_stop %, resume at charge_resume % (Kindle)
     charge_stop = 80,
     charge_resume = 40,
@@ -110,6 +111,24 @@ function Ctl:logBattery(event, now)
         self.stats = new_stats(now)
     end)
     if not ok then logger.warn("deskclock: battery log failed:", err) end
+end
+
+-- Drop battery-log rows older than 30 days (runs at clock start, log on or off).
+function Ctl:trimBatteryLog(now)
+    if not IS_KINDLE then return end
+    local ok, err = pcall(function()
+        local f = io.open(BATTERY_LOG, "r")
+        if not f then return end
+        local lines = {}
+        for line in f:lines() do lines[#lines + 1] = line end
+        f:close()
+        local keep, dropped = logic.log_trim(lines, now)
+        if dropped > 0 then
+            sleeper.rewrite_lines(BATTERY_LOG, keep)
+            logger.info("deskclock: battery log trimmed,", dropped, "old rows dropped")
+        end
+    end)
+    if not ok then logger.warn("deskclock: battery log trim failed:", err) end
 end
 
 function Ctl:now() return os.time() end
@@ -233,6 +252,7 @@ function Ctl:start()
     self.last_draw = now      -- show() already does the full refresh
     self.touch_until = now + s.touch_window
     self.stats = new_stats(now)
+    self:trimBatteryLog(now)
     self:logBattery("start", now)
     self.next_log = math.floor(now / LOG_EVERY) * LOG_EVERY + LOG_EVERY
     logger.info("deskclock: started, touch irqs", IS_KINDLE and sleeper.touch_irqs() or "-")
@@ -738,7 +758,23 @@ function DeskClock:addToMainMenu(menu_items)
             },
             toggle_item(_("Show the date"), "show_date"),
             toggle_item(_("Battery log"), "battery_log",
-                _("Every 10 minutes, add a line with the battery level and how often the clock slept and woke to /mnt/us/deskclock-battery.csv.")),
+                _("While the clock runs, every 10 minutes add a line with the battery level and how often the clock slept and woke to /mnt/us/deskclock-battery.csv. Rows older than 30 days are removed when the clock starts.")),
+            {
+                text = _("Clear battery log"),
+                enabled_func = function() return lfs.attributes(BATTERY_LOG, "mode") == "file" end,
+                keep_menu_open = true,
+                callback = function(touchmenu_instance)
+                    local ConfirmBox = require("ui/widget/confirmbox")
+                    UIManager:show(ConfirmBox:new{
+                        text = _("Delete the battery log?\n\n/mnt/us/deskclock-battery.csv\n\nThis can't be undone."),
+                        ok_text = _("Delete"),
+                        ok_callback = function()
+                            os.remove(BATTERY_LOG)
+                            if touchmenu_instance then touchmenu_instance:updateItems() end
+                        end,
+                    })
+                end,
+            },
             {
                 text_func = function()
                     local s = settings()

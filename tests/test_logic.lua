@@ -212,6 +212,20 @@ eq(Loc.stale(nil, 100), true, "loc: missing is stale")
 eq(Loc.stale({ lat = 1, lon = 2, at = 100 }, 200), false, "loc: fresh")
 eq(Loc.stale({ lat = 1, lon = 2, at = 100 }, 100 + Loc.MAX_AGE + 1), true, "loc: week old")
 
+-- battery log trim (30 days)
+do
+    local now = at(12, 0, 0)  -- 2026-12-09 12:00
+    local lines = { "time,event,pct", "2026-11-01 08:00:00,tick,80", "2026-11-09 11:59:59,tick,79",
+        "2026-11-09 12:00:00,tick,78", "2026-12-09 11:50:00,tick,77", "garbage line" }
+    local keep, dropped = L.log_trim(lines, now)
+    eq(dropped, 2, "log: two rows older than 30 days dropped")
+    eq(keep[1], "time,event,pct", "log: header kept")
+    eq(keep[2], "2026-11-09 12:00:00,tick,78", "log: row exactly 30 days old kept")
+    eq(#keep, 4, "log: newer rows and non-rows kept")
+    local k2, d2 = L.log_trim({ "time,event" }, now)
+    eq(d2, 0, "log: header-only file untouched"); eq(#k2, 1, "log: header-only keeps header")
+end
+
 print(("%d passed, %d failed"):format(pass, fail))
 os.exit(fail == 0 and 0 or 1)
 

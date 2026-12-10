@@ -529,4 +529,26 @@ function M.sun_times(now, lat, lon, tz_hours)
     return rise, set
 end
 
+-- ---------------------------------------------------------------- battery log
+
+M.LOG_KEEP_DAYS = 30
+
+-- Lines of the battery CSV to keep: the header (any line not starting with a
+-- date) and rows stamped at or after `now` minus LOG_KEEP_DAYS. Rows start
+-- "YYYY-MM-DD HH:MM:SS", so a string compare is a time compare. Returns the
+-- kept lines and how many were dropped.
+function M.log_trim(lines, now)
+    local cutoff = os.date("%Y-%m-%d %H:%M:%S", now - M.LOG_KEEP_DAYS * 86400)
+    local keep, dropped = {}, 0
+    for _, line in ipairs(lines) do
+        local stamp = line:match("^(%d%d%d%d%-%d%d%-%d%d %d%d:%d%d:%d%d)")
+        if stamp and stamp < cutoff then
+            dropped = dropped + 1
+        else
+            keep[#keep + 1] = line
+        end
+    end
+    return keep, dropped
+end
+
 return M

@@ -102,7 +102,7 @@ You can also set the following in the **Desk clock** menu:
 - clock face (by family), font and date line;
 - deep sleep, Wi-Fi off and frontlight off;
 - night thinning (10-minute updates from 01:00 to 06:00);
-- battery log;
+- battery log, and clearing it;
 - charge limit;
 - finding your location (for real sunrise and sunset);
 - pausing background apps (experimental).
@@ -125,7 +125,7 @@ You can also set the following in the **Desk clock** menu:
 - **"Three weeks" is an estimate:** a full battery of about 1700 mAh divided by about 3 mA. The frontlight (off in these runs; it's left as it is by default), the face and Wi-Fi all change the result.
 - **Pause background apps** (experimental) made no difference in these runs, so it stays off by default.
 
-**Measure your own:** the **battery log** (on by default) writes a CSV row to `/mnt/us/deskclock-battery.csv` every 10 minutes, with columns for:
+**Measure your own:** turn on **Battery log** (off by default). While the clock runs, it writes a CSV row to `/mnt/us/deskclock-battery.csv` every 10 minutes. Rows older than 30 days are removed when the clock starts, and **Clear battery log** in the menu deletes the file. The columns are:
 - battery %, charge, current, voltage and temperature;
 - the PMIC coulomb counter;
 - wakes, early wakes and failed suspends;
@@ -195,7 +195,7 @@ With **Find my location automatically** on, the Daylight and Horizon faces use y
 The pure logic has no KOReader dependencies, so you can unit-test it with plain LuaJIT:
 
 ```sh
-cd tests && TZ=UTC luajit test_logic.lua   # 136 tests
+cd tests && TZ=UTC luajit test_logic.lua   # 142 tests
 ```
 
 | File | Role |
