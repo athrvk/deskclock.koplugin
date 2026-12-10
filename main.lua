@@ -562,7 +562,7 @@ end
 -- ------------------------------------------------------------------ charge limit
 -- The charge limit lives in the Smart charge limit plugin (smartchargelimit.koplugin).
 -- KOReader's timers don't run while the clock deep-sleeps, so ask it to check
--- at every wake. Looked up each time: plugins load in alphabetical order.
+-- at every wake. Looked up each time: never rely on the plugin load order.
 
 local function smartcharge()
     local sc = PluginShare.smartcharge
