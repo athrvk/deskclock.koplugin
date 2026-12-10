@@ -809,8 +809,9 @@ function DeskClock:addToMainMenu(menu_items)
                 -- The limit itself is in the Smart charge limit plugin.
                 text_func = function()
                     local sc = smartcharge()
-                    local st = sc and type(sc.status) == "function" and sc.status()
-                    if type(st) ~= "table" then return _("Install the Smart charge limit plugin") end
+                    if not sc then return _("Install the Smart charge limit plugin") end
+                    local st = type(sc.status) == "function" and sc.status()
+                    if type(st) ~= "table" then return _("Charge limit: unknown (Smart charge limit)") end
                     if not st.enabled then return _("Charge limit: off (Smart charge limit)") end
                     return T(_("Charge limit: %1 % / %2 % (Smart charge limit)"), st.stop, st.resume)
                 end,
