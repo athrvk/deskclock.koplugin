@@ -501,7 +501,11 @@ local function paint_horizon(bb, ctx)
     local hh, mm = ctx.logic.clock_parts(ctx.now, ctx.twelve)
     local m = digits(ctx, "hz", INTER_M, SANS, 4, true, 0.5 * W, 88 * sy, ctx.font)
     local base = floor(1560 * sy)
-    cells_left(D, bb, m, hh .. ":" .. mm, floor(90 * sx), base, WHITE)
+    local tw = cells_left(D, bb, m, hh .. ":" .. mm, floor(90 * sx), base, WHITE)
+    if ctx.twelve then
+        local f = face(ctx, INTER_M, SANS, 46 * s)
+        D.text_baseline(bb, f, ampm(t), floor(90 * sx) + tw + 18 * s, base, "left", WHITE)
+    end
     if ctx.show_date then
         local f = face(ctx, INTER_M, SANS, 46 * s)
         spaced(D, bb, f, upper_date(ctx), floor(1146 * sx), base - floor(4 * sy), "right", WHITE, floor(3 * s))

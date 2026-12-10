@@ -138,12 +138,20 @@ end
 -- Word clock as lines, one word-group per line, so each line can be big:
 -- 23:47 -> { "eleven", "forty", "seven" }; 23:05 -> { "eleven", "oh five" };
 -- 23:00 -> { "eleven", "o'clock" }; 23:13 -> { "eleven", "thirteen" }.
-function M.word_lines(now)
+-- h24 (24-hour clock): 15:07 -> { "fifteen", "oh seven" }; 15:00 -> { "fifteen",
+-- "hundred" }; 00:07 -> { "zero", "oh seven" }; 23:47 -> { "twenty-three", "forty", "seven" }.
+function M.word_lines(now, h24)
     local t = os.date("*t", now)
     local h = t.hour % 12
     if h == 0 then h = 12 end
     local m = t.min
     local lines = { ONES[h] }
+    if h24 then
+        local hh = t.hour
+        lines[1] = (hh == 0 and "zero") or (hh < 20 and ONES[hh]) or (hh == 20 and "twenty")
+            or ("twenty-" .. ONES[hh - 20])
+        if m == 0 then lines[2] = "hundred"; return lines end
+    end
     if m >= 20 then
         lines[2] = TENS[math.floor(m / 10)]
         if m % 10 > 0 then lines[3] = ONES[m % 10] end
@@ -154,16 +162,21 @@ function M.word_lines(now)
 end
 
 -- Every line word_lines() can produce (to size the font once for all).
-function M.all_word_lines()
+function M.all_word_lines(h24)
     local seen, out = {}, {}
     for hh = 0, 23 do
         for mm = 0, 59 do
-            for _, l in ipairs(M.word_lines(os.time{ year = 2026, month = 1, day = 1, hour = hh, min = mm })) do
+            for _, l in ipairs(M.word_lines(os.time{ year = 2026, month = 1, day = 1, hour = hh, min = mm }, h24)) do
                 if not seen[l] then seen[l] = true; out[#out + 1] = l end
             end
         end
     end
     return out
+end
+
+-- "AM" / "PM" for the 12-hour clock.
+function M.ampm(now)
+    return os.date("*t", now).hour < 12 and "AM" or "PM"
 end
 
 -- Hour and minute strings for the digit faces. twelve: 12-hour, no leading zero.

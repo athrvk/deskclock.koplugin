@@ -127,7 +127,8 @@ end
 
 -- Layout for the current face + options, computed once and cached.
 function ClockScreen:layout(face_def, show_date, override)
-    local key = face_def.id .. (show_date and "d" or "") .. "|" .. (override or "")
+    local twelve = self.controller and self.controller:twelveHour() or false
+    local key = face_def.id .. (show_date and "d" or "") .. (twelve and "t" or "") .. "|" .. (override or "")
     local L = self.cache[key]
     if L then return L end
     -- Only one layout at a time: free the big glyphs of the previous one.
@@ -136,13 +137,15 @@ function ClockScreen:layout(face_def, show_date, override)
     local name = font_name(face_def, override)
     local fb = face_def.fallback
     L = { name = name }
-    local top, bottom = H * 0.05, H * (show_date and 0.86 or 0.95)
     local layout = face_def.layout
+    -- The bottom strip holds the date and/or AM/PM (12-hour clock).
+    local strip = layout ~= "module" and (show_date or twelve)
+    local top, bottom = H * 0.05, H * (strip and 0.86 or 0.95)
     L.layout = layout
 
     if layout == "single" then
         L.m = fit_digits(name, fb, 4, true, W * 0.92, H * 0.30)
-        L.cy = show_date and H * 0.44 or H * 0.48
+        L.cy = strip and H * 0.44 or H * 0.48
     elseif layout == "stacked" then
         L.align = face_def.align
         if L.align == "corners" then
@@ -172,8 +175,10 @@ function ClockScreen:layout(face_def, show_date, override)
         L.word_area = bottom - top
         L.word_cy = (top + bottom) / 2
     end
-    if show_date and layout ~= "module" then   -- module faces draw their own date
-        L.f_date = fit_text(name, { "Wed 30 Sep" }, W * 0.5, H * 0.045, fb)
+    if strip then   -- module faces draw their own date and AM/PM
+        L.show_date, L.twelve = show_date, twelve
+        L.f_date = fit_text(name, { show_date and twelve and "Wed 30 Sep \194\183 PM"
+            or show_date and "Wed 30 Sep" or "PM" }, W * (show_date and 0.5 or 0.12), H * 0.045, fb)
         L.date_cy = H * 0.92
     end
     -- Timer screen: two digit cells that fit inside the ring, "Done" in the face font.
@@ -246,7 +251,7 @@ function ClockScreen:paintClock(bb, L, face_def, now)
             end
         end
     else
-        local lines = logic.word_lines(now)
+        local lines = logic.word_lines(now, not self.controller:twelveHour())
         local face = self:wordFace(L, lines)
         local pitch = face.ftsize:getHeightAndAscender() * 0.82
         local y = L.word_cy - (#lines - 1) * pitch / 2
@@ -256,10 +261,12 @@ function ClockScreen:paintClock(bb, L, face_def, now)
         end
     end
     if L.f_date then
+        local s = L.show_date and logic.short_date_text(now) or nil
+        if L.twelve then s = s and (s .. " \194\183 " .. logic.ampm(now)) or logic.ampm(now) end
         -- left/right faces align the date with the digits
-        if L.align == "left" then D.text(bb, L.f_date, logic.short_date_text(now), W * 0.07, L.date_cy, "left")
-        elseif L.align == "right" then D.text(bb, L.f_date, logic.short_date_text(now), W * 0.93, L.date_cy, "right")
-        else draw_text(bb, L.f_date, logic.short_date_text(now), W / 2, L.date_cy) end
+        if L.align == "left" then D.text(bb, L.f_date, s, W * 0.07, L.date_cy, "left")
+        elseif L.align == "right" then D.text(bb, L.f_date, s, W * 0.93, L.date_cy, "right")
+        else draw_text(bb, L.f_date, s, W / 2, L.date_cy) end
     end
 end
 
@@ -287,8 +294,9 @@ function ClockScreen:wordFace(L, lines)
 end
 
 function ClockScreen:smallClock(now)
-    local hh, mm = logic.clock_parts(now, self.controller:twelveHour())
-    return hh .. ":" .. mm
+    local twelve = self.controller:twelveHour()
+    local hh, mm = logic.clock_parts(now, twelve)
+    return hh .. ":" .. mm .. (twelve and (" " .. logic.ampm(now)) or "")
 end
 
 --[[

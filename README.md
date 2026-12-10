@@ -131,7 +131,7 @@ You can also set the following in the **Desk clock** menu:
 - finding your location (for real sunrise and sunset);
 - pausing background apps (experimental).
 
-12- or 24-hour time follows KOReader's own setting (*Settings › Time and date › 12-hour clock*).
+12- or 24-hour time follows KOReader's own setting (*Settings › Time and date › 12-hour clock*). Every face follows it: in 12-hour mode the faces show AM or PM, and in 24-hour mode the word faces say the hour the 24-hour way (*"fifteen oh seven"*, *"quarter to midnight"*). The Letter grid stays 12-hour, with *in the afternoon* lit up. The analogue dials (Quiet, Platform) have no AM/PM.
 
 ## Battery: measured, not guessed
 
@@ -213,7 +213,7 @@ With **Find my location automatically** on, the Daylight and Horizon faces use y
 The pure logic has no KOReader dependencies, so you can unit-test it with plain LuaJIT:
 
 ```sh
-cd tests && TZ=UTC luajit test_logic.lua   # 142 tests
+cd tests && TZ=UTC luajit test_logic.lua   # 164 tests
 ```
 
 | File | Role |

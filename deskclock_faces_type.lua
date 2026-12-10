@@ -35,6 +35,18 @@ local function h12(h)
     return h == 0 and 12 or h
 end
 
+-- The hour as a spoken word. 12-hour: 15 -> "three". h24: 15 -> "fifteen", 0 -> "zero".
+local function hour_word(h, h24)
+    if not h24 then return ONES[h12(h)] end
+    return num_words(h % 24)
+end
+
+-- The hour inside a phrase ("ten past ..."); the 24-hour clock says "midnight" for 0.
+local function phrase_hour(h, h24)
+    if h24 and h % 24 == 0 then return "midnight" end
+    return hour_word(h, h24)
+end
+
 -- Part of the day, from the 24-hour hour.
 local function part_of_day(h)
     if h >= 5 and h < 12 then return "morning" end
@@ -75,26 +87,31 @@ end
 -- Returns hedge ("nearly" / "a little after" / nil), line2, line3, exact.
 --   10:08 -> "a little after", "ten past", "ten"
 --   11:58 -> "nearly", "twelve", "o'clock"
-local function fuzzy_phrase(h, m)
+-- h24 (24-hour clock): "five past / fifteen"; on the hour "fifteen / hundred".
+local function fuzzy_phrase(h, m, h24)
     local r = floor(m / 5 + 0.5) * 5
     local d = m - r
     local hr = h
-    if r > 30 then hr = h + 1 end
+    if r > 30 or r == 60 then hr = h + 1 end
     if r == 60 then r = 0 end
-    local H = ONES[h12(hr)]
+    local H = phrase_hour(hr, h24)
     local hedge = (d < 0 and "nearly") or (d > 0 and "a little after") or nil
-    if r == 0 then return hedge, H, "o\226\128\153clock", d == 0 end
+    if r == 0 then
+        if h24 then return hedge, hour_word(hr, true), "hundred", d == 0 end
+        return hedge, H, "o\226\128\153clock", d == 0
+    end
     local k = r > 30 and (60 - r) or r
     local mw = (k == 15 and "quarter") or (k == 30 and "half") or num_words(k)
     return hedge, mw .. (r > 30 and " to" or " past"), H, d == 0
 end
 
 -- E4: the headline, to the minute. "Eight Minutes Past Ten", "Quarter to Ten".
-local function headline(h, m)
+-- h24: "Seven Minutes Past Fifteen", "Fifteen Hundred", "Quarter to Midnight".
+local function headline(h, m, h24)
     if m == 0 and h == 0 then return "Midnight" end
     if m == 0 and h == 12 then return "Noon" end
-    local H, N = title_case(ONES[h12(h)]), title_case(ONES[h12(h + 1)])
-    if m == 0 then return H .. " O\226\128\153Clock" end
+    local H, N = title_case(phrase_hour(h, h24)), title_case(phrase_hour(h + 1, h24))
+    if m == 0 then return H .. (h24 and " Hundred" or " O\226\128\153Clock") end
     if m == 15 then return "Quarter Past " .. H end
     if m == 30 then return "Half Past " .. H end
     if m == 45 then return "Quarter to " .. N end
@@ -104,9 +121,10 @@ local function headline(h, m)
 end
 
 -- E5: spoken time. 10:08 -> "ten oh-eight"; 10:00 -> "ten o'clock".
-local function typed_words(h, m)
-    local hw = ONES[h12(h)]
-    if m == 0 then return hw .. " o'clock" end
+-- h24: 15:08 -> "fifteen oh-eight"; 15:00 -> "fifteen hundred".
+local function typed_words(h, m, h24)
+    local hw = hour_word(h, h24)
+    if m == 0 then return hw .. (h24 and " hundred" or " o'clock") end
     if m < 10 then return hw .. " oh-" .. ONES[m] end
     return hw .. " " .. num_words(m)
 end
@@ -361,14 +379,16 @@ end
 local E2_SERIF = { "InstrumentSerif-Regular.ttf", "Fraunces-SemiBold.ttf" }
 local E2_SERIF_FB = "NotoSerif-Regular.ttf"
 
-local E2_L2, E2_L3 = {}, {}
-do
-    local s2, s3 = {}, {}
+-- Every line 2 and line 3 fuzzy_phrase() can give, per clock mode (to size once).
+local E2_LINES = {}
+for _, h24 in ipairs({ false, true }) do
+    local l2s, l3s, s2, s3 = {}, {}, {}, {}
     for h = 0, 23 do for m = 0, 59 do
-        local _, l2, l3 = fuzzy_phrase(h, m)
-        if not s2[l2] then s2[l2] = true; E2_L2[#E2_L2 + 1] = l2 end
-        if not s3[l3] then s3[l3] = true; E2_L3[#E2_L3 + 1] = l3 end
+        local _, l2, l3 = fuzzy_phrase(h, m, h24)
+        if not s2[l2] then s2[l2] = true; l2s[#l2s + 1] = l2 end
+        if not s3[l3] then s3[l3] = true; l3s[#l3s + 1] = l3 end
     end end
+    E2_LINES[h24] = { l2s, l3s }
 end
 
 local function paint_fuzzy(bb, ctx)
@@ -376,13 +396,15 @@ local function paint_fuzzy(bb, ctx)
     local sx, sy = W / 1236, H / 1648
     local left = 96 * sx
     local wide = W - 2 * left
-    local hedge, l2, l3, exact = fuzzy_phrase(t.hour, t.min)
+    local h24 = not ctx.twelve
+    local hedge, l2, l3, exact = fuzzy_phrase(t.hour, t.min, h24)
 
     local f_label, tr_label = fit_face(ctx, "e2_label", SANS, SANS_FB, 54 * sy, { "IT IS, MORE OR LESS," }, wide, 0.16)
     local f_hedge = fit_face(ctx, "e2_hedge", SERIF_ITALIC, SERIF_ITALIC_FB, 150 * sy, { "a little after" }, wide)
-    local f_l2 = fit_face(ctx, "e2_l2", E2_SERIF, E2_SERIF_FB, 210 * sy, E2_L2, wide, 0, ctx.font)
-    -- The giant hour line: one fixed size for all 13 strings it can show.
-    local f_l3 = fit_face(ctx, "e2_l3", SERIF_ITALIC, SERIF_ITALIC_FB, 500 * sy, E2_L3, wide, 0, ctx.font)
+    local lines = E2_LINES[h24]
+    local f_l2 = fit_face(ctx, "e2_l2", E2_SERIF, E2_SERIF_FB, 210 * sy, lines[1], wide, 0, ctx.font)
+    -- The giant hour line: one fixed size for all the strings it can show.
+    local f_l3 = fit_face(ctx, "e2_l3", SERIF_ITALIC, SERIF_ITALIC_FB, 500 * sy, lines[2], wide, 0, ctx.font)
 
     tracked(bb, ctx, f_label, exact and "IT IS EXACTLY" or "IT IS, MORE OR LESS,", left, 216 * sy,
         "left", tr_label, D.grey(0.67))
@@ -393,7 +415,7 @@ local function paint_fuzzy(bb, ctx)
     -- Foot: rule, then date . . . . . exact time.
     D.rect(bb, left, floor(1330 * sy), wide, max(4, floor(8 * sy)), D.BLACK)
     local hh = hour_digits(t.hour, ctx.twelve)
-    local exact_t = hh .. ":" .. string.format("%02d", t.min)
+    local exact_t = hh .. ":" .. string.format("%02d", t.min) .. (ctx.twelve and (t.hour < 12 and " AM" or " PM") or "")
     local f_time = face(ctx, "e2_time", E2_SERIF, E2_SERIF_FB, 110 * sy, ctx.font)
     local f_date = face(ctx, "e2_date", SANS, SANS_FB, 54 * sy)
     local base = floor(1470 * sy)
@@ -437,16 +459,21 @@ local function paint_poster(bb, ctx)
 
     -- "MINUTES PAST / NINE" beside it.
     local tx = 440 * sx
+    local h24 = not ctx.twelve
     local hours = {}
-    for i = 1, 12 do hours[i] = ONES[i]:upper() end
+    for i = 0, 23 do hours[#hours + 1] = phrase_hour(i, h24):upper() end
     hours[#hours + 1] = "MINUTES PAST"
     local f_lab, track = fit_face(ctx, "e3_lab", E3_FONT, E3_FB, 86 * sy, hours, W - left - tx, 0.08)
     tracked(bb, ctx, f_lab, t.min == 1 and "MINUTE PAST" or "MINUTES PAST", tx, 178 * sy, "left", track, D.BLACK)
-    tracked(bb, ctx, f_lab, ONES[h12(t.hour)]:upper(), tx, 274 * sy, "left", track, D.grey(0.47))
-    if ctx.show_date then
-        local f_d, tr_d = fit_face(ctx, "e3_date", SANS, SANS_FB, 42 * sy, { "WED 30 SEP" }, W - left - tx, 0.12)
-        tracked(bb, ctx, f_d, (day_name(t):sub(1, 3) .. " " .. t.day .. " " .. month_name(t):sub(1, 3)):upper(),
-            tx + 2 * sx, 362 * sy, "left", tr_d, D.grey(0.6))
+    tracked(bb, ctx, f_lab, phrase_hour(t.hour, h24):upper(), tx, 274 * sy, "left", track, D.grey(0.47))
+    local foot = ctx.show_date and (day_name(t):sub(1, 3) .. " " .. t.day .. " " .. month_name(t):sub(1, 3)):upper() or nil
+    if ctx.twelve then
+        local ap = t.hour < 12 and "AM" or "PM"
+        foot = foot and (foot .. " \194\183 " .. ap) or ap
+    end
+    if foot then
+        local f_d, tr_d = fit_face(ctx, "e3_date", SANS, SANS_FB, 42 * sy, { "WED 30 SEP \194\183 PM" }, W - left - tx, 0.12)
+        tracked(bb, ctx, f_d, foot, tx + 2 * sx, 362 * sy, "left", tr_d, D.grey(0.6))
     end
 
     -- The minute, as big as it gets; a leading zero in pale grey keeps its width.
@@ -591,7 +618,7 @@ local function paint_gazette(bb, ctx)
     tracked(bb, ctx, f_kick, "THE HOUR", left, 492 * sy, "left", tr_k, D.grey(0.53))
 
     -- Headline (largest ladder size that fits, balanced lines) + standfirst.
-    local hl = headline(t.hour, t.min)
+    local hl = headline(t.hour, t.min, not ctx.twelve)
     local stand = hour_digits(t.hour, ctx.twelve) .. ":" .. string.format("%02d", t.min)
         .. (ctx.twelve and (t.hour < 12 and " a.m." or " p.m.") or "") .. " \226\128\148 " .. deck_for(t.hour)
     local f_sf = fit_face(ctx, "e4_sf", SERIF_ITALIC, SERIF_ITALIC_FB, 70 * sy, { "x" }, wide)
@@ -665,15 +692,17 @@ local function paint_typewriter(bb, ctx)
     local left = 96 * sx
     local wide = W - 2 * left
     if not st.e5 then
-        -- Size so the longest line ("11:37 eleven thirty-seven") + a gap + the
-        -- cursor (27 cells) fits the page width.
+        -- Size so the longest line + a gap + the cursor fits the page width:
+        -- "11:37 eleven thirty-seven" (27 cells), 24-hour "23:37 twenty-three
+        -- thirty-seven" (33 cells).
+        local cells = ctx.twelve and 27 or 33
         local px = floor(80 * sy)
         local f, cw
         for _ = 1, 8 do
             f = D.face(E5_REG, E5_FB, px, ctx.font)
             cw = D.text_size(f, "M")
-            if 27 * cw <= wide then break end
-            px = max(10, floor(px * min(0.97, wide / (27 * cw))))
+            if cells * cw <= wide then break end
+            px = max(10, floor(px * min(0.97, wide / (cells * cw))))
         end
         local fb = D.face(E5_BOLD, E5_FB, px, ctx.font)
         local _, lh = D.text_size(f, "M")
@@ -692,7 +721,8 @@ local function paint_typewriter(bb, ctx)
     end
 
     -- Header.
-    bold_text(L.head, "DESK LOG", left, 112 * sy, "left", D.BLACK)
+    bold_text(L.head, ctx.twelve and ("DESK LOG \194\183 " .. (t.hour < 12 and "AM" or "PM")) or "DESK LOG",
+        left, 112 * sy, "left", D.BLACK)
     if ctx.show_date then
         local ds = day_name(t):sub(1, 3) .. " " .. t.day .. " " .. month_name(t):sub(1, 3) .. " " .. t.year
         D.text(bb, L.headr, ds, W - left, 112 * sy, "right", D.BLACK)
@@ -707,7 +737,7 @@ local function paint_typewriter(bb, ctx)
         local ts
         if ctx.twelve then ts = string.format("%2d:%02d", h12(t.hour), k)
         else ts = string.format("%02d:%02d", t.hour, k) end
-        local words = typed_words(t.hour, k)
+        local words = typed_words(t.hour, k, not ctx.twelve)
         if k == t.min then
             bold_text(L.fb, ts, left, cy, "left", D.BLACK)
             D.text(bb, L.f, words, left + 6 * L.cw, cy, "left", D.BLACK)

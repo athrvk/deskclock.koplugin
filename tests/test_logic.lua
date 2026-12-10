@@ -112,6 +112,35 @@ hh, mm = L.clock_parts(at(21, 5, 0), true); eq(hh .. ":" .. mm, "9:05", "12h par
 hh, mm = L.clock_parts(at(0, 30, 0), true); eq(hh .. ":" .. mm, "12:30", "12h midnight")
 hh, mm = L.clock_parts(at(9, 7, 0), false); eq(hh .. ":" .. mm, "09:07", "24h leading zero")
 
+-- 24-hour words (built-in Words face)
+eq(join(L.word_lines(at(15, 7, 0), true)), "fifteen|oh seven", "24h word lines 15:07")
+eq(join(L.word_lines(at(15, 0, 0), true)), "fifteen|hundred", "24h word lines 15:00")
+eq(join(L.word_lines(at(0, 7, 0), true)), "zero|oh seven", "24h word lines 00:07")
+eq(join(L.word_lines(at(20, 30, 0), true)), "twenty|thirty", "24h word lines 20:30")
+eq(join(L.word_lines(at(23, 47, 0), true)), "twenty-three|forty|seven", "24h word lines 23:47")
+eq(join(L.word_lines(at(9, 13, 0), true)), "nine|thirteen", "24h word lines 09:13")
+local has24 = {}; for _, l in ipairs(L.all_word_lines(true)) do has24[l] = true end
+eq(has24["twenty-three"] and has24["hundred"] and has24["zero"] and not has24["o'clock"], true, "all 24h word lines")
+eq(L.ampm(at(0, 0, 0)) .. L.ampm(at(11, 59, 0)) .. L.ampm(at(12, 0, 0)) .. L.ampm(at(23, 59, 0)), "AMAMPMPM", "ampm")
+
+-- word faces (deskclock_faces_type phrase functions), 12 h and 24 h
+local FT = require("deskclock_faces_type")._test
+local function fz(h, m, h24) local a, b, c = FT.fuzzy_phrase(h, m, h24); return tostring(a) .. "|" .. b .. "|" .. c end
+eq(fz(15, 7), "a little after|five past|three", "fuzzy 12h")
+eq(fz(15, 7, true), "a little after|five past|fifteen", "fuzzy 24h")
+eq(fz(23, 45, true), "nil|quarter to|midnight", "fuzzy 24h to midnight")
+eq(fz(14, 59, true), "nearly|fifteen|hundred", "fuzzy 24h on the hour")
+eq(fz(11, 58), "nearly|twelve|o\226\128\153clock", "fuzzy 12h on the hour")
+eq(FT.headline(15, 7, true), "Seven Minutes Past Fifteen", "headline 24h")
+eq(FT.headline(15, 7), "Seven Minutes Past Three", "headline 12h")
+eq(FT.headline(15, 0, true), "Fifteen Hundred", "headline 24h hour")
+eq(FT.headline(23, 45, true), "Quarter to Midnight", "headline 24h midnight")
+eq(FT.headline(0, 0, true), "Midnight", "headline midnight")
+eq(FT.typed_words(15, 8, true), "fifteen oh-eight", "typed 24h")
+eq(FT.typed_words(15, 0, true), "fifteen hundred", "typed 24h hour")
+eq(FT.typed_words(0, 7, true), "zero oh-seven", "typed 24h zero")
+eq(FT.typed_words(15, 8), "three oh-eight", "typed 12h")
+
 -- timer
 local T = L.new_timer()
 L.timer_start(T, 1000, 5)

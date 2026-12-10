@@ -121,6 +121,22 @@ local function date_text(ctx)
     return ctx.logic.short_date_text(ctx.now):lower()
 end
 
+-- " PM" after a time on the 12-hour clock, "" on the 24-hour clock.
+local function ampm_suffix(ctx, hour)
+    if not ctx.twelve then return "" end
+    return (hour or ctx.t.hour) < 12 and " AM" or " PM"
+end
+
+-- The bottom line: date and/or AM/PM (12-hour clock); nil when there's nothing.
+local function foot_text(ctx)
+    local s = ctx.show_date and date_text(ctx) or nil
+    if ctx.twelve then
+        local ap = ctx.logic.ampm(ctx.now)
+        s = s and (s .. "  \194\183  " .. ap) or ap
+    end
+    return s
+end
+
 -- Text face cached per font override.
 local function cached_face(ctx, slot, file, fallback, px, override)
     local st = ctx.store
@@ -272,7 +288,7 @@ local function paint_sixty(bb, ctx)
 
     D.line(bb, cx - sz(st, 60), cy + sz(st, 200), cx + sz(st, 60), cy + sz(st, 200), stroke(st, 10), G(D, 8))
     local fl = cached_face(ctx, "s_lab", INTER, SANS, sz(st, 78), nil)
-    D.text(bb, fl, ":" .. mm, cx, cy + sz(st, 272), "center", G(D, 5))
+    D.text(bb, fl, ":" .. mm .. ampm_suffix(ctx), cx, cy + sz(st, 272), "center", G(D, 5))
     if ctx.show_date then
         local fd = cached_face(ctx, "s_date", INTER, SANS, sz(st, 60), nil)
         D.text(bb, fd, date_text(ctx), cx, ctx.H * 1470 / 1648, "center", G(D, 8))
@@ -312,7 +328,7 @@ local function hm_text(h, twelve)
     if twelve then
         local h12 = hh % 12
         if h12 == 0 then h12 = 12 end
-        return string.format("%d:%02d", h12, mm)
+        return string.format("%d:%02d", h12, mm) .. (hh < 12 and " AM" or " PM")
     end
     return string.format("%02d:%02d", hh, mm)
 end
@@ -356,9 +372,11 @@ local function paint_daylight(bb, ctx)
             end
         end)
         st0.d_lab = {}
+        local names = ctx.twelve and { [0] = "12 AM", [6] = "6 AM", [12] = "12 PM", [18] = "6 PM" } or {}
         for _, h in ipairs({ 0, 6, 12, 18 }) do
-            local x, y = pt(st, 330, day_ang(h))
-            st0.d_lab[#st0.d_lab + 1] = { tostring(h), x, y }
+            -- wider "6 AM" / "6 PM" sit further in, clear of the hour dots
+            local x, y = pt(st, (ctx.twelve and h % 12 == 6) and 280 or 330, day_ang(h))
+            st0.d_lab[#st0.d_lab + 1] = { names[h] or tostring(h), x, y }
         end
     end
     replay(D, bb, st0.d_night)
@@ -382,7 +400,7 @@ local function paint_daylight(bb, ctx)
 
     local hh, mm = ctx.logic.clock_parts(ctx.now, ctx.twelve)
     local fr = cached_face(ctx, "d_read", INTER, SANS, sz(st, 116), ctx.font)
-    D.text(bb, fr, hh .. ":" .. mm, cx, ctx.H * 1392 / 1648, "center", D.BLACK)
+    D.text(bb, fr, hh .. ":" .. mm .. ampm_suffix(ctx), cx, ctx.H * 1392 / 1648, "center", D.BLACK)
     local info = "rise " .. hm_text(rise, ctx.twelve) .. "  \194\183  set " .. hm_text(set, ctx.twelve)
     if rough then info = "~ " .. info end   -- no location: an estimate
     if ctx.show_date then info = date_text(ctx) .. "  \194\183  " .. info end
@@ -433,9 +451,10 @@ local function paint_orbit(bb, ctx)
     local fm = cached_face(ctx, "o_min", INTER, SANS, sz(st, 92), ctx.font)
     D.text(bb, fm, mm, mx, my, "center", D.BLACK)
 
-    if ctx.show_date then
+    local foot = foot_text(ctx)
+    if foot then
         local fd = cached_face(ctx, "o_date", INTER, SANS, sz(st, 60), ctx.font)
-        D.text(bb, fd, date_text(ctx), cx, ctx.H * 1470 / 1648, "center", G(D, 8))
+        D.text(bb, fd, foot, cx, ctx.H * 1470 / 1648, "center", G(D, 8))
     end
 end
 
