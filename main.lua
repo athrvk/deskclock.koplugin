@@ -49,6 +49,7 @@ local DEFAULTS = {
     charge_stop = 80,
     charge_resume = 40,
     auto_location = false,    -- weekly IP-based location lookup for real sun times
+    idle_clock = false,       -- show the clock instead of KOReader's idle sleep
     -- location = { lat, lon, city, at } once found; location_tried = last attempt
 }
 
@@ -67,6 +68,34 @@ end
 
 local function save_settings(s)
     G_reader_settings:saveSetting(SETTINGS_KEY, s)
+end
+
+-- ===================================================================== idle clock
+
+-- "Clock instead of idle sleep": shared by every DeskClock instance (the
+-- file browser and the reader each get one). `last` is the wall-clock time
+-- of the last user input KOReader saw.
+local Idle = { last = os.time() }
+
+-- Seconds of no input before the clock takes over: just before KOReader's own
+-- auto-suspend would fire (so the clock wins), or 10 min if that's off.
+local function idle_after()
+    local t = G_reader_settings:readSetting("auto_suspend_timeout_seconds", 15 * 60)
+    if type(t) ~= "number" or t <= 0 then t = 10 * 60 end
+    return math.max(60, t - 15)
+end
+
+-- True while a full-screen tool that takes its own input is open (the USB
+-- tablet consumes touches before KOReader sees them, so "idle" would lie).
+local function busy_window()
+    local ok, busy = pcall(function()
+        for _, w in ipairs(UIManager._window_stack or {}) do
+            local name = w.widget and w.widget.name
+            if type(name) == "string" and name:find("^usbtablet") then return true end
+        end
+        return false
+    end)
+    return ok and busy
 end
 
 -- ===================================================================== controller
@@ -262,6 +291,8 @@ end
 function Ctl:stop()
     if not self.active then return end
     self.active = false
+    self.idle_started = false
+    Idle.last = os.time()   -- leaving the clock counts as activity
     -- Each undo step runs on its own (pcall): one failing step must never
     -- leave the others (Wi-Fi, screensaver, alarm, paused apps) undone.
     local function try(what, fn)
@@ -644,6 +675,44 @@ local DeskClock = WidgetContainer:extend{
     is_doc_only = false,
 }
 
+-- Idle clock: every tap, swipe or key press resets the countdown.
+function DeskClock:onInputEvent()
+    Idle.last = os.time()
+end
+
+function DeskClock:onResume()
+    Idle.last = os.time()   -- back from KOReader's own sleep: start counting afresh
+    self:scheduleIdle()
+end
+
+function DeskClock:onCloseWidget()
+    if self.idle_task then UIManager:unschedule(self.idle_task) end
+end
+
+function DeskClock:scheduleIdle(delay)
+    if not self.idle_task then return end
+    UIManager:unschedule(self.idle_task)
+    if not settings().idle_clock then return end
+    -- Check at least every 30 s, so a changed sleep timeout is picked up.
+    UIManager:scheduleIn(math.min(30, math.max(5, delay or idle_after())), self.idle_task)
+end
+
+function DeskClock:idleCheck()
+    if not settings().idle_clock then return end
+    local after = idle_after()
+    if Ctl.active then return self:scheduleIdle(after) end   -- rescheduled again on stop (input)
+    local idle = os.time() - Idle.last
+    if idle < after then return self:scheduleIdle(after - idle) end
+    -- Something asked KOReader to stay awake (Keep-alive, USB tablet, ...): respect it.
+    if PluginShare.keepalive or PluginShare.pause_auto_suspend or busy_window() then
+        return self:scheduleIdle(after)
+    end
+    logger.info("deskclock: idle for", idle, "s, starting the clock instead of sleeping")
+    Ctl:guard(function() Ctl:start() end)
+    Ctl.idle_started = Ctl.active or false
+    self:scheduleIdle(after)
+end
+
 function DeskClock:init()
     -- An earlier run that crashed may have left Wi-Fi off / apps paused.
     if IS_KINDLE and not Ctl.active then
@@ -657,6 +726,10 @@ function DeskClock:init()
         end
     end
     self.ui.menu:registerToMainMenu(self)
+    -- Idle clock: hear every input event (registerWidget also unhooks us on close).
+    self.idle_task = function() self:idleCheck() end
+    UIManager.event_hook:registerWidget("InputEvent", self)
+    self:scheduleIdle()
 end
 
 local function toggle_item(text, key, help)
@@ -754,6 +827,18 @@ function DeskClock:addToMainMenu(menu_items)
                         end
                     end
                     return items
+                end,
+            },
+            {
+                text = _("Show the clock instead of sleeping"),
+                help_text = _("When KOReader would go to sleep because it wasn't used, it starts the desk clock instead, so you always see the right time. Press the power button or tap, then Exit, to get back to where you were. Pressing the power button or closing the cover still puts the Kindle to sleep as usual. Also works on a charger. Skipped while Keep-alive is on."),
+                checked_func = function() return settings().idle_clock end,
+                callback = function()
+                    local s = settings()
+                    s.idle_clock = not s.idle_clock
+                    save_settings(s)
+                    Idle.last = os.time()
+                    self:scheduleIdle()
                 end,
             },
             toggle_item(_("Show the date"), "show_date"),
