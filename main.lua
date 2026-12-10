@@ -165,6 +165,7 @@ function Ctl:start()
     PluginShare.pause_auto_suspend = true
 
     self.chg_paused, self.chg_relatch, self.chg_plan, self.chg_qi_check = false, false, nil, false
+    self.fail_logs = 0
     self.chg_ok = IS_KINDLE and s.charge_limit and sleeper.charge_switch_supported() or false
     if IS_KINDLE then
         sleeper.restore_leftovers()   -- an earlier crashed run, if any
@@ -382,8 +383,17 @@ function Ctl:sleepUntil(target)
         -- back off and stay awake for a while. rtcwake may leave its alarm set.
         sleeper.clear_alarm()
         self.fails = self.fails + 1
+        -- Log why, first 3 per run only: reading dmesg costs awake time.
+        -- (On a PW5 SE: rtcwake gets EBUSY about 2 s after an RTC wake, with
+        -- no wakeup source active; the 0.5 s retry always succeeds.)
+        self.fail_logs = (self.fail_logs or 0) + 1
+        if self.fail_logs <= 3 then
+            local ok, err, kern, active = pcall(sleeper.suspend_failure_info)
+            if ok then logger.warn("deskclock: suspend refused; active:", active, "rtcwake:", err, "kernel:", kern) end
+        end
         if self.fails <= MAX_FAILS then
-            UIManager:scheduleIn(2, self.retry_fn)
+            -- The busy spell right after a resume is short: retry soon.
+            UIManager:scheduleIn(self.fails == 1 and 0.5 or 2, self.retry_fn)
         else
             self.fails = 0
             self.no_sleep_until = t_ret + FAIL_BACKOFF

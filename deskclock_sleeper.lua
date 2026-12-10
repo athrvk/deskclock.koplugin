@@ -67,9 +67,44 @@ function M.rtc_sleep(seconds)
     local s = math.floor(tonumber(seconds) or 0)
     if s < 1 then s = 1 end
     if s > M.MAX_SLEEP then s = M.MAX_SLEEP end
-    local rc = os.execute(("rtcwake -d %s -m mem -s %d >/dev/null 2>&1"):format(M.RTC_DEV, s))
+    local rc = os.execute(("rtcwake -d %s -m mem -s %d >/dev/null 2>%s"):format(M.RTC_DEV, s, M.RTCWAKE_ERR))
     logger.dbg("deskclock: rtcwake", s, "rc", rc)
     return rc
+end
+
+M.RTCWAKE_ERR = "/tmp/deskclock-rtcwake.err"
+
+-- Why the last suspend was refused: rtcwake's own error plus the kernel's
+-- recent suspend messages (e.g. "PM: Device x failed to suspend"). Read-only;
+-- only called after a refused suspend.
+function M.suspend_failure_info()
+    local err = (read_file(M.RTCWAKE_ERR) or ""):gsub("%s+$", "")
+    local lines = {}
+    local p = io.popen("dmesg 2>/dev/null | tail -n 80")
+    if p then
+        for l in p:lines() do
+            local low = l:lower()
+            if low:find("fail") or low:find("abort") or low:find("busy")
+                or low:find("error") or low:find("pm: ") then
+                table.insert(lines, (l:gsub("^%[%s*[%d%.]+%]%s*", "")))
+            end
+        end
+        p:close()
+    end
+    while #lines > 6 do table.remove(lines, 1) end
+    -- Wakeup sources active right now (active_since > 0): the likely holder.
+    local active = {}
+    local ws = read_file("/sys/kernel/debug/wakeup_sources") or ""
+    for l in ws:gmatch("[^\n]+") do
+        local name, rest = l:match("^(.-)%s%s+(%d.*)$")
+        if name and rest then
+            local f = {}
+            for n in rest:gmatch("%-?%d+") do f[#f + 1] = tonumber(n) end
+            -- columns: active events wakeups expires active_since total max last prevent
+            if f[5] and f[5] > 0 then active[#active + 1] = name .. "(" .. f[5] .. "ms)" end
+        end
+    end
+    return err, table.concat(lines, " | "), table.concat(active, ", ")
 end
 
 -- Disarm any pending RTC alarm (after an early wake, and on exit).
