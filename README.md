@@ -91,7 +91,7 @@ You can also set the following in the **Desk clock** menu:
 - **Power button:**
   - A press wakes it early. The clock spots this, cancels the alarm and stays awake about 60 s for touch.
   - KOReader's own power-button suspend is respected: the clock steps aside.
-- **When suspend is refused** (for example, the Wi-Fi driver is busy), it retries a few times and then stays awake for 5 min.
+- **When suspend is refused,** it retries after 0.5 s, then every 2 s, and after 5 refusals in a row it stays awake for 5 min. On a Paperwhite 5 the kernel refuses about 1 wake in 3 with "Device or resource busy", about 2 s after the RTC wake, without logging a reason. The quick retry always works.
 - **Exit safety:** Exit restores every setting it changed (Wi-Fi, `preventScreenSaver`, frontlight, charging, the RTC alarm, paused apps), each step on its own, so one failure can't skip the rest.
 - **Crash safety:** what it changes is first saved to `koreader/settings/deskclock.state`, so it survives a reboot. If KOReader dies without a clean exit, a small watchdog script in `/tmp` restores it straight away; otherwise the next KOReader start does.
 
@@ -100,6 +100,21 @@ Battery log: `/mnt/us/deskclock-battery.csv`. It gets a row every 10 min, with c
 - the PMIC coulomb counter;
 - wakes, early wakes and failed suspends;
 - seconds slept and seconds awake.
+
+### Measurements (Paperwhite 5 SE, fw 5.19.2, 2026-12-10)
+
+Face `d1_quiet`, Wi-Fi and frontlight off, off the charger, taken from the battery log.
+
+| Run | Build | Wakes / 10 min | Refused | Awake / 10 min | Average draw |
+|---|---|---|---|---|---|
+| Overnight 03:25–06:00, night thinning on | 1.1.0 | 1 | 0 | under 1 s | about 2 mA over the whole night |
+| Morning 06:10–08:30 | 1.1.0 (2 s retry) | 17–19 | 7–9 | 14–18 s | about 3 mA |
+| Daytime, background apps paused | 1.1.1 | 18 | 8 | 25 s | about 2.3 mA (one reading) |
+| Daytime, nothing paused | 1.1.1 (0.5 s retry) | 16 | 6 | about 11 s | about 3 mA |
+
+Overnight, the battery went from 1412 to 1401 mAh in 5 h 13 min (82 % throughout). The average-draw figures come from the fuel gauge's average current, so treat them as rough.
+
+**Pause background apps** (experimental) made no difference to refused suspends or awake time in these runs, so it stays off by default.
 
 ## Charge limit (Kindle)
 

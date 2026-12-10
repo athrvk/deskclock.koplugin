@@ -36,7 +36,7 @@ local DEFAULTS = {
     wifi_off = true,          -- turn Wi-Fi off while the clock runs
     frontlight_off = false,   -- turn the frontlight off while the clock runs
     thin_night = false,       -- 01:00-06:00: update every 10 min
-    pause_apps = false,       -- SIGSTOP background apps (unmeasured: off)
+    pause_apps = false,       -- SIGSTOP background apps (measured: no gain, off)
     pause_list = { "KPPMainApp", "cvm", "phd" },
     touch_window = 60,        -- seconds touch stays live after a wake/tap
     refresh_mode = "ui",      -- minute refresh: "ui" (clean) or "fast" (A2/DU)
@@ -732,7 +732,7 @@ function DeskClock:addToMainMenu(menu_items)
             toggle_item(_("Turn frontlight off while running"), "frontlight_off"),
             toggle_item(_("Update every 10 min at night (1-6 am)"), "thin_night"),
             toggle_item(_("Pause background apps (experimental)"), "pause_apps",
-                _("Pauses Amazon's background apps while the clock runs and resumes them on exit. Untested: leave off unless you know you want it.")),
+                _("Pauses Amazon's background apps while the clock runs and resumes them on exit. Measured on a Paperwhite 5: no battery gain, so leave it off.")),
         },
     }
 end
