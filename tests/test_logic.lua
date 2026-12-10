@@ -141,6 +141,77 @@ eq(L.timer_sanitize({ ends_at = 10, total = 60 }, 100).ends_at, nil, "stale time
 eq(L.timer_sanitize({ ends_at = 500, total = 60 }, 100).ends_at, 500, "live timer kept")
 eq(L.earliest(160, 100, nil, 130, 90, 170), 130, "earliest")
 
+-- focus timer (pomodoro engine behind the timer)
+local F = L.new_timer()
+L.focus_start(F, 1000)
+eq(F.ends_at, 1000 + 25 * 60, "focus: 25 min")
+eq(L.focus_label(F), "FOCUS", "focus: label")
+eq(L.timer_running(F), true, "focus: running")
+eq(L.timer_check(F, 1000 + 25 * 60 + 1), "phase", "focus: phase ends -> flash")
+eq(L.focus_label(F), "BREAK", "focus: then break")
+eq(F.ends_at, 1000 + 30 * 60, "focus: break keeps cadence")
+eq(F.total, 5 * 60, "focus: break total")
+L.focus_toggle_pause(F, 1000 + 27 * 60)
+eq(L.focus_paused(F), true, "focus: paused")
+eq(F.ends_at, nil, "focus: paused has no alarm")
+eq(L.timer_running(F), true, "focus: paused still shown")
+eq(L.timer_minutes_left(F, 1000 + 40 * 60), 3, "focus: paused minutes frozen")
+eq(L.timer_next_change(F, 1000 + 40 * 60), nil, "focus: paused no minute wakes")
+eq(L.wake_target(at(10, 0, 10), F, {}), at(10, 1, 1), "focus: paused wakes each minute")
+L.focus_toggle_pause(F, 2000)
+eq(F.ends_at, 2000 + 3 * 60, "focus: resumed")
+eq(L.timer_check(F, 2000 + 3 * 60 + 600), "late", "focus: slept past a phase -> stop, no flash")
+eq(L.timer_running(F), false, "focus: late stops it")
+-- one full cycle (4 focus + 3 breaks + long break), then "Done"
+L.focus_start(F, 0)
+local tnow, ev = 0, nil
+for _ = 1, 7 do tnow = F.ends_at; ev = L.timer_check(F, tnow) end
+eq(ev, "phase", "focus: phases flash"); eq(L.focus_label(F), "LONG BREAK", "focus: long break after 4 rounds")
+eq(L.timer_check(F, F.ends_at), "ended", "focus: cycle done -> Done")
+eq(L.timer_running(F), false, "focus: stops after the cycle")
+eq(L.timer_done(F, tnow + 15 * 60 + 1), true, "focus: shows Done")
+L.timer_cancel(F)
+eq(L.timer_sanitize({ focus = { phase = "work", ends_at = "x", round = 1 } }, 100).focus, nil, "focus: damaged state dropped")
+eq(L.timer_sanitize({ focus = { phase = "nonsense", round = 1, paused_remaining = 5 } }, 100).focus, nil, "focus: unknown phase dropped")
+L.focus_start(F, 0); L.timer_start(F, 0, 5)
+eq(F.focus, nil, "timer start clears focus")
+eq(L.timer_sanitize({ focus = { phase = "work", ends_at = 10, round = 1 }, ends_at = 10, total = 1500 }, 100).focus, nil, "focus: stale dropped")
+local kept = L.timer_sanitize({ focus = { phase = "short_break", paused_remaining = 120, round = 2 }, total = 300 }, 100)
+eq(L.focus_paused(kept), true, "focus: paused kept over restart")
+eq(kept.total, 300, "focus: total restored")
+L.timer_cancel(F)
+eq(F.focus, nil, "focus: cancel")
+eq(L.timer_running(F), false, "focus: cancel stops")
+
+-- sun times (NOAA approximation); within 3 min of published times
+local function hm(h) return h and ("%02d:%02d"):format(math.floor(h), math.floor((h % 1) * 60 + 0.5)) or "nil" end
+local function near(got, want_h, want_m, msg)
+    local ok = got and math.abs(got - (want_h + want_m / 60)) <= 3 / 60
+    eq(ok and "ok" or hm(got), "ok", msg)
+end
+local noon = function(y, mo, d) return os.time{ year = y, month = mo, day = d, hour = 12 } end
+local r, st = L.sun_times(noon(2026, 12, 10), 12.97, 77.59, 5.5)      -- Bengaluru
+near(r, 6, 31, "sun: Bengaluru rise"); near(st, 17, 55, "sun: Bengaluru set")
+r, st = L.sun_times(noon(2026, 6, 21), 51.5074, -0.1278, 1)            -- London, BST
+near(r, 4, 43, "sun: London rise"); near(st, 21, 21, "sun: London set")
+r, st = L.sun_times(noon(2026, 12, 21), 69.65, 18.96, 1)                -- Tromso, polar night
+eq(r, nil, "sun: polar night")
+eq(L.sun_times(noon(2026, 12, 10), nil, 77.59), nil, "sun: no location")
+eq(L.sun_times(noon(2026, 12, 10), 40.71, -74.0, 5.5), nil, "sun: location in another time zone -> estimate")
+eq(L.sun_times(noon(2026, 6, 21), 50.11, 8.68, 5.5), nil, "sun: Frankfurt with IST -> estimate")
+
+-- location parsing (deskclock_location.parse is pure; stub its logger)
+package.loaded["logger"] = package.loaded["logger"] or { warn = function() end }
+local Loc = require("deskclock_location")
+local p = Loc.parse('{"ip":"1.2.3.4","city":"Bengaluru","loc":"12.9719,77.5937","timezone":"Asia/Kolkata"}')
+eq(p and p.city, "Bengaluru", "loc: city"); eq(p and p.lat, 12.9719, "loc: lat"); eq(p and p.lon, 77.5937, "loc: lon")
+eq(Loc.parse('{"loc":"-33.87,151.21"}').lat, -33.87, "loc: southern")
+eq(Loc.parse('{"error":"rate limit"}'), nil, "loc: error answer")
+eq(Loc.parse('{"loc":"95,10"}'), nil, "loc: bad latitude")
+eq(Loc.stale(nil, 100), true, "loc: missing is stale")
+eq(Loc.stale({ lat = 1, lon = 2, at = 100 }, 200), false, "loc: fresh")
+eq(Loc.stale({ lat = 1, lon = 2, at = 100 }, 100 + Loc.MAX_AGE + 1), true, "loc: week old")
+
 print(("%d passed, %d failed"):format(pass, fail))
 os.exit(fail == 0 and 0 or 1)
 

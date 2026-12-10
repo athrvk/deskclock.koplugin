@@ -294,6 +294,18 @@ local function sun_times(month)
     return r5(12 - len / 2), r5(12 + len / 2)
 end
 
+-- Real times when the clock knows the location (ctx.loc, see the "Find my
+-- location" setting), else the rough month curve above. rough = true then.
+local function sun_for(ctx)
+    local loc = ctx.loc
+    if loc then
+        local r, s = ctx.logic.sun_times(ctx.now, loc.lat, loc.lon)
+        if r then return r, s, false end
+    end
+    local r, s = sun_times(ctx.t.month)
+    return r, s, true
+end
+
 local function hm_text(h, twelve)
     local mins = floor(h * 60 + 0.5)
     local hh, mm = floor(mins / 60) % 24, mins % 60
@@ -315,9 +327,11 @@ local function paint_daylight(bb, ctx)
     if not st0.dg then st0.dg = { k = st0.k, cx = st0.cx, cy = ctx.H * 730 / 1648 } end
     local st = st0.dg
     local cx, cy = st.cx, st.cy
-    local rise, set = sun_times(t.month)
+    local rise, set, rough = sun_for(ctx)
 
-    if st0.d_month ~= t.month then
+    -- rings are baked once per rise/set pair (daily with a real location)
+    local bake_key = ("%.3f/%.3f"):format(rise, set)
+    if st0.d_month ~= bake_key then
         -- a partial ring = a row of overlapping stamped dots (baked per month)
         local function dot_arc(b, r, d0, d1, dr, c)
             local n = math.ceil(math.abs(d1 - d0) * pi * r / 180 / (dr * 0.6))
@@ -332,7 +346,7 @@ local function paint_daylight(bb, ctx)
         st0.d_day = bake(ctx.W, ctx.H, function(b)
             dot_arc(b, 500, day_ang(rise), day_ang(set), 12, G(D, 11))
         end)
-        st0.d_month = t.month
+        st0.d_month = bake_key
     end
     if not st0.d_hours then
         st0.d_hours = bake(ctx.W, ctx.H, function(b)
@@ -370,6 +384,7 @@ local function paint_daylight(bb, ctx)
     local fr = cached_face(ctx, "d_read", INTER, SANS, sz(st, 116), ctx.font)
     D.text(bb, fr, hh .. ":" .. mm, cx, ctx.H * 1392 / 1648, "center", D.BLACK)
     local info = "rise " .. hm_text(rise, ctx.twelve) .. "  \194\183  set " .. hm_text(set, ctx.twelve)
+    if rough then info = "~ " .. info end   -- no location: an estimate
     if ctx.show_date then info = date_text(ctx) .. "  \194\183  " .. info end
     local fi = cached_face(ctx, "d_info", INTER, SANS, sz(st, 54), ctx.font)
     D.text(bb, fi, info, cx, ctx.H * 1490 / 1648, "center", G(D, 6))

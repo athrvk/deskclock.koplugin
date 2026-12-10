@@ -3,7 +3,7 @@ Desk clock + simple timer for KOReader on Kindle (PW5 SE, fw 5.19.2).
 
 Battery strategy: draw, wait for the e-ink update to finish, give KOReader one
 input poll, then deep-sleep with an RTC alarm until the next minute (or the
-timer's end). See DESIGN.md. (Pomodoro logic is kept in deskclock_logic, on hold.)
+timer's end). See DESIGN.md. The Focus timer runs the pomodoro engine in deskclock_logic.
 
 The controller (Ctl) is a module-level singleton: KOReader creates one plugin
 instance per UI (file manager, reader), but there is only ever one clock.
@@ -19,6 +19,7 @@ local T = require("ffi/util").template
 
 local logic = require("deskclock_logic")
 local sleeper = require("deskclock_sleeper")
+local Location = require("deskclock_location")
 local ClockScreen = require("deskclock_screen")
 
 local IS_KINDLE = Device:isKindle()
@@ -42,17 +43,23 @@ local DEFAULTS = {
     refresh_mode = "ui",      -- minute refresh: "ui" (clean) or "fast" (A2/DU)
     face = "classic",         -- clock face id (see deskclock_screen FACES)
     show_date = false,        -- small date line under the time
-    classic_stacked = false,  -- Classic face: hours over minutes instead of one line
     battery_log = true,       -- append a battery line to BATTERY_LOG every 10 min
     charge_limit = false,     -- pause charging at charge_stop %, resume at charge_resume % (Kindle)
     charge_stop = 80,
     charge_resume = 40,
+    auto_location = false,    -- weekly IP-based location lookup for real sun times
+    -- location = { lat, lon, city, at } once found; location_tried = last attempt
 }
 
 local function settings()
     local s = G_reader_settings:readSetting(SETTINGS_KEY) or {}
     for k, v in pairs(DEFAULTS) do
         if s[k] == nil then s[k] = v end
+    end
+    -- 1.1.x had a "Classic: hours above minutes" toggle; it is now its own face.
+    if s.classic_stacked ~= nil then
+        if s.classic_stacked == true and s.face == "classic" then s.face = "classic_stack" end
+        s.classic_stacked = nil
     end
     return s
 end
@@ -109,8 +116,13 @@ function Ctl:now() return os.time() end
 
 function Ctl:faceId() return self.s and self.s.face or DEFAULTS.face end
 function Ctl:showDate() return self.s and self.s.show_date or false end
-function Ctl:classicStacked() return self.s and self.s.classic_stacked or false end
 function Ctl:fontOverride() return self.s and self.s.font_path or nil end
+-- Saved location for the sun faces, or nil (they then show an estimate).
+function Ctl:location()
+    local l = self.s and self.s.auto_location and self.s.location
+    if type(l) == "table" and type(l.lat) == "number" and type(l.lon) == "number" then return l end
+    return nil
+end
 -- KOReader's own 12/24-hour setting (Settings > Time and date > 12-hour clock).
 function Ctl:twelveHour() return G_reader_settings:isTrue("twelve_hour_clock") end
 
@@ -144,6 +156,22 @@ function Ctl:start()
     if self.active then return end
     local s = settings()
     local now = self:now()
+
+    -- Optional location lookup (weekly; at most one try a day), while Wi-Fi
+    -- is still on: the clock turns it off below and never turns it on for this.
+    if s.auto_location and Location.stale(s.location, now)
+        and not (s.location_tried and now >= s.location_tried and now - s.location_tried < 24 * 3600)
+        and Location.online() then
+        s.location_tried = now
+        local InfoMessage = require("ui/widget/infomessage")
+        local msg = InfoMessage:new{ text = _("Finding your location…") }
+        UIManager:show(msg)
+        UIManager:forceRePaint()
+        local loc = Location.lookup()
+        UIManager:close(msg)
+        if loc then loc.at = now; s.location = loc end
+        save_settings(s)
+    end
 
     -- Build the widget first: if that fails, nothing on the device has changed.
     self.s = s
@@ -295,7 +323,8 @@ end
 -- Next time we must be awake for, and whether deep sleep is allowed now.
 function Ctl:plan(now)
     -- No night thinning while a timer runs or "Done" shows.
-    local busy = logic.timer_running(self.timer) or self.timer.done_until
+    local busy = (logic.timer_running(self.timer) and not logic.focus_paused(self.timer))
+        or self.timer.done_until
     local target = logic.wake_target(now, self.timer, { thin = {
         enabled = self.s.thin_night and not busy, from_h = 1, to_h = 6, step_min = 10 } })
     local awake_until = math.max(self.touch_until, self.controls_until)
@@ -316,12 +345,12 @@ function Ctl:tick()
 
     local now = self:now()
     local ev = logic.timer_check(self.timer, now)
-    if ev == "ended" then
+    if ev == "ended" or ev == "phase" then   -- timer done / focus phase change or cycle done
         self:saveTimer()
         self.controls_until = 0
         self:flash()
         self.last_draw = now   -- the flash ended on a full refresh
-    elseif ev then             -- "late" / "expired": whole screen changes
+    elseif ev then             -- "late" / "expired" / "phase_late": whole screen changes
         self:saveTimer()
         self.last_draw = nil
     end
@@ -466,6 +495,14 @@ function Ctl:action(id, arg)
     if id == "timer_start" then
         logic.timer_start(self.timer, now, arg)
         self.controls_until = 0   -- show the countdown right away
+        self.last_draw = nil
+    elseif id == "focus_start" then
+        logic.focus_start(self.timer, now)
+        self.controls_until = 0
+        self.last_draw = nil
+    elseif id == "focus_pause" then
+        logic.focus_toggle_pause(self.timer, now)
+        self.controls_until = 0
         self.last_draw = nil
     elseif id == "timer_add" then
         logic.timer_add(self.timer, now, arg)
@@ -715,7 +752,50 @@ function DeskClock:addToMainMenu(menu_items)
                     save_settings(s)
                 end,
             },
-            toggle_item(_("Classic face: hours above minutes"), "classic_stacked"),
+            {
+                text = _("Find my location automatically"),
+                help_text = _("For real sunrise and sunset times on the Daylight and Horizon faces. Once a week, when the clock starts while Wi-Fi is connected, it asks ipinfo.io for the approximate location (city level) of your internet address. This sends your public IP address to ipinfo.io. When off, those faces show an estimate marked ~, and the saved location is forgotten."),
+                checked_func = function() return settings().auto_location end,
+                callback = function()
+                    local s = settings()
+                    s.auto_location = not s.auto_location
+                    if not s.auto_location then s.location, s.location_tried = nil, nil end
+                    save_settings(s)
+                end,
+            },
+            {
+                text_func = function()
+                    local l = settings().location
+                    if type(l) == "table" and type(l.lat) == "number" and type(l.lon) == "number" then
+                        return T(_("Location: %1 (look up again)"), l.city or ("%.2f, %.2f"):format(l.lat, l.lon))
+                    end
+                    return _("Location: not set (look up now)")
+                end,
+                enabled_func = function() return settings().auto_location end,
+                keep_menu_open = true,
+                callback = function(touchmenu_instance)
+                    local InfoMessage = require("ui/widget/infomessage")
+                    if not Location.online() then
+                        UIManager:show(InfoMessage:new{ text = _("Connect to Wi-Fi first.") })
+                        return
+                    end
+                    local loc, why = Location.lookup()
+                    local s = settings()
+                    local msg
+                    if loc then
+                        loc.at = os.time()
+                        s.location, s.location_tried = loc, loc.at
+                        save_settings(s)
+                        msg = T(_("Found: %1 (%2, %3)"), loc.city or "?", ("%.2f"):format(loc.lat), ("%.2f"):format(loc.lon))
+                    else
+                        s.location_tried = os.time()
+                        save_settings(s)
+                        msg = T(_("Couldn't look it up: %1"), why or "?")
+                    end
+                    UIManager:show(InfoMessage:new{ text = msg })
+                    if touchmenu_instance then touchmenu_instance:updateItems() end
+                end,
+            },
             {
                 text = _("About face fonts"),
                 keep_menu_open = true,

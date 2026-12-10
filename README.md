@@ -1,25 +1,32 @@
 # Desk clock for KOReader
 
-A battery-friendly desk clock for KOReader on Kindle. It has 21 clock faces and a one-tap timer. Between minute updates, the Kindle deep-sleeps and wakes itself on an RTC alarm, so a clock on your desk uses as little battery as possible. An optional charge limit keeps the battery between 40 % and 80 % while it sits on a charger.
+A battery-friendly desk clock for KOReader on Kindle. It has 26 clock faces and a one-tap timer. Between minute updates, the Kindle deep-sleeps and wakes itself on an RTC alarm, so a clock on your desk uses as little battery as possible. An optional charge limit keeps the battery between 40 % and 80 % while it sits on a charger.
 
 ![The six Digits faces](docs/faces-preview.png)
 
 ## Features
 
-- **21 clock faces in four families.** Switch with `‹ face ›`, or pick one from the menu, grouped by family.
+- **26 clock faces in four families.** Switch with `‹ face ›`, or pick one from the menu, grouped by family.
 
-  **Digits** (the original six):
+  **Digits:**
 
   | Face | Font | Layout |
   |---|---|---|
   | Classic | Inter | `21:45` on one line |
+  | Classic Stacked | Inter | hours stacked over minutes |
   | Serif | Fraunces | hours stacked over minutes |
   | Bold | Inter Black | hours stacked over minutes |
   | Handwritten | Caveat | hours stacked over minutes |
   | Calligraphy | Kaushan Script | hours stacked over minutes |
   | Words | Dancing Script | *"eleven / forty / seven"* |
+  | Serif Left | Fraunces | stacked, flush left |
+  | Calligraphy Right | Kaushan Script | stacked, flush right |
+  | Handwritten Staggered | Caveat | hours left, minutes right |
+  | Bold Corners | Inter Black | hours top-left, minutes bottom-right |
 
   The Words face sizes itself every minute to fill the screen.
+
+  ![Classic Stacked and the aligned faces](docs/faces-aligned.png)
 
   **Dials:** Quiet (a hairline dial with an italic hour), Platform (a station clock), Sixty (a ring of 60 ticks), Daylight (a 24-hour dial with today's daylight) and Orbit (minute and hour orbits).
 
@@ -27,15 +34,18 @@ A battery-friendly desk clock for KOReader on Kindle. It has 21 clock faces and 
 
   **Ambient:** Day Grid (the day as a grid of 10-minute cells), Flip Deck (flip-clock cards), Tear-off (a desk calendar page), Horizon (the sun over a horizon, light by day, dark by night) and Tally Wall (tally marks for the minutes).
 - **Only the time on screen.** A tap shows a control strip for 10 seconds:
-  - **Timer:** `5 / 10 / 20 min`; while a timer runs, `+5 min` and `Cancel`.
+  - **Timer:** `5 / 10 / 20 min` and `Focus`; while a timer runs, `+5 min` and `Cancel` (Focus: `Pause` / `Resume` and `Cancel`).
   - **Face:** `‹ face ›` to switch faces.
   - **Exit**, plus the battery level.
 - **One-tap timer:**
-  - It shows a big countdown with a progress bar and a small clock.
+  - It shows the minutes left inside a ring of ticks, one per minute (finer for short timers). Used-up minutes fade to small grey dots, so the ring shows at a glance how much is left. A small clock sits underneath.
   - When it ends, the screen flashes and then shows "Done". The device has no speaker.
+- **Focus timer:** 25 min of **FOCUS**, then a 5 min **BREAK**, with a 15 min **LONG BREAK** after the fourth round, then "Done". It uses the same ring, with the phase word in the face's own font instead of the clock. Breaks are drawn white on black, so they read as a break at a glance. The screen flashes at each change; paused minutes turn grey. It can be paused or cancelled. If KOReader's own sleep made it miss a phase, it stops.
+
+  ![Countdown screens: break, focus, paused, plain timer](docs/countdown.png)
+- **Real sunrise and sunset (optional):** with *Find my location automatically* on, the Daylight and Horizon faces use your location's real times (the standard NOAA formula, within a minute or two). The location comes from your internet address, looked up at most once a week when the clock starts on Wi-Fi; this sends your public IP address to [ipinfo.io](https://ipinfo.io). Off by default; without it (or if the location doesn't match the Kindle's time zone, for example behind a VPN) those faces show an estimate marked `~`.
 - **Display options:**
   - a small date line;
-  - Classic with hours stacked over minutes;
   - any font from KOReader's font list in place of the face's font. The menus show each face and font in its own typeface.
 - **12/24-hour time** follows KOReader's own setting (*Settings › Time and date › 12-hour clock*).
 - **Battery saving (Kindle):**
@@ -73,12 +83,12 @@ The plugin is also tagged `koreader-plugin`, so you can find and install it with
 You can also set the following in the **Desk clock** menu:
 - clock face (by family) and font;
 - date line;
-- stacked Classic;
 - deep sleep, and Wi-Fi off;
 - frontlight off;
 - night thinning;
 - battery log;
 - charge limit;
+- finding your location for real sunrise and sunset;
 - pausing background apps (experimental).
 
 ## How the battery saving works (Kindle)
@@ -154,17 +164,17 @@ cd tests && TZ=UTC luajit test_logic.lua   # 90 tests
 | `deskclock_screen.lua` | Full-screen widget: Digits faces, control strip, the face hook |
 | `deskclock_draw.lua` | Drawing toolkit for faces: fonts, text, discs, rings, lines |
 | `deskclock_faces_*.lua` | The Dials, Type and Ambient face families |
-| `deskclock_logic.lua` | Pure time, wake, timer, word-clock and pomodoro logic |
+| `deskclock_logic.lua` | Pure time, wake, timer, focus (pomodoro), word-clock and sunrise logic |
+| `deskclock_location.lua` | The optional IP-based location lookup |
 | `deskclock_sleeper.lua` | `rtcwake`, sysfs, `lipc`, battery, charge limit, crash-safe state and watchdog |
 
-To preview faces on a PC, `tools/preview` runs the real face code and renders it with the real fonts (Windows Python with Pillow, plus LuaJIT in WSL):
+To preview faces on a PC (all families), `tools/preview` runs the real face code and renders it with the real fonts (Windows Python with Pillow, plus LuaJIT in WSL):
 
 ```sh
 python tools/preview/render.py out/ all "10:08,21:45"   # PNGs plus a contact sheet
 python tools/preview/render.py out/ all sweep           # every minute of the day, reports errors
 ```
 
-The pomodoro mode is on hold. Its logic is still in `deskclock_logic.lua`.
 
 ## Licence
 

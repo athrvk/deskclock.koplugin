@@ -10,6 +10,12 @@ local logic = require("deskclock_logic")
 local outdir, ids, times, opt1, opt2 = arg[1], arg[2] or "all", arg[3] or "10:08,21:45", arg[4], arg[5]
 local show_date = opt1 == "date" or opt2 == "date"
 local twelve = opt1 == "12h" or opt2 == "12h"
+-- optional "loc=LAT,LON" (any position): real sun times on the sun faces
+local loc
+for _, o in ipairs({ arg[4] or "", arg[5] or "", arg[6] or "" }) do
+    local la, lo = o:match("^loc=(%-?[%d%.]+),(%-?[%d%.]+)$")
+    if la then loc = { lat = tonumber(la), lon = tonumber(lo) } end
+end
 local W, H = 1236, 1648
 
 local faces = {}
@@ -19,6 +25,59 @@ for _, mod in ipairs({ "deskclock_faces_dials", "deskclock_faces_type", "deskclo
         for _, f in ipairs(list) do faces[#faces + 1] = f end
     elseif not tostring(list):find("not found") then
         io.stderr:write("LOAD ERROR ", mod, ": ", tostring(list), "\n")
+    end
+end
+
+-- The Digits faces live in deskclock_screen.lua: stub the KOReader UI modules
+-- it needs, and wrap each face in a paint(bb, ctx) like the module faces.
+do
+    local function stub(name, v) if package.loaded[name] == nil then package.loaded[name] = v end end
+    stub("device", { screen = { getWidth = function() return W end, getHeight = function() return H end } })
+    stub("ui/geometry", { new = function(_, o) return o end })
+    stub("ui/gesturerange", { new = function(_, o) return o end })
+    stub("ui/uimanager", {})
+    local IC = {}
+    function IC.extend(base, o) o = o or {}; o.__index = o; return setmetatable(o, { __index = base }) end
+    stub("ui/widget/container/inputcontainer", IC)
+    local ok, CS = pcall(require, "deskclock_screen")
+    if ok then
+        for _, f in ipairs(CS.FACES) do
+            if f.layout ~= "module" then
+                local face = f
+                face.paint = function(bb, ctx)
+                    local scr = setmetatable({ W = ctx.W, H = ctx.H, cache = {},
+                        controller = { twelveHour = function() return ctx.twelve end } }, { __index = CS })
+                    scr:paintClock(bb, scr:layout(face, ctx.show_date, ctx.font), face, ctx.now)
+                end
+                faces[#faces + 1] = face
+            end
+        end
+        -- Countdown screens (timer / focus), drawn with a Digits face:
+        -- ids countdown_focus, countdown_paused, countdown_break, countdown_timer.
+        local states = {
+            focus = function(now) local t = logic.new_timer(); logic.focus_start(t, now - 7 * 60); return t end,
+            paused = function(now) local t = logic.new_timer(); logic.focus_start(t, now - 7 * 60); logic.focus_toggle_pause(t, now); return t end,
+            ["break"] = function(now) local t = logic.new_timer(); logic.focus_start(t, now - 27 * 60); logic.timer_check(t, now - 2 * 60 + 1); return t end,
+            timer = function(now) local t = logic.new_timer(); logic.timer_start(t, now - 3 * 60, 10); return t end,
+        }
+        for _, name in ipairs({ "focus", "paused", "break", "timer" }) do
+            faces[#faces + 1] = { id = "countdown_" .. name, name = "Countdown " .. name, paint = function(bb, ctx)
+                local face_id = os.getenv("DC_FACE") or "classic_stack"
+                local ctl = { timer = states[name](ctx.now) }
+                function ctl.now() return ctx.now end
+                function ctl.faceId() return face_id end
+                function ctl.showDate() return false end
+                function ctl.fontOverride() return nil end
+                function ctl.controlsVisible() return false end
+                function ctl.twelveHour() return ctx.twelve end
+                function ctl.location() return nil end
+                local scr = setmetatable({ controller = ctl }, { __index = CS })
+                scr:init()
+                scr:paintUnsafe(bb, 0, 0)
+            end }
+        end
+    else
+        io.stderr:write("LOAD ERROR deskclock_screen: ", tostring(CS), "\n")
     end
 end
 
@@ -37,7 +96,7 @@ for _, f in ipairs(faces) do
                     local now = os.time{ year = day[1], month = day[2], day = day[3], hour = math.floor(minute / 60), min = minute % 60, sec = 0 }
                     for _, opt in ipairs({ { false, false }, { true, true } }) do
                         local ctx = { D = D, logic = logic, W = W, H = H, now = now, t = os.date("*t", now),
-                            twelve = opt[1], show_date = opt[2], font = nil, store = store }
+                            twelve = opt[1], show_date = opt[2], font = nil, store = store, loc = loc }
                         local t0 = os.clock()
                         local ok, err = xpcall(f.paint, debug.traceback, mock.new_bb(W, H), ctx)
                         local ms = (os.clock() - t0) * 1000
@@ -59,7 +118,7 @@ for _, f in ipairs(faces) do
             local bb = mock.new_bb(W, H)
             bb:paintRect(0, 0, W, H, mock.Blitbuffer.COLOR_WHITE)
             local ctx = { D = D, logic = logic, W = W, H = H, now = now, t = os.date("*t", now),
-                twelve = twelve, show_date = show_date, font = nil, store = store }
+                twelve = twelve, show_date = show_date, font = nil, store = store, loc = loc }
             local t0 = os.clock()
             local ok, err = xpcall(f.paint, debug.traceback, bb, ctx)
             local ms = (os.clock() - t0) * 1000

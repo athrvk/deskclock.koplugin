@@ -397,12 +397,22 @@ local function draw_moon(D, bb, x, y, r, p)
     end
 end
 
+-- Real times when the clock knows the location (ctx.loc), else the curve above.
+local function sun_for(ctx)
+    local loc = ctx.loc
+    if loc then
+        local r, s = ctx.logic.sun_times(ctx.now, loc.lat, loc.lon)
+        if r then return r, s end
+    end
+    return sun_times(ctx.t.month)
+end
+
 local function paint_horizon(bb, ctx)
     local D, t, W, H = ctx.D, ctx.t, ctx.W, ctx.H
     local sx, sy, s = scale(ctx)
     local BLACK, WHITE = D.BLACK, D.WHITE
     local GREY = D.grey(0.53)
-    local rise, set = sun_times(t.month)
+    local rise, set = sun_for(ctx)
     local tt = t.hour + t.min / 60
     local night = tt < rise or tt >= set
     local el                                           -- 0..12 along the arc

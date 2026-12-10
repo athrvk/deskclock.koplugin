@@ -37,10 +37,16 @@ local floor, max, min = math.floor, math.max, math.min
 -- fallback: a font KOReader ships, used until the file is installed.
 local FACES = {
     { id = "classic", name = "Classic", file = "Inter-Medium.ttf", fallback = "NotoSans-Regular.ttf", layout = "single", sep = "none" },
+    { id = "classic_stack", name = "Classic Stacked", file = "Inter-Medium.ttf", fallback = "NotoSans-Regular.ttf", layout = "stacked", sep = "none" },
     { id = "serif", name = "Serif", file = "Fraunces-SemiBold.ttf", fallback = "NotoSerif-Regular.ttf", layout = "stacked", sep = "bar" },
     { id = "bold", name = "Bold", file = "Inter-Black.ttf", fallback = "NotoSans-Bold.ttf", layout = "stacked", sep = "rule" },
     { id = "hand", name = "Handwritten", file = "Caveat-Medium.ttf", fallback = "NotoSans-Regular.ttf", layout = "stacked", sep = "none" },
     { id = "callig", name = "Calligraphy", file = "KaushanScript-Regular.ttf", fallback = "NotoSerif-BoldItalic.ttf", layout = "stacked", sep = "dots" },
+    -- Alignment variants of the stacked faces (align: left, right, stagger, corners).
+    { id = "serif_left", name = "Serif Left", file = "Fraunces-SemiBold.ttf", fallback = "NotoSerif-Regular.ttf", layout = "stacked", sep = "bar", align = "left" },
+    { id = "callig_right", name = "Calligraphy Right", file = "KaushanScript-Regular.ttf", fallback = "NotoSerif-BoldItalic.ttf", layout = "stacked", sep = "dots", align = "right" },
+    { id = "hand_stagger", name = "Handwritten Staggered", file = "Caveat-Medium.ttf", fallback = "NotoSans-Regular.ttf", layout = "stacked", sep = "none", align = "stagger" },
+    { id = "bold_corners", name = "Bold Corners", file = "Inter-Black.ttf", fallback = "NotoSans-Bold.ttf", layout = "stacked", sep = "none", align = "corners" },
     { id = "words", name = "Words", file = "DancingScript-SemiBold.ttf", fallback = "NotoSerif-Italic.ttf", layout = "words" },
 }
 -- More faces live in family modules (see deskclock_faces_*.lua): each returns
@@ -120,8 +126,8 @@ function ClockScreen:init()
 end
 
 -- Layout for the current face + options, computed once and cached.
-function ClockScreen:layout(face_def, show_date, stacked, override)
-    local key = face_def.id .. (show_date and "d" or "") .. (stacked and "s" or "") .. "|" .. (override or "")
+function ClockScreen:layout(face_def, show_date, override)
+    local key = face_def.id .. (show_date and "d" or "") .. "|" .. (override or "")
     local L = self.cache[key]
     if L then return L end
     -- Only one layout at a time: free the big glyphs of the previous one.
@@ -132,19 +138,29 @@ function ClockScreen:layout(face_def, show_date, stacked, override)
     L = { name = name }
     local top, bottom = H * 0.05, H * (show_date and 0.86 or 0.95)
     local layout = face_def.layout
-    if layout == "single" and stacked then layout = "stacked" end
     L.layout = layout
 
     if layout == "single" then
         L.m = fit_digits(name, fb, 4, true, W * 0.92, H * 0.30)
         L.cy = show_date and H * 0.44 or H * 0.48
     elseif layout == "stacked" then
-        local gap = H * 0.06
-        local row_h = (bottom - top - gap) / 2
-        L.m = fit_digits(name, fb, 2, false, W * 0.88, row_h)
-        L.cy1 = top + row_h / 2
-        L.cy2 = top + row_h + gap + row_h / 2
-        L.sep_y = top + row_h + gap / 2
+        L.align = face_def.align
+        if L.align == "corners" then
+            -- hours top-left, minutes bottom-right, open space between
+            local row_h = (bottom - top) * 0.36
+            L.m = fit_digits(name, fb, 2, false, W * 0.62, row_h)
+            L.cy1 = top + row_h / 2
+            L.cy2 = bottom - row_h / 2
+            L.sep_y = (top + bottom) / 2
+        else
+            local gap = H * 0.06
+            local row_h = (bottom - top - gap) / 2
+            -- aligned variants use smaller digits, so the alignment shows
+            L.m = fit_digits(name, fb, 2, false, W * (L.align and 0.66 or 0.88), row_h)
+            L.cy1 = top + row_h / 2
+            L.cy2 = top + row_h + gap + row_h / 2
+            L.sep_y = top + row_h + gap / 2
+        end
     elseif layout == "module" then
         L.store = {}            -- the face's own cache (faces, sizes, glyphs)
         L.override = override
@@ -160,9 +176,10 @@ function ClockScreen:layout(face_def, show_date, stacked, override)
         L.f_date = fit_text(name, { "Wed 30 Sep" }, W * 0.5, H * 0.045, fb)
         L.date_cy = H * 0.92
     end
-    -- Timer screen: two big digit cells, "Done" in the face font.
-    L.tm = fit_digits(name, fb, 2, false, W * 0.80, H * 0.30)
+    -- Timer screen: two digit cells that fit inside the ring, "Done" in the face font.
+    L.tm = fit_digits(name, fb, 2, false, W * 0.56, W * 0.34)
     L.f_done = fit_text(name, { "Done" }, W * 0.70, H * 0.22, fb)
+    L.f_phase = fit_text(name, { "LONG BREAK" }, W * 0.70, H * 0.075, fb)
     self.cache[key] = L
     return L
 end
@@ -175,7 +192,7 @@ function ClockScreen:paintClock(bb, L, face_def, now)
             D = D, logic = logic, W = W, H = self.H,
             now = now, t = os.date("*t", now),
             twelve = c:twelveHour(), show_date = c:showDate(),
-            font = L.override, store = L.store,
+            font = L.override, store = L.store, loc = c:location(),
         }
         local ok, err = pcall(face_def.paint, bb, ctx)
         if not ok then
@@ -192,11 +209,30 @@ function ClockScreen:paintClock(bb, L, face_def, now)
         draw_cells(bb, L.m, hh .. ":" .. mm, W / 2, baseline_for(L.m, L.cy))
     elseif L.layout == "stacked" then
         local hh, mm = logic.clock_parts(now, self.controller:twelveHour())
-        draw_cells(bb, L.m, hh, W / 2, baseline_for(L.m, L.cy1))
-        draw_cells(bb, L.m, mm, W / 2, baseline_for(L.m, L.cy2))
+        -- x centre of a line for this face's alignment (margin 7 % of width)
+        local margin, a = W * 0.07, L.align
+        local function line_cx(text, second)
+            local w = D.cells_width(L.m, text)
+            local side = a
+            if a == "stagger" or a == "corners" then side = second and "right" or "left" end
+            -- flush the ink, not the cell: a narrow "1" would leave a gap
+            local function inset(ch)
+                local g = own_glyph(L.m, ch)
+                return g and (L.m.cell - g.bb:getWidth()) / 2 or 0
+            end
+            if side == "left" then return margin - inset(text:sub(1, 1)) + w / 2 end
+            if side == "right" then return W - margin + inset(text:sub(-1)) - w / 2 end
+            return W / 2
+        end
+        draw_cells(bb, L.m, hh, line_cx(hh, false), baseline_for(L.m, L.cy1))
+        draw_cells(bb, L.m, mm, line_cx(mm, true), baseline_for(L.m, L.cy2))
         local sy = floor(L.sep_y)
+        -- short separators sit at the aligned edge (centre otherwise)
+        local ax = W / 2
+        if a == "left" then ax = margin + 0.3 * L.m.cell
+        elseif a == "right" then ax = W - margin - 0.3 * L.m.cell end
         if face_def.sep == "bar" then
-            bb:paintRect(floor(W / 2 - 40), sy - 4, 80, 8, BLACK)
+            bb:paintRect(floor(ax - 40), sy - 4, 80, 8, BLACK)
         elseif face_def.sep == "rule" then
             bb:paintRect(floor(W * 0.06), sy - 6, floor(W * 0.88), 12, BLACK)
         elseif face_def.sep == "dots" then
@@ -205,7 +241,7 @@ function ClockScreen:paintClock(bb, L, face_def, now)
             if g then
                 local gw, gh = g.bb:getWidth(), g.bb:getHeight()
                 for _, dx in ipairs({ -0.16, 0.16 }) do
-                    bb:colorblitFrom(g.bb, floor(W / 2 + dx * L.m.cell - gw / 2), floor(sy - gh / 2), 0, 0, gw, gh, BLACK)
+                    bb:colorblitFrom(g.bb, floor(ax + dx * L.m.cell - gw / 2), floor(sy - gh / 2), 0, 0, gw, gh, BLACK)
                 end
             end
         end
@@ -219,7 +255,12 @@ function ClockScreen:paintClock(bb, L, face_def, now)
             y = y + pitch
         end
     end
-    if L.f_date then draw_text(bb, L.f_date, logic.short_date_text(now), W / 2, L.date_cy) end
+    if L.f_date then
+        -- left/right faces align the date with the digits
+        if L.align == "left" then D.text(bb, L.f_date, logic.short_date_text(now), W * 0.07, L.date_cy, "left")
+        elseif L.align == "right" then D.text(bb, L.f_date, logic.short_date_text(now), W * 0.93, L.date_cy, "right")
+        else draw_text(bb, L.f_date, logic.short_date_text(now), W / 2, L.date_cy) end
+    end
 end
 
 -- Biggest face for these word lines: widest line fits 90 % of the width, all
@@ -250,17 +291,51 @@ function ClockScreen:smallClock(now)
     return hh .. ":" .. mm
 end
 
+--[[
+Countdown: a ring of ticks, one per minute of the timer (or focus phase),
+starting at 12 o'clock and running clockwise. Used-up minutes shrink to small
+grey dots, so the ring keeps its shape; each minute one tick changes. The
+minutes left sit inside in the face's font (grey while paused). Under the
+ring: the phase word in focus mode, a small clock for a plain timer. Breaks
+are drawn inverted (see paintUnsafe), so they read as a break at a glance.
+]]
 function ClockScreen:paintTimer(bb, L, now)
     local W, H, c = self.W, self.H, self.controller
     local t = c.timer
     local mins = logic.timer_minutes_left(t, now)
-    draw_cells(bb, L.tm, tostring(mins), W / 2, baseline_for(L.tm, H * 0.27))
-    draw_text(bb, self.f_label, mins == 1 and "minute left" or "minutes left", W / 2, H * 0.47)
-    local bw, bh, bx, by = floor(W * 0.6), 26, floor(W * 0.2), floor(H * 0.53)
-    outline(bb, bx, by, bw, bh, 4)
-    local fill = floor((bw - 8) * logic.timer_progress(t, now))
-    if fill > 0 then bb:paintRect(bx + 4, by + 4, fill, bh - 8, BLACK) end
-    draw_text(bb, self.f_clock_small, self:smallClock(now), W / 2, H * 0.63)
+    -- One tick per minute; short timers (a 5 min break) get finer ticks so
+    -- the ring never looks sparse: at least 20, each a whole part of a minute.
+    local tmin = max(1, floor((t.total or 0) / 60 + 0.5))
+    local per_min = math.ceil(20 / tmin)
+    local total = tmin * per_min
+    local left = math.ceil(logic.timer_remaining(t, now) / (60 / per_min) - 1e-9)
+    local used = total - max(0, min(total, left))
+    local phase = logic.focus_label(t)
+    local paused = logic.focus_paused(t)
+    local cx, cy, R = W / 2, H * 0.40, W * 0.40
+    local tick_len = R * 0.11
+    local tick_w = max(6, min(18, floor(2 * math.pi * R / total * 0.35)))
+    local dot_r = max(5, floor(tick_w * 0.4))
+    local grey = D.grey(0.45)
+    for i = 0, total - 1 do
+        local a = 2 * math.pi * (i + 0.5) / total
+        if i < used then
+            local x, y = D.polar(cx, cy, R - tick_len / 2, a)
+            D.disc(bb, x, y, dot_r, grey)
+        else
+            local x0, y0 = D.polar(cx, cy, R - tick_len, a)
+            local x1, y1 = D.polar(cx, cy, R, a)
+            D.line(bb, x0, y0, x1, y1, tick_w, BLACK)
+        end
+    end
+    draw_cells(bb, L.tm, tostring(mins), cx, baseline_for(L.tm, cy), paused and D.grey(0.45) or BLACK)
+    local below = cy + R + H * 0.075
+    if phase then
+        draw_text(bb, L.f_phase, phase, W / 2, below)
+        if paused then draw_text(bb, self.f_label, "paused", W / 2, below + H * 0.065) end
+    else
+        draw_text(bb, self.f_clock_small, self:smallClock(now), W / 2, below)
+    end
 end
 
 function ClockScreen:paintDone(bb, L, now)
@@ -268,6 +343,31 @@ function ClockScreen:paintDone(bb, L, now)
     draw_text(bb, L.f_done, "Done", W / 2, H * 0.34)
     draw_text(bb, self.f_label, "tap to dismiss", W / 2, H * 0.50)
     draw_text(bb, self.f_clock_small, self:smallClock(now), W / 2, H * 0.60)
+end
+
+-- Button font for a label: the normal size, or smaller so a long face name
+-- ("Handwritten Staggered") fits inside its button. Cached per label/width.
+function ClockScreen:buttonFace(label, maxw)
+    self.btn_faces = self.btn_faces or {}
+    local key = label .. "|" .. maxw
+    local f = self.btn_faces[key]
+    if f then return f end
+    f = self.f_button
+    -- Font:getFace scales the size it is given (orig_size is the unscaled one),
+    -- so shrink from orig_size, then re-measure: a few steps at most.
+    local base = f.orig_size or f.size
+    local tw = D.text_size(f, label)
+    local tries = 0
+    while tw > maxw and base and base > 8 and tries < 6 do
+        tries = tries + 1
+        base = max(8, floor(base * min(0.92, maxw / tw)))
+        local ok, small = pcall(get_face, "tfont", base)
+        if not (ok and small) then break end
+        f = small
+        tw = D.text_size(f, label)
+    end
+    self.btn_faces[key] = f
+    return f
 end
 
 -- Bottom control strip. Records button rects in self.buttons for onTap.
@@ -286,7 +386,7 @@ function ClockScreen:paintControls(bb, face_def)
         for _, it in ipairs(items) do
             local w = floor(total_w * (it[4] or 1) / weights)
             outline(bb, x, y, w, bh, 5)
-            draw_text(bb, self.f_button, it[1], x + w / 2, y + bh / 2)
+            draw_text(bb, self:buttonFace(it[1], w - 24), it[1], x + w / 2, y + bh / 2)
             buttons[#buttons + 1] = { x = x, y = y, w = w, h = bh, id = it[2], arg = it[3] }
             x = x + w + gap
         end
@@ -295,11 +395,14 @@ function ClockScreen:paintControls(bb, face_def)
     local batt = c:batteryText()
     if batt then draw_text(bb, self.f_small, batt, W / 2, y0 + H * 0.025) end
     local y1 = floor(y0 + H * 0.05)
-    if logic.timer_running(c.timer) then
+    if c.timer.focus then
+        row(y1, { { logic.focus_paused(c.timer) and "Resume" or "Pause", "focus_pause" }, { "Cancel", "timer_cancel" } })
+    elseif logic.timer_running(c.timer) then
         row(y1, { { "+5 min", "timer_add", 5 }, { "Cancel", "timer_cancel" } })
     else
         local items = {}
         for _, m in ipairs(logic.TIMER_PRESETS) do items[#items + 1] = { m .. " min", "timer_start", m } end
+        items[#items + 1] = { "Focus", "focus_start" }
         row(y1, items)
     end
     row(floor(y1 + bh + H * 0.02), {
@@ -325,12 +428,14 @@ function ClockScreen:paintUnsafe(bb, x, y)
     local c = self.controller
     local now = c:now()
     local face_def = FACE_BY_ID[c:faceId()] or FACES[1]
-    local L = self:layout(face_def, c:showDate(), c:classicStacked(), c:fontOverride())
+    local L = self:layout(face_def, c:showDate(), c:fontOverride())
     bb:paintRect(x, y, self.W, self.H, WHITE)
     if logic.timer_done(c.timer, now) then
         self:paintDone(bb, L, now)
     elseif logic.timer_running(c.timer) then
         self:paintTimer(bb, L, now)
+        -- breaks read as a break at a glance: white on black
+        if c.timer.focus and c.timer.focus.phase ~= "work" then bb:invertRect(x, y, self.W, self.H) end
     else
         self:paintClock(bb, L, face_def, now)
     end

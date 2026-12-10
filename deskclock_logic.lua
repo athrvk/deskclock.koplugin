@@ -192,13 +192,14 @@ function M.new_timer()
 end
 
 function M.timer_start(t, now, minutes)
-    t.ends_at, t.total, t.done_until = now + minutes * 60, minutes * 60, nil
+    t.ends_at, t.total, t.done_until, t.focus = now + minutes * 60, minutes * 60, nil, nil
     return t
 end
 
 M.TIMER_MAX = 99 * 60     -- the countdown shows at most two digits
 
 function M.timer_add(t, now, minutes)
+    if t.focus then return t end   -- focus phases have fixed lengths
     if not t.ends_at then return M.timer_start(t, now, minutes) end
     local add = math.min(minutes * 60, math.max(0, now + M.TIMER_MAX - t.ends_at))
     t.ends_at = t.ends_at + add
@@ -207,11 +208,11 @@ function M.timer_add(t, now, minutes)
 end
 
 function M.timer_cancel(t)
-    t.ends_at, t.total, t.done_until = nil, 0, nil
+    t.ends_at, t.total, t.done_until, t.focus = nil, 0, nil, nil
     return t
 end
 
-function M.timer_running(t) return t.ends_at ~= nil end
+function M.timer_running(t) return t.ends_at ~= nil or t.focus ~= nil end
 
 -- Showing "Done"? (only after the timer ended, until done_until)
 function M.timer_done(t, now) return t.done_until ~= nil and now < t.done_until end
@@ -227,6 +228,23 @@ Call each tick. Returns:
   nil       - nothing happened
 ]]
 function M.timer_check(t, now)
+    if t.focus and t.ends_at and t.ends_at <= now then
+        -- Focus mode. Late (we weren't looking, e.g. KOReader's own sleep):
+        -- nobody is there, so just stop. After the long break: one full cycle
+        -- is done, show "Done". Otherwise move to the next phase and flash.
+        if now - t.ends_at > M.LATE then
+            M.timer_cancel(t)
+            return "late"
+        end
+        if t.focus.phase == "long_break" then
+            M.timer_cancel(t)
+            t.done_until = now + M.DONE_SHOW
+            return "ended"
+        end
+        M.advance(t.focus, now)
+        M.focus_sync(t)
+        return "phase"
+    end
     if t.ends_at and t.ends_at <= now then
         local late = now - t.ends_at > M.LATE
         t.ends_at = nil
@@ -244,7 +262,7 @@ end
 -- Next moment the shown "minutes left" changes (ceil of remaining / 60), so a
 -- timer started mid-minute still counts down on time. nil if not running.
 function M.timer_next_change(t, now)
-    if not t.ends_at or t.ends_at <= now then return nil end
+    if not t.ends_at or t.ends_at <= now then return nil end   -- also: focus paused
     local rem = t.ends_at - now
     local step = rem % 60
     if step == 0 then step = 60 end
@@ -253,13 +271,20 @@ end
 
 -- Whole minutes left, rounded up (shows "1" in the last minute).
 function M.timer_minutes_left(t, now)
-    if not t.ends_at then return 0 end
-    return math.max(0, math.ceil((t.ends_at - now) / 60))
+    local rem = M.timer_remaining(t, now)
+    return math.max(0, math.ceil(rem / 60))
+end
+
+-- Seconds left: running, or frozen while a focus phase is paused.
+function M.timer_remaining(t, now)
+    if t.ends_at then return math.max(0, t.ends_at - now) end
+    if t.focus and t.focus.paused_remaining then return t.focus.paused_remaining end
+    return 0
 end
 
 function M.timer_progress(t, now)
-    if not t.ends_at or t.total <= 0 then return 0 end
-    local f = 1 - (t.ends_at - now) / t.total
+    if not M.timer_running(t) or (t.total or 0) <= 0 then return 0 end
+    local f = 1 - M.timer_remaining(t, now) / t.total
     if f < 0 then f = 0 elseif f > 1 then f = 1 end
     return f
 end
@@ -267,6 +292,14 @@ end
 -- On start-up: drop a timer that ended while KOReader was closed.
 function M.timer_sanitize(t, now)
     if type(t) ~= "table" then return M.new_timer() end
+    if t.focus ~= nil then
+        -- a running phase that ended while KOReader was closed: drop it
+        local f = M.sanitize(t.focus, now)
+        if f.phase == "idle" then return M.new_timer() end
+        t.focus = f
+        M.focus_sync(t)
+        return t
+    end
     if t.ends_at and t.ends_at <= now then return M.new_timer() end
     t.done_until = nil
     t.total = tonumber(t.total) or 0
@@ -344,7 +377,12 @@ end
 -- On start-up: a running phase that already ended long ago is stale (KOReader
 -- was closed). Drop it instead of flashing through every missed phase.
 function M.sanitize(st, now)
-    if not st or type(st) ~= "table" or not st.phase then return M.new_pomo() end
+    if type(st) ~= "table" or type(st.phase) ~= "string" or not LABEL[st.phase]
+        or type(st.round) ~= "number"
+        or (st.ends_at ~= nil and type(st.ends_at) ~= "number")
+        or (st.paused_remaining ~= nil and type(st.paused_remaining) ~= "number") then
+        return M.new_pomo()   -- damaged saved state: start clean
+    end
     if st.phase ~= "idle" and not st.paused_remaining and (not st.ends_at or st.ends_at < now) then
         return M.new_pomo()
     end
@@ -415,6 +453,80 @@ function M.pomo_lines(st, now, cfg)
     local sub = mins .. " min left"
     if st.paused_remaining then sub = sub .. "  (paused)" end
     return head, sub
+end
+
+-- ---------------------------------------------------------------- focus timer
+--[[
+Focus mode: the timer runs the pomodoro engine above (focus 25 min, break
+5 min, a 15 min long break after 4 rounds) until cancelled. t.focus is the
+pomodoro state; t.ends_at / t.total mirror its current phase, so the wake
+target, the countdown screen and saving work as for a plain timer.
+]]
+function M.focus_sync(t)
+    local f = t.focus
+    if not f then return t end
+    t.total = duration(M.DEFAULT_POMO, f.phase)
+    t.ends_at = f.ends_at          -- nil while paused
+    t.done_until = nil
+    return t
+end
+
+function M.focus_start(t, now)
+    t.focus = M.start(M.new_pomo(), now)
+    return M.focus_sync(t)
+end
+
+function M.focus_toggle_pause(t, now)
+    if not t.focus then return t end
+    if t.focus.paused_remaining then M.resume(t.focus, now) else M.pause(t.focus, now) end
+    return M.focus_sync(t)
+end
+
+function M.focus_paused(t) return t.focus ~= nil and t.focus.paused_remaining ~= nil end
+
+-- Word above the countdown: "FOCUS", "BREAK", "LONG BREAK"; nil for a plain timer.
+function M.focus_label(t)
+    if not t.focus then return nil end
+    return LABEL[t.focus.phase]
+end
+
+-- ---------------------------------------------------------------- sun
+--[[
+Sunrise and sunset in local decimal hours (6.5 = 06:30) for a place, with the
+NOAA approximation (fractional year, equation of time, declination; zenith
+90.833 deg for refraction and the sun's radius). Good to about 1-2 min away
+from the poles. Returns nil, nil when the sun doesn't rise or set that day.
+tz_hours: the local UTC offset in hours (default: from the system clock).
+]]
+function M.utc_offset_hours(now)
+    local loc, utc = os.date("*t", now), os.date("!*t", now)
+    loc.isdst = false   -- compare clock readings, not two DST interpretations
+    return os.difftime(os.time(loc), os.time(utc)) / 3600
+end
+
+function M.sun_times(now, lat, lon, tz_hours)
+    if type(lat) ~= "number" or type(lon) ~= "number" then return nil, nil end
+    local rad, deg = math.pi / 180, 180 / math.pi
+    local t = os.date("*t", now)
+    local g = 2 * math.pi / 365 * (t.yday - 1)          -- fractional year at noon
+    local eqtime = 229.18 * (0.000075 + 0.001868 * math.cos(g) - 0.032077 * math.sin(g)
+        - 0.014615 * math.cos(2 * g) - 0.040849 * math.sin(2 * g))
+    local decl = 0.006918 - 0.399912 * math.cos(g) + 0.070257 * math.sin(g)
+        - 0.006758 * math.cos(2 * g) + 0.000907 * math.sin(2 * g)
+        - 0.002697 * math.cos(3 * g) + 0.00148 * math.sin(3 * g)
+    local phi = lat * rad
+    local x = math.cos(90.833 * rad) / (math.cos(phi) * math.cos(decl)) - math.tan(phi) * math.tan(decl)
+    if x ~= x or x < -1 or x > 1 then return nil, nil end   -- polar day / night
+    local ha = math.acos(x) * deg
+    local tz = tz_hours or M.utc_offset_hours(now)
+    -- Location and clock must agree: local solar noon far from midday means the
+    -- position is in another time zone (VPN, carrier exit). Use the estimate.
+    local noon = ((720 - 4 * lon - eqtime) / 60 + tz) % 24
+    if noon < 9 or noon > 15.5 then return nil, nil end
+    local rise = ((720 - 4 * (lon + ha) - eqtime) / 60 + tz) % 24
+    local set = ((720 - 4 * (lon - ha) - eqtime) / 60 + tz) % 24
+    if rise >= set then return nil, nil end   -- e.g. sunset after midnight: faces can't draw it
+    return rise, set
 end
 
 return M
