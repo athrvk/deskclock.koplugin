@@ -21,7 +21,7 @@ It has 26 hand-tuned clock faces, a one-tap timer and a focus (pomodoro) timer, 
   - At night, it can update every 10 minutes instead.
 - 🍅 **It helps you focus.** One tap starts a 25/5 focus timer, shown as a calm ring of ticks. Breaks turn the screen white on black, so you know you're on a break without reading anything.
 - 🌅 **It knows your sky.** The Daylight and Horizon faces can show your real sunrise and sunset (optional).
-- 🔌 **It's kind to your battery on a charger.** An optional limit keeps the charge between 40 % and 80 %, even on a Qi wireless charging pad.
+- 🔌 **It can live on any stand, or on a charger.** Prop it up anywhere, or snap it onto a MagSafe or Qi charging stand and leave it there. An optional limit keeps the battery between 40 % and 80 %, switching the charger off and on by itself. [See the setup](#make-it-a-permanent-desk-clock).
 - 🛟 **It's safe.** Exiting, a crash or a reboot always puts every setting back the way it was.
 
 ## All 26 faces
@@ -86,7 +86,29 @@ Only the time is on screen. **Tap** it and a control strip appears for 10 second
 
 The plugin is also tagged `koreader-plugin`, so you can find and install it with the community [AppStore plugin](https://github.com/omer-faruq/appstore.koplugin).
 
-**Tip:** stand the Kindle on a Qi charger or a small stand and turn on **Charge limit**. It can then live on your desk for good without wearing out its battery.
+**Tip:** for a clock that never needs unplugging, see [Make it a permanent desk clock](#make-it-a-permanent-desk-clock).
+
+## Make it a permanent desk clock
+
+**Any stand works.** Prop the Kindle up on a phone stand, a tablet stand, a book stand or a small easel, and start the clock. Because it sips so little power, it runs for weeks without a cable.
+
+**For a clock you never charge by hand, use a charging stand:**
+- **A MagSafe charger stand:** stick a thin metal or magnetic ring on the back of the Kindle, and it snaps on. The Kindle has no magnets of its own, so the ring is what holds it. Place the ring over the Kindle's charging coil; if it doesn't start charging, move the ring a little.
+- **Any Qi wireless charging stand or pad** also works, as long as your Kindle has wireless charging (for example, the Paperwhite Signature Edition).
+- **A USB cable** works on any Kindle.
+
+**On a charger, turn on Charge limit:**
+1. Open **Tools › Desk clock** and tick **Charge limit: pause at 80 %, resume at 40 %**.
+2. For the lowest drain, also tick **Turn frontlight off while running** and **Update every 10 min at night (1-6 am)**.
+3. Tap **Start desk clock**.
+
+**What happens next:**
+- **At 80 %, charging stops.** On a wireless charger, the plugin switches off the Kindle's wireless receiver, so the charger has nothing to power and idles. On USB, it switches off battery charging.
+- **At 40 %, charging starts again by itself,** within a few seconds. You never need to lift the Kindle off or replug it.
+- **The charger is idle most of the time.** The clock draws only a few mA, so the battery takes days to fall from 80 % to 40 %, and it never sits at 100 % all day.
+- **Exiting the clock, a crash or a reboot** always turns charging back on.
+
+**Tested setup:** a Paperwhite 5 Signature Edition on a MagSafe charger stand with a metal ring.
 
 ## Using it
 
