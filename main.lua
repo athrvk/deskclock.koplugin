@@ -596,7 +596,10 @@ function Ctl:onHostResume()
     -- The idle clock stood in for sleep. After a real sleep (power button or
     -- cover), waking goes back to where the user was: close the clock. Next
     -- tick, so the Resume event finishes going round the windows first.
-    if self.idle_started then
+    -- Not while a timer or Focus session runs (or shows "Done"): the user
+    -- started it on purpose and wants to keep seeing it.
+    local busy = logic.timer_running(self.timer) or self.timer.done_until ~= nil
+    if self.idle_started and not busy then
         logger.info("deskclock: woke from a real sleep, closing the idle clock")
         UIManager:nextTick(function() self:guard(function() self:stop() end) end)
         return
@@ -624,6 +627,12 @@ local DeskClock = WidgetContainer:extend{
 -- Idle clock: every tap, swipe or key press resets the countdown.
 function DeskClock:onInputEvent()
     Idle.last = os.time()
+end
+
+-- KOReader is going to sleep: no idle clock over the screensaver.
+-- (onResume schedules the check again.)
+function DeskClock:onSuspend()
+    if self.idle_task then UIManager:unschedule(self.idle_task) end
 end
 
 function DeskClock:onResume()
@@ -654,6 +663,7 @@ function DeskClock:idleCheck()
     if not settings().idle_clock then return end
     local after = idle_after()
     if Ctl.active then return self:scheduleIdle(after) end   -- rescheduled again on stop (input)
+    if Device.screen_saver_mode then return end              -- asleep: onResume reschedules
     local idle = os.time() - Idle.last
     if idle < after then return self:scheduleIdle(after - idle) end
     -- Something asked KOReader to stay awake (Keep-alive, USB tablet, ...): respect it.

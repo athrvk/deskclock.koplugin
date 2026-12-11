@@ -92,7 +92,7 @@ local function fuzzy_phrase(h, m, h24)
     local r = floor(m / 5 + 0.5) * 5
     local d = m - r
     local hr = h
-    if r > 30 or r == 60 then hr = h + 1 end
+    if r > 30 then hr = h + 1 end
     if r == 60 then r = 0 end
     local H = phrase_hour(hr, h24)
     local hedge = (d < 0 and "nearly") or (d > 0 and "a little after") or nil

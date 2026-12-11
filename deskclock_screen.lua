@@ -204,7 +204,7 @@ function ClockScreen:paintClock(bb, L, face_def, now)
             -- A face bug must not blank the clock: log it, show plain digits.
             logger.err("deskclock: face", face_def.id, "failed:", err)
             bb:paintRect(0, 0, W, self.H, WHITE)
-            L.err_face = L.err_face or fit_text("cfont", { "00:00" }, W * 0.8, self.H * 0.2)
+            L.err_face = L.err_face or fit_text("cfont", { "00:00 PM" }, W * 0.8, self.H * 0.2)
             draw_text(bb, L.err_face, self:smallClock(now), W / 2, self.H / 2)
         end
         return
