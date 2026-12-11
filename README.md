@@ -2,14 +2,14 @@
 
 **Turn your Kindle into a beautiful e-ink desk clock that runs for weeks on a charge.**
 
-It has 26 hand-tuned clock faces, a one-tap timer and a focus (pomodoro) timer, all on a paper-like screen that doesn't glow. Between minute updates the Kindle deep-sleeps, drawing only about **2–3 mA**. In our tests that works out to roughly **three weeks on one charge** with the frontlight off. On a charger it can run indefinitely, with an optional charge limit ([Smart charge limit](https://github.com/athrvk/smartchargelimit.koplugin) plugin) to protect the battery.
+It has 28 hand-tuned clock faces, a one-tap timer and a focus (pomodoro) timer, all on a paper-like screen that doesn't glow. Between minute updates the Kindle deep-sleeps, drawing only about **2–3 mA**. In our tests that works out to roughly **three weeks on one charge** with the frontlight off. On a charger it can run indefinitely, with an optional charge limit ([Smart charge limit](https://github.com/athrvk/smartchargelimit.koplugin) plugin) to protect the battery.
 
 ![The six Digits faces](docs/faces-preview.png)
 
 <p align="center">
   <a href="https://github.com/athrvk/deskclock.koplugin/releases/latest"><b>⬇ Download the latest release</b></a>
   &nbsp;·&nbsp; <a href="#install">Install in a minute</a>
-  &nbsp;·&nbsp; <a href="#all-26-faces">See all 26 faces</a>
+  &nbsp;·&nbsp; <a href="#all-28-faces">See all 28 faces</a>
 </p>
 
 ## Why you'll like it
@@ -25,7 +25,7 @@ It has 26 hand-tuned clock faces, a one-tap timer and a focus (pomodoro) timer, 
 - 💤 **It can be your lock screen.** Turn on *Show the clock instead of sleeping*, and when you put the Kindle down the clock takes over from KOReader's idle sleep. Press the power button and you're straight back on your page, just like waking it from sleep.
 - 🛟 **It's safe.** Exiting, a crash or a reboot always puts every setting back the way it was.
 
-## All 26 faces
+## All 28 faces
 
 Switch faces with `‹ face ›` on screen, or pick one from the menu. Every face fills the screen and is drawn crisp for e-ink.
 
@@ -52,7 +52,7 @@ Switch faces with `‹ face ›` on screen, or pick one from the menu. Every fac
 | Dials | Type | Ambient |
 |---|---|---|
 | ![Dials faces](docs/faces-dials.png) | ![Type faces](docs/faces-type.png) | ![Ambient faces](docs/faces-ambient.png) |
-| **Quiet:** a hairline dial with an italic hour<br>**Platform:** a station clock<br>**Sixty:** a ring of 60 ticks<br>**Daylight:** a 24-hour dial with today's daylight<br>**Orbit:** minute and hour orbits | **Letter grid:** a word clock in a letter grid<br>**Fuzzy time:** *"nearly ten past ten"*<br>**Poster:** giant minutes<br>**Desk Gazette:** a newspaper front page for each hour<br>**Typewriter:** a desk log of the last minutes | **Day Grid:** the day as 10-minute cells<br>**Flip Deck:** flip-clock cards<br>**Tear-off:** a desk calendar page<br>**Horizon:** the sun over a horizon, light by day and dark by night<br>**Tally Wall:** tally marks for the minutes |
+| **Quiet:** a hairline dial with an italic hour<br>**Platform:** a station clock<br>**Sixty:** a ring of 60 ticks<br>**Daylight:** a 24-hour dial with today's daylight<br>**Orbit:** minute and hour orbits<br>**Funhouse:** a full-screen dial with stretchy hands | **Letter grid:** a word clock in a letter grid<br>**Fuzzy time:** *"nearly ten past ten"*<br>**Poster:** giant minutes<br>**Desk Gazette:** a newspaper front page for each hour<br>**Typewriter:** a desk log of the last minutes<br>**Lanky:** giant, skinny digits, split black and white | **Day Grid:** the day as 10-minute cells<br>**Flip Deck:** flip-clock cards<br>**Tear-off:** a desk calendar page<br>**Horizon:** the sun over a horizon, light by day and dark by night<br>**Tally Wall:** tally marks for the minutes |
 
 Want your own look? Any font from KOReader's font list can replace a face's font. The menus show each face and font in its own typeface. You can also add a small date line.
 

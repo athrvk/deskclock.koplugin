@@ -7,6 +7,7 @@ clock (mockup E-type.html).
   e3_poster      Poster: the minute fills the screen; the hour sits in a disc
   e4_gazette     Desk Gazette: a front page whose headline is the time
   e5_typewriter  Typewriter: one log line per minute, a new page every 10 min
+  e6_lanky       Lanky: giant Six Caps digits stepping down a black/white split
 
 Each face is { id, name, file, fallback, paint(bb, ctx) }; see FACE-BRIEF /
 deskclock_screen.lua. Pure Lua: no io, no os, no globals, no randomness.
@@ -894,6 +895,131 @@ local function paint_typewriter(bb, ctx)
     D.text_baseline(bb, L.folio, "-- page " .. page .. " of 144 --", W / 2, floor(1540 * sy), "center", D.grey(LABEL))
 end
 
+-- ================================================================ E6 lanky
+
+--[[
+Six Caps digits, as tall as the screen allows. The screen is split in two:
+the hour hangs from the top of the white part, the minutes stand on the
+bottom of the black part, so the pairs step down across the screen. 70s
+speed stripes slice the hour's feet and the minutes' heads. AM/PM sits in the
+white corner under the hour, the date in the black corner over the minutes.
+The split runs down the middle for tall narrow fonts (Six Caps); a wide font
+(the Anton fallback, or a font override) gets whichever split, down or across,
+gives the bigger digits. Positions depend only on the screen size, font and
+options, so nothing moves between minutes except the digits themselves.
+]]
+
+local E6_FONT = { "SixCaps.ttf", "Anton-Regular.ttf" }
+local E6_FB = "NotoSans-Bold.ttf"
+
+local function lanky_layout(ctx)
+    local D, W, H, st = ctx.D, ctx.W, ctx.H, ctx.store
+    local info = ctx.show_date or ctx.twelve
+    local key = W .. "x" .. H .. "|" .. tostring(ctx.font) .. (info and "|i" or "")
+    local L = st.e6
+    if L and L.key == key then return L end
+    if st.e6_m then D.free_glyphs(st.e6_m); st.e6_m = nil end
+    local u = min(W, H) / 1236
+    local mg = floor(30 * u)
+    local cap = floor(min(W, H) * 0.13)         -- room kept for an info line
+    local name = D.font_name(E6_FONT, E6_FB, ctx.font)
+
+    -- the font's shape: width of a digit pair per unit of ink height
+    local probe = D.fit_digits(name, E6_FB, 2, false, 4000, 100)
+    local r = (2 * probe.cell + probe.gap) / max(1, probe.top + probe.bottom)
+    D.free_glyphs(probe)
+    -- down the middle (columns) or across (rows): digit box w x h for each
+    local half_w, half_h = floor(W / 2), floor(H / 2)
+    local col_h = H - 2 * mg - (info and cap + 2 * mg or 0)
+    local row_h = half_h - 2 * mg - (info and cap + mg or 0)
+    local cols = min(col_h, (half_w - 2 * mg) / r) * 1.15 >= min(row_h, (W - 2 * mg) / r)
+
+    L = { key = key, u = u, mg = mg }
+    local hr, mr                                -- regions { x0, y0, x1, y1 }
+    local m
+    if cols then
+        hr, mr = { 0, 0, half_w, H }, { half_w, 0, W, H }
+        m = D.fit_digits(name, E6_FB, 2, false, half_w - 2 * mg, col_h)
+    else
+        hr, mr = { 0, 0, W, half_h }, { 0, half_h, W, H }
+        m = D.fit_digits(name, E6_FB, 2, false, W - 2 * mg, row_h)
+    end
+    st.e6_m = m
+    L.hr, L.mr = hr, mr
+    L.hbase = hr[2] + mg + m.top                -- hour: ink top on the top margin
+    L.mbase = mr[4] - mg - m.bottom             -- minutes: ink bottom on the bottom margin
+    L.hx, L.mx = (hr[1] + hr[3]) / 2, (mr[1] + mr[3]) / 2
+    -- the free corners: under the hour, over the minutes
+    L.ampm_y0, L.ampm_y1 = L.hbase + m.bottom + mg, hr[4]
+    L.date_y0, L.date_y1 = mr[2], L.mbase - m.top - mg
+    L.boxw = (hr[3] - hr[1]) - 4 * mg
+    -- stripes over the lowest third of the hour ink, thickening downwards
+    -- (mirrored over the minutes' heads); sized from the ink, not the screen
+    L.stripes = {}
+    local ink = m.top + m.bottom
+    local y0, y1 = L.hbase + m.bottom - ink * 0.32, L.hbase + m.bottom
+    local n = 6
+    for i = 1, n do
+        local sh = max(2, floor(ink * (0.002 + 0.005 * i)))
+        local y = floor(y0 + (y1 - y0) * (i - 0.5) / n - sh / 2)
+        L.stripes[i] = { y - L.hbase, sh }      -- relative to the hour baseline
+    end
+    st.e6 = L
+    return L
+end
+
+-- Cap height of a face (ink top of "H"), cached per face.
+local function cap_height(ctx, f)
+    local ch = ctx.store.e6_caps
+    if not ch then ch = {}; ctx.store.e6_caps = ch end
+    if not ch[f] then
+        local tmp = { face = f, glyphs = {}, owned = {} }
+        local g = ctx.D.own_glyph(tmp, "H")
+        local _, h = ctx.D.text_size(f, "H")
+        ch[f] = g and g.t or h * 0.6
+        ctx.D.free_glyphs(tmp)
+    end
+    return ch[f]
+end
+
+local function paint_lanky(bb, ctx)
+    local D, t, st = ctx.D, ctx.t, ctx.store
+    local L = lanky_layout(ctx)
+    local m = st.e6_m
+    local hr, mr = L.hr, L.mr
+    D.rect(bb, mr[1], mr[2], mr[3] - mr[1], mr[4] - mr[2], D.BLACK)
+    local hh, mm = ctx.logic.clock_parts(ctx.now, ctx.twelve)
+    D.draw_cells(bb, m, hh, L.hx, L.hbase, D.BLACK)
+    D.draw_cells(bb, m, mm, L.mx, L.mbase, D.WHITE)
+    -- the stripes: bars of each part's background colour, so they only cut
+    -- the digits; the minutes' set is the hour's turned upside down
+    local off = (L.hbase - m.top) + (L.mbase + m.bottom)   -- y -> off - y flips
+    for i = 1, #L.stripes do
+        local sy, sh = L.hbase + L.stripes[i][1], L.stripes[i][2]
+        D.rect(bb, hr[1], sy, hr[3] - hr[1], sh, D.WHITE)
+        D.rect(bb, mr[1], off - sy - sh, mr[3] - mr[1], sh, D.BLACK)
+    end
+
+    -- info: tall caps, sized to their corner
+    local u = L.u
+    if ctx.show_date then
+        local s = date_token(t)
+        local hgt = L.date_y1 - L.date_y0
+        local f = fit_face(ctx, "e6_date", E6_FONT, E6_FB, min(hgt * 0.9, 330 * u),
+            { "WED 30 SEP", "MON 28 MAY", "WED 28 MAR", "THU 30 NOV", s }, L.boxw, 0, ctx.font)
+        local c = cap_height(ctx, f)
+        tracked_b(bb, ctx, f, s, L.mx, floor(L.date_y0 + hgt / 2 + c / 2), "center", 0, D.WHITE)
+    end
+    if ctx.twelve then
+        local s = t.hour < 12 and "AM" or "PM"
+        local hgt = L.ampm_y1 - L.ampm_y0
+        local f = fit_face(ctx, "e6_ampm", E6_FONT, E6_FB, min(hgt * 0.9, 330 * u),
+            { "AM", "PM" }, L.boxw, 0, ctx.font)
+        local c = cap_height(ctx, f)
+        tracked_b(bb, ctx, f, s, L.hx, floor(L.ampm_y0 + hgt / 2 + c / 2), "center", 0, D.BLACK)
+    end
+end
+
 -- ================================================================ faces
 
 local faces = {
@@ -907,6 +1033,8 @@ local faces = {
         file = E4_HEAD, fallback = E4_HEAD_FB, paint = paint_gazette },
     { id = "e5_typewriter", name = "Typewriter",
         file = E5_REG, fallback = E5_FB, paint = paint_typewriter },
+    { id = "e6_lanky", name = "Lanky",
+        file = E6_FONT, fallback = E6_FB, paint = paint_lanky },
 }
 
 -- Pure phrase functions, for tests (string key: ipairs() skips it).

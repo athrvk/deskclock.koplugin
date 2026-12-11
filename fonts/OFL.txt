@@ -10,6 +10,7 @@ Copyright (c) 2010, j. 'mach' wust, with Reserved Font Name UnifrakturMaguntia. 
 Copyright 2015 The Courier Prime Project Authors (https://github.com/quoteunquoteapps/CourierPrime).
 Copyright © 2010 by Dharma Type.
 Copyright 2017, The Mozilla Foundation
+Copyright (c) 2011, Vernon Adams (vern@newtypography.co.uk), with Reserved Font Name "Six Caps" "SixCaps".
 
 These fonts are unmodified files as served by Google Fonts (static instances):
 Inter-Medium.ttf, Inter-Black.ttf, Fraunces-SemiBold.ttf, Caveat-Medium.ttf,
