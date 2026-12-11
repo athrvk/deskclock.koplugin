@@ -1,6 +1,6 @@
 """PC preview of desk clock faces (no KOReader needed).
 
-    python tools/preview/render.py OUTDIR [FACE_IDS|all] [TIMES] [date] [12h]
+    python tools/preview/render.py OUTDIR [FACE_IDS|all] [TIMES] [date] [12h] [land]
 
 1. writes OUTDIR/metrics.lua (glyph metrics of the plugin's fonts, plus
    stand-ins for KOReader's built-in fonts),
@@ -160,6 +160,9 @@ def main():
     ids = sys.argv[2] if len(sys.argv) > 2 else "all"
     times = sys.argv[3] if len(sys.argv) > 3 else "10:08,21:45"
     opts = sys.argv[4:]
+    global W, H
+    if "land" in opts:          # landscape screen (the Kindle rotated)
+        W, H = H, W
     os.makedirs(outdir, exist_ok=True)
     for f in os.listdir(outdir):
         if f.endswith(".ops"):
@@ -179,7 +182,7 @@ def main():
             face = f[:-4].rsplit("_", 1)[0]
             rows.setdefault(face, []).append((f[:-4].rsplit("_", 1)[1], img))
     if rows:
-        tw, th, pad = 309, 412, 24
+        tw, th, pad = W // 4, H // 4, 24
         ncol = max(len(v) for v in rows.values())
         perrow = max(1, 6 // ncol) * ncol
         faces = list(rows.items())

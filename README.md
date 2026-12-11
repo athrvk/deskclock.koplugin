@@ -204,6 +204,8 @@ With **Sunrise and sunset › Find my location automatically** on, the Daylight 
 | Other Kindles | Should work, but untested. Deep sleep needs `rtcwake` and `/dev/rtc0`. The battery readout and log use the `bd71827_bat` gauge, so they may be blank on other models. |
 | Kobo, PocketBook, Android, desktop | The clock, faces and timers work. Deep sleep and Wi-Fi control are turned off (Kindle only). |
 
+Portrait and landscape both work: the clock opens in whichever way KOReader is turned, and lays itself out again if you rotate while it's open.
+
 > **Note:** deep sleep goes around the Kindle's power manager, `powerd`. It worked reliably in testing, but treat it as experimental. If anything misbehaves, turn off *Battery and power › Deep sleep between minutes* in the menu. A reboot, or holding power for about 40 s, always recovers the device.
 
 **Tried it on another device?** Please [open an issue](https://github.com/athrvk/deskclock.koplugin/issues) and say how it went; it helps everyone. If you enjoy the clock, a ⭐ on the repo is much appreciated.
@@ -231,6 +233,7 @@ To preview faces on a PC (all families), `tools/preview` runs the real face code
 ```sh
 python tools/preview/render.py out/ all "10:08,21:45"   # PNGs plus a contact sheet
 python tools/preview/render.py out/ all sweep           # every minute of the day, reports errors
+python tools/preview/render.py out/ all "10:08" land     # landscape screen
 ```
 
 ## Licence

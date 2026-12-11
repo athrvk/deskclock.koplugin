@@ -17,6 +17,10 @@ for _, o in ipairs({ arg[4] or "", arg[5] or "", arg[6] or "" }) do
     if la then loc = { lat = tonumber(la), lon = tonumber(lo) } end
 end
 local W, H = 1236, 1648
+-- optional "land": landscape screen (the Kindle rotated)
+for _, o in ipairs({ arg[4] or "", arg[5] or "", arg[6] or "", arg[7] or "" }) do
+    if o == "land" then W, H = H, W end
+end
 
 local faces = {}
 for _, mod in ipairs({ "deskclock_faces_dials", "deskclock_faces_type", "deskclock_faces_ambient" }) do

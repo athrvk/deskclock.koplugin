@@ -223,13 +223,19 @@ function ClockScreen.menuFaceForPath(path, size)
 end
 
 function ClockScreen:init()
-    local W, H = Screen:getWidth(), Screen:getHeight()
-    self.W, self.H = W, H
-    self.dimen = Geom:new{ x = 0, y = 0, w = W, h = H }
     self.inverted = false
     self.cache = {}
     self.buttons = {}
+    self:setSize(Screen:getWidth(), Screen:getHeight())
+end
+
+-- Everything that depends on the screen size. Works in portrait and
+-- landscape: the clock takes the orientation KOReader is in.
+function ClockScreen:setSize(W, H)
+    self.W, self.H = W, H
+    self.dimen = Geom:new{ x = 0, y = 0, w = W, h = H }
     self.strip_y = floor(H * 0.76)
+    self.btn_faces = nil
     local pf = get_face("cfont", PROBE)
     local lh = pf.ftsize:getHeightAndAscender()
     local function ui_face(font, px) return get_face(font, max(8, floor(PROBE * px / lh))) end
@@ -263,7 +269,8 @@ function ClockScreen:layout(face_def, show_date, override)
         self:clockLayout(L, face_def, name, fb, override, show_date, twelve)
     end
     -- Timer screen: two digit cells that fit inside the ring, "Done" in the face font.
-    L.tm = fit_digits(name, fb, 2, false, W * 0.56, W * 0.34)
+    local S = self:ringSize()
+    L.tm = fit_digits(name, fb, 2, false, S * 0.56, S * 0.34)
     L.f_done = fit_text(name, { "Done" }, W * 0.70, H * 0.22, fb)
     L.f_phase = fit_text(name, { "LONG BREAK" }, W * 0.70, H * 0.075, fb)
     self.cache[key] = L
@@ -531,6 +538,12 @@ minutes left sit inside in the face's font (grey while paused). Under the
 ring: the phase word in focus mode, a small clock for a plain timer. Breaks
 are drawn inverted (see paintUnsafe), so they read as a break at a glance.
 ]]
+-- Size the countdown ring is drawn for: the width in portrait; in landscape
+-- the height limits it, so the ring and the word under it stay on screen.
+function ClockScreen:ringSize()
+    return min(self.W, self.H * 0.825)
+end
+
 function ClockScreen:paintTimer(bb, L, now)
     local W, H, c = self.W, self.H, self.controller
     local t = c.timer
@@ -544,7 +557,7 @@ function ClockScreen:paintTimer(bb, L, now)
     local used = total - max(0, min(total, left))
     local phase = logic.focus_label(t)
     local paused = logic.focus_paused(t)
-    local cx, cy, R = W / 2, H * 0.40, W * 0.40
+    local cx, cy, R = W / 2, H * 0.40, self:ringSize() * 0.40
     local tick_len = R * 0.11
     local tick_w = max(6, min(18, floor(2 * math.pi * R / total * 0.35)))
     local dot_r = max(5, floor(tick_w * 0.4))
@@ -697,6 +710,16 @@ function ClockScreen:clearCache()
         end
     end
     self.cache = {}
+end
+
+-- The screen was rotated while the clock is open: lay everything out again.
+function ClockScreen:onSetDimensions(dimen)
+    local W = dimen and dimen.w or Screen:getWidth()
+    local H = dimen and dimen.h or Screen:getHeight()
+    if W == self.W and H == self.H then return end
+    self:clearCache()
+    self:setSize(W, H)
+    self:refresh("full")
 end
 
 -- Closed (exit / KOReader quit): give the big glyph bitmaps back.
