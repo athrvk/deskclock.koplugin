@@ -199,6 +199,11 @@ end
 local ClockScreen = InputContainer:extend{
     name = "DeskClockScreen",
     covers_fullscreen = true,
+    -- SimpleUI closes its Home screen under any full-screen window and opens
+    -- it again when that window closes, so leaving the clock flashed the
+    -- library first. This flag (SimpleUI's own opt-out) keeps Home alive
+    -- underneath, so closing the clock goes straight back to it.
+    _sui_keep_homescreen = true,
     stop_events_propagation = true,   -- swipes etc. must not reach the reader/FM
     controller = nil,                 -- main.lua controller (required)
 }
