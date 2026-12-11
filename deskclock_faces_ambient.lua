@@ -9,12 +9,15 @@ Desk clock faces, family F: "Ambient". Time read through shapes and patterns.
 
 Layout is authored in device pixels (1236 x 1648) and scaled by W and H.
 Everything that varies (birds, stars, the lean of tally bars) comes from a
-small arithmetic hash of the date and hour, so a face never shimmers between
-repaints of the same minute.
+small arithmetic hash (the tally leans from the hour; Horizon's birds and
+stars from a random seed drawn once a minute), so a face never shimmers
+between repaints of the same minute.
 ]]
 
 local floor, max, min, sqrt = math.floor, math.max, math.min, math.sqrt
 local cos, sin, pi = math.cos, math.sin, math.pi
+-- LuaJIT starts every run with the same random sequence: mix in the clock.
+math.randomseed(os.time() + floor((os.clock() * 1e6) % 1e6))
 
 -- ---------------------------------------------------------------- helpers
 
@@ -487,8 +490,13 @@ local function paint_horizon(bb, ctx)
         lx, ly = bx - off * cos(a), min(by + off * sin(a), HY - 56 * sy)   -- inside the arc
     end
 
-    -- birds by day, stars by night: new seeded places every hour
-    local seed = (t.year * 400 + t.yday) * 24 + t.hour
+    -- birds by day, stars by night: truly random places, new every minute
+    -- (kept for repaints within the same minute, e.g. when controls show)
+    local st, stamp = ctx.store, ((t.year * 400 + t.yday) * 24 + t.hour) * 60 + t.min
+    if st.hz_stamp ~= stamp then
+        st.hz_stamp, st.hz_seed = stamp, math.random(1, 1000000000)
+    end
+    local seed = st.hz_seed
     if night then
         local n = 0
         for i = 1, 40 do
