@@ -10,19 +10,31 @@ Desk clock faces, family "Dials": the time is read from position, not digits.
 Layout comes from the mockup (mockups/D-dials.html), drawn for a 1236x1648
 screen and scaled by k = min(W/1236, H/1648) about the dial centre.
 
+Family rules: ink stays at least 100 px (reference) from the side edges; the
+dial centre is at y=730 when the face has a foot line and y=800 when it has
+none (Daylight: fixed 640); the foot line (date and/or AM/PM) is centred at
+y=1410 in grey G5 and shrunk to fit W - 220 px.
+
 Static parts (ticks, rings, dot rows) are "baked" once into merged pixel-row
 spans and replayed each minute: the shapes are drawn through the toolkit into
 a recorder; overlapping spans of one colour are merged along each row, and
 identical spans on consecutive rows become one taller rect.
 ]]
 
-local floor, max, min, rad, cos, pi = math.floor, math.max, math.min, math.rad, math.cos, math.pi
+local floor, ceil, max, min = math.floor, math.ceil, math.max, math.min
+local rad, deg, cos, sin, sqrt, pi = math.rad, math.deg, math.cos, math.sin, math.sqrt, math.pi
+local atan2 = math.atan2 or math.atan
+local huge = math.huge
 
 -- Mockup grey G(n): 0 = black .. 15 = white.
 local function G(D, n) return D.grey((15 - n) / 15) end
 
--- Shared geometry, reset when the screen size changes.
-local function geo(ctx)
+-- Shared state, reset when the screen size changes. Returns the store and the
+-- geometry for a dial centred at reference y = cy_ref: g = { k, cx, cy }.
+-- Bakes that depend on the centre live in g (one g per cy_ref), so switching
+-- between modes with different centres never replays a stale bake. Glyph sets
+-- (owned) stay at the top level of the store, where the screen frees them.
+local function geo(ctx, cy_ref)
     local st, D = ctx.store, ctx.D
     local key = ctx.W .. "x" .. ctx.H
     if st.key ~= key then
@@ -32,26 +44,104 @@ local function geo(ctx)
         for k in pairs(st) do st[k] = nil end
         st.key = key
         st.k = min(ctx.W / 1236, ctx.H / 1648)
-        st.cx, st.cy = ctx.W / 2, ctx.H * 790 / 1648
+        st.geo = {}
     end
-    return st
+    local g = st.geo[cy_ref]
+    if not g then
+        g = { k = st.k, cx = ctx.W / 2, cy = ctx.H * cy_ref / 1648 }
+        st.geo[cy_ref] = g
+    end
+    return st, g
 end
 
 -- Size in mockup px -> device px (strokes and dots never under 4 px).
-local function sz(st, v) return v * st.k end
-local function stroke(st, v) return max(4, v * st.k) end
+local function sz(g, v) return v * g.k end
+local function stroke(g, v) return max(4, v * g.k) end
 
--- Point at mockup radius r and angle deg (0 = 12 o'clock, clockwise).
-local function pt(st, r, deg)
-    local a = rad(deg)
-    return st.cx + r * st.k * math.sin(a), st.cy - r * st.k * cos(a)
+-- Point at mockup radius r and angle a (degrees, 0 = 12 o'clock, clockwise).
+local function pt(g, r, a)
+    local t = rad(a)
+    return g.cx + r * g.k * sin(t), g.cy - r * g.k * cos(t)
 end
 
--- A thick ray from radius r1 to r2 at angle deg.
-local function ray(D, bb, st, r1, r2, deg, w, c)
-    local x0, y0 = pt(st, r1, deg)
-    local x1, y1 = pt(st, r2, deg)
-    D.line(bb, x0, y0, x1, y1, stroke(st, w), c)
+-- A thick round-capped ray from radius r1 to r2 at angle a.
+local function ray(D, bb, g, r1, r2, a, w, c)
+    local x0, y0 = pt(g, r1, a)
+    local x1, y1 = pt(g, r2, a)
+    D.line(bb, x0, y0, x1, y1, stroke(g, w), c)
+end
+
+-- A square-ended thick line (a rotated rectangle) from (x0,y0) to (x1,y1).
+-- Filled one pixel row at a time: a pixel is inked when its centre is inside.
+local function bar(D, bb, x0, y0, x1, y1, w, c)
+    local dx, dy = x1 - x0, y1 - y0
+    local L = sqrt(dx * dx + dy * dy)
+    if L <= 0 then return end
+    local nx, ny = -dy / L * w / 2, dx / L * w / 2
+    local px = { x0 + nx, x1 + nx, x1 - nx, x0 - nx }
+    local py = { y0 + ny, y1 + ny, y1 - ny, y0 - ny }
+    local ylo = floor(min(py[1], py[2], py[3], py[4]))
+    local yhi = ceil(max(py[1], py[2], py[3], py[4]))
+    for y = ylo, yhi do
+        local yc = y + 0.5
+        local lo, hi, hits = huge, -huge, 0
+        for i = 1, 4 do
+            local j = i % 4 + 1
+            local ya, yb = py[i], py[j]
+            if ya ~= yb and ((yc >= ya and yc <= yb) or (yc >= yb and yc <= ya)) then
+                local x = px[i] + (yc - ya) * (px[j] - px[i]) / (yb - ya)
+                if x < lo then lo = x end
+                if x > hi then hi = x end
+                hits = hits + 1
+            end
+        end
+        if hits >= 2 then
+            local a, b = ceil(lo - 0.5), floor(hi - 0.5)
+            if b >= a then D.rect(bb, a, y, b - a + 1, 1, c) end
+        end
+    end
+end
+
+-- A square-ended bar from radius r1 to r2 at angle a (mockup units).
+local function rbar(D, bb, g, r1, r2, a, w, c)
+    local x0, y0 = pt(g, r1, a)
+    local x1, y1 = pt(g, r2, a)
+    bar(D, bb, x0, y0, x1, y1, stroke(g, w), c)
+end
+
+-- An annulus r_mid +- half_w (mockup units) clipped to dial angles a0..a1
+-- (degrees, may run past 360), with round ends. Used only while baking.
+local function sector(D, b, g, r_mid, half_w, a0, a1, c)
+    local ro, ri = sz(g, r_mid + half_w), sz(g, r_mid - half_w)
+    local ro2, ri2 = ro * ro, ri * ri
+    local span = a1 - a0
+    local cx, cy = g.cx, g.cy
+    for y = floor(cy - ro), ceil(cy + ro) do
+        local dy = y + 0.5 - cy
+        local yy = dy * dy
+        if yy <= ro2 then
+            local xo = sqrt(ro2 - yy)
+            local run = nil
+            for x = floor(cx - xo), ceil(cx + xo) do
+                local dx = x + 0.5 - cx
+                local r2 = dx * dx + yy
+                local on = false
+                if r2 <= ro2 and r2 >= ri2 then
+                    on = ((deg(atan2(dx, -dy)) - a0) % 360) <= span
+                end
+                if on then
+                    if not run then run = x end
+                elseif run then
+                    D.rect(b, run, y, x - run, 1, c); run = nil
+                end
+            end
+            if run then D.rect(b, run, y, ceil(cx + xo) + 1 - run, 1, c) end
+        end
+    end
+    for _, a in ipairs({ a0, a1 }) do
+        local x, y = pt(g, r_mid, a)
+        D.disc(b, x, y, sz(g, half_w), c)
+    end
 end
 
 -- Record what draw(recorder) paints (one colour) as merged row spans.
@@ -127,17 +217,18 @@ local function ampm_suffix(ctx, hour)
     return (hour or ctx.t.hour) < 12 and " AM" or " PM"
 end
 
--- The bottom line: date and/or AM/PM (12-hour clock); nil when there's nothing.
-local function foot_text(ctx)
+-- The foot line: "thu 10 dec  ·  PM" / "PM" / "thu 10 dec"; nil when empty.
+-- with_ampm: this face shows AM/PM in the foot (no digital readout).
+local function foot(ctx, with_ampm)
     local s = ctx.show_date and date_text(ctx) or nil
-    if ctx.twelve then
+    if with_ampm and ctx.twelve then
         local ap = ctx.logic.ampm(ctx.now)
         s = s and (s .. "  \194\183  " .. ap) or ap
     end
     return s
 end
 
--- Text face cached per font override.
+-- Text face cached per font override and size.
 local function cached_face(ctx, slot, file, fallback, px, override)
     local st = ctx.store
     local key = tostring(override) .. "|" .. floor(px)
@@ -147,6 +238,32 @@ local function cached_face(ctx, slot, file, fallback, px, override)
     end
     return st[slot]
 end
+
+-- Face of px (device px) for `text`, shrunk so the text fits maxw. The user
+-- font override (ctx.font) applies. Re-measured every frame (one TextWidget).
+local function fit_face(ctx, slot, file, fallback, px, text, maxw)
+    local f = cached_face(ctx, slot, file, fallback, px, ctx.font)
+    local w = ctx.D.text_size(f, text)
+    if w <= maxw then return f end
+    local p = px
+    for _ = 1, 3 do
+        p = max(24, floor(p * maxw / w * 0.97))
+        f = cached_face(ctx, slot .. "_fit", file, fallback, p, ctx.font)
+        w = ctx.D.text_size(f, text)
+        if w <= maxw or p <= 24 then break end
+    end
+    return f
+end
+
+-- Draw the foot line (if any) centred at y=1410, fitted to W - 220 px.
+local function draw_foot(bb, ctx, g, text, slot, file, fallback, px)
+    if not text then return end
+    local f = fit_face(ctx, slot, file, fallback, sz(g, px), text, ctx.W - 2 * sz(g, 110))
+    ctx.D.text(bb, f, text, ctx.W / 2, ctx.H * 1410 / 1648, "center", G(ctx.D, 5))
+end
+
+-- Foot present -> dial centre at 730, else 800.
+local function cy_for(text) return text and 730 or 800 end
 
 -- Smooth hour-hand angle (degrees) and minute angle.
 local function angles(t)
@@ -161,48 +278,47 @@ local QUIET_FILE = { "InstrumentSerif-Italic.ttf", "Fraunces-SemiBold.ttf" }
 
 local function paint_quiet(bb, ctx)
     local D, t = ctx.D, ctx.t
-    local st = geo(ctx)
-    local cx, cy = st.cx, st.cy
-    if not st.q_marks then
-        st.q_marks = bake(ctx.W, ctx.H, function(b)
-            local bw, bl = sz(st, 22), sz(st, 120)
-            D.rect(b, cx - sz(st, 34), cy - sz(st, 560), bw, bl, D.BLACK)   -- twin bar at 12
-            D.rect(b, cx + sz(st, 12), cy - sz(st, 560), bw, bl, D.BLACK)
-            D.rect(b, cx + sz(st, 440), cy - bw / 2, bl, bw, D.BLACK)       -- 3
-            D.rect(b, cx - bw / 2, cy + sz(st, 440), bw, bl, D.BLACK)       -- 6
-            D.rect(b, cx - sz(st, 560), cy - bw / 2, bl, bw, D.BLACK)       -- 9
+    local ft = foot(ctx, true)
+    local _, g = geo(ctx, cy_for(ft))
+    local cx, cy = g.cx, g.cy
+    if not g.q_marks then
+        g.q_marks = bake(ctx.W, ctx.H, function(b)
+            local bw, bl = sz(g, 20), sz(g, 100)
+            D.rect(b, cx - sz(g, 31), cy - sz(g, 505), bw, bl, D.BLACK)   -- twin bar at 12
+            D.rect(b, cx + sz(g, 11), cy - sz(g, 505), bw, bl, D.BLACK)
+            D.rect(b, cx + sz(g, 405), cy - bw / 2, bl, bw, D.BLACK)      -- 3
+            D.rect(b, cx - bw / 2, cy + sz(g, 405), bw, bl, D.BLACK)      -- 6
+            D.rect(b, cx - sz(g, 505), cy - bw / 2, bl, bw, D.BLACK)      -- 9
         end)
-        st.q_dots = bake(ctx.W, ctx.H, function(b)
+        g.q_dots = bake(ctx.W, ctx.H, function(b)
             for i = 1, 11 do
                 if i % 3 ~= 0 then
-                    local x, y = pt(st, 520, i * 30)
-                    D.disc(b, x, y, stroke(st, 10), G(D, 8))
+                    local x, y = pt(g, 455, i * 30)
+                    D.disc(b, x, y, stroke(g, 9), G(D, 8))
                 end
             end
         end)
     end
-    replay(D, bb, st.q_marks)
-    replay(D, bb, st.q_dots)
 
     local ha, ma = angles(t)
-    local function hands(off, c)
-        local hx, hy = pt(st, 300, ha)
-        local mx, my = pt(st, 460, ma)
-        local tx, ty = pt(st, -70, ma)
-        D.line(bb, cx + off, cy + off, hx + off, hy + off, stroke(st, 46), c)
-        D.line(bb, tx + off, ty + off, mx + off, my + off, stroke(st, 28), c)
+    -- mlen: the shadow's minute hand is 14 shorter, so its offset tip never
+    -- reaches the 3 / 6 / 9 / 12 batons (inner ends at 405) at :00 :15 :30 :45
+    local function hands(off, c, mlen)
+        local hx, hy = pt(g, 270, ha)
+        local mx, my = pt(g, mlen, ma)
+        local tx, ty = pt(g, -60, ma)
+        D.line(bb, cx + off, cy + off, hx + off, hy + off, stroke(g, 42), c)
+        D.line(bb, tx + off, ty + off, mx + off, my + off, stroke(g, 26), c)
     end
-    hands(sz(st, 16), G(D, 11))     -- the pale shadow, down-right, like a desk lamp
-    hands(0, D.BLACK)
-    D.disc(bb, cx, cy, sz(st, 42), D.BLACK)
-    D.disc(bb, cx, cy, stroke(st, 13), D.WHITE)   -- pinhole
+    replay(D, bb, g.q_dots)
+    hands(sz(g, 14), G(D, 11), 371)    -- the pale shadow, down-right, like a desk lamp
+    replay(D, bb, g.q_marks)           -- batons over the shadow: their black ends stay crisp
+    hands(0, D.BLACK, 385)
+    D.disc(bb, cx, cy, sz(g, 38), D.BLACK)
+    D.disc(bb, cx, cy, stroke(g, 11), D.WHITE)   -- pinhole
 
-    if ctx.show_date then
-        -- The date is the face's only text: a small italic serif.
-        local f = cached_face(ctx, "q_date", { "InstrumentSerif-Italic.ttf" }, "NotoSerif-Italic.ttf",
-            sz(st, 64), ctx.font)
-        D.text(bb, f, date_text(ctx), cx, ctx.H * 1470 / 1648, "center", G(D, 5))
-    end
+    -- the face's only text: a small italic serif
+    draw_foot(bb, ctx, g, ft, "q_foot", { "InstrumentSerif-Italic.ttf" }, "NotoSerif-Italic.ttf", 68)
 end
 
 -- ================================================================ D2 Platform
@@ -211,38 +327,31 @@ local PLATFORM_FILE = { "IBMPlexMono-Medium.ttf", "Inter-Medium.ttf" }
 
 local function paint_platform(bb, ctx)
     local D, t = ctx.D, ctx.t
-    local st = geo(ctx)
-    local cx, cy = st.cx, st.cy
-    if not st.p_ticks then
-        st.p_ticks = bake(ctx.W, ctx.H, function(b)
+    local ft = foot(ctx, true)
+    local _, g = geo(ctx, cy_for(ft))
+    local cx, cy = g.cx, g.cy
+    if not g.p_ticks then
+        g.p_ticks = bake(ctx.W, ctx.H, function(b)
             for i = 0, 59 do
-                if i % 5 ~= 0 then ray(D, b, st, 536, 560, i * 6, 12, D.BLACK)
-                else ray(D, b, st, 440, 556, i * 6, 36, D.BLACK) end
+                if i % 5 ~= 0 then rbar(D, b, g, 476, 500, i * 6, 10, D.BLACK)
+                else rbar(D, b, g, 392, 500, i * 6, 30, D.BLACK) end
             end
         end)
     end
-    replay(D, bb, st.p_ticks)
-
-    if ctx.show_date then
-        -- small boxed day-of-month window above 6
-        local wx, wy, ww, wh = cx - sz(st, 78), cy + sz(st, 230), sz(st, 156), sz(st, 92)
-        local b = stroke(st, 12)
-        D.rect(bb, wx, wy, ww, wh, D.BLACK)
-        D.rect(bb, wx + b, wy + b, ww - 2 * b, wh - 2 * b, D.WHITE)
-        local f = cached_face(ctx, "p_date", PLATFORM_FILE, "DroidSansMono.ttf", sz(st, 70), ctx.font)
-        D.text(bb, f, string.format("%02d", t.day), cx, wy + wh / 2, "center", D.BLACK)
-    end
+    replay(D, bb, g.p_ticks)
 
     local ha, ma = angles(t)
-    ray(D, bb, st, -110, 320, ha, 58, D.BLACK)
+    rbar(D, bb, g, -95, 300, ha, 52, D.BLACK)
     -- The minute hand jumps once a minute, like a station slave clock; it ends
     -- behind the hub in an open ring instead of a signal disc.
-    ray(D, bb, st, -150, 505, ma, 36, D.BLACK)
-    local wx, wy = pt(st, -190, ma)
-    D.disc(bb, wx, wy, sz(st, 50), D.BLACK)
-    D.disc(bb, wx, wy, stroke(st, 26), D.WHITE)
-    D.disc(bb, cx, cy, sz(st, 30), D.BLACK)
-    D.disc(bb, cx, cy, stroke(st, 12), G(D, 8))
+    rbar(D, bb, g, -135, 470, ma, 32, D.BLACK)
+    local wx, wy = pt(g, -170, ma)
+    D.disc(bb, wx, wy, sz(g, 42), D.BLACK)
+    D.disc(bb, wx, wy, stroke(g, 22), D.WHITE)
+    D.disc(bb, cx, cy, sz(g, 28), D.BLACK)
+
+    -- the date (and AM/PM) sit below the dial, where the hands never reach
+    draw_foot(bb, ctx, g, ft, "p_foot", PLATFORM_FILE, "DroidSansMono.ttf", 46)
 end
 
 -- ================================================================ D3 Sixty
@@ -251,20 +360,23 @@ local SIXTY_FILE = { "Fraunces-SemiBold.ttf" }
 
 local function paint_sixty(bb, ctx)
     local D, t = ctx.D, ctx.t
-    local st = geo(ctx)
-    local cx, cy = st.cx, st.cy
-    if not st.s_px then
-        st.s_px, st.s_py = {}, {}
-        for i = 0, 59 do st.s_px[i], st.s_py[i] = pt(st, 530, i * 6) end
-        st.s_r = {
-            past = stroke(st, 16), past5 = stroke(st, 22),
-            fut = stroke(st, 12), fut5 = stroke(st, 18),
-            now = sz(st, 34), eye = stroke(st, 14),
+    local ft = foot(ctx, false)     -- the date only: AM/PM is in the minutes line
+    local st, g = geo(ctx, cy_for(ft))
+    local cx, cy = g.cx, g.cy
+    if not g.s_px then
+        g.s_px, g.s_py = {}, {}
+        for i = 0, 59 do g.s_px[i], g.s_py[i] = pt(g, 480, i * 6) end
+        g.s_r = {
+            past = stroke(g, 14), past5 = stroke(g, 20),
+            fut = stroke(g, 11), fut5 = stroke(g, 16),
+            -- now 27: pearls are 50 px apart, so 27 + 20 leaves a 3 px gap
+            -- next to a past 5-minute pearl (23:59, :01, :06 ...)
+            now = sz(g, 27), eye = stroke(g, 11),
         }
     end
-    local px, py, R = st.s_px, st.s_py, st.s_r
+    local px, py, R = g.s_px, g.s_py, g.s_r
     local m = t.min
-    local pale = G(D, 11)
+    local pale = G(D, 10)
     for i = 0, 59 do
         local big = i % 5 == 0
         if i < m then D.disc(bb, px[i], py[i], big and R.past5 or R.past, D.BLACK)
@@ -279,20 +391,18 @@ local function paint_sixty(bb, ctx)
     if not st.s_hour or st.s_hour_k ~= fkey then
         if st.s_hour then D.free_glyphs(st.s_hour) end
         local name = D.font_name(SIXTY_FILE, "NotoSerif-Bold.ttf", ctx.font)
-        st.s_hour = D.fit_digits(name, "NotoSerif-Bold.ttf", 2, false, sz(st, 500), sz(st, 270))
+        st.s_hour = D.fit_digits(name, "NotoSerif-Bold.ttf", 2, false, sz(g, 600), sz(g, 300))
         st.s_hour_k = fkey
     end
     local hh, mm = ctx.logic.clock_parts(ctx.now, ctx.twelve)
     local hm = st.s_hour
-    D.draw_cells(bb, hm, hh, cx, D.baseline_for(hm, cy - sz(st, 30)), D.BLACK)
+    D.draw_cells(bb, hm, hh, cx, D.baseline_for(hm, cy - sz(g, 75)), D.BLACK)
 
-    D.line(bb, cx - sz(st, 60), cy + sz(st, 200), cx + sz(st, 60), cy + sz(st, 200), stroke(st, 10), G(D, 8))
-    local fl = cached_face(ctx, "s_lab", INTER, SANS, sz(st, 78), nil)
-    D.text(bb, fl, ":" .. mm .. ampm_suffix(ctx), cx, cy + sz(st, 272), "center", G(D, 5))
-    if ctx.show_date then
-        local fd = cached_face(ctx, "s_date", INTER, SANS, sz(st, 60), nil)
-        D.text(bb, fd, date_text(ctx), cx, ctx.H * 1470 / 1648, "center", G(D, 8))
-    end
+    D.line(bb, cx - sz(g, 60), cy + sz(g, 140), cx + sz(g, 60), cy + sz(g, 140), stroke(g, 8), G(D, 8))
+    local ml = ":" .. mm .. ampm_suffix(ctx)
+    local fl = fit_face(ctx, "s_lab", INTER, SANS, sz(g, 84), ml, sz(g, 520))
+    D.text(bb, fl, ml, cx, cy + sz(g, 210), "center", G(D, 3))
+    draw_foot(bb, ctx, g, ft, "s_foot", INTER, SANS, 52)
 end
 
 -- ================================================================ D4 Daylight
@@ -338,124 +448,148 @@ local function day_ang(h) return h / 24 * 360 + 180 end
 
 local function paint_daylight(bb, ctx)
     local D, t = ctx.D, ctx.t
-    local st0 = geo(ctx)
-    -- the dial sits a little higher than the others, leaving room for the readout
-    if not st0.dg then st0.dg = { k = st0.k, cx = st0.cx, cy = ctx.H * 730 / 1648 } end
-    local st = st0.dg
-    local cx, cy = st.cx, st.cy
+    -- the dial sits higher than the others, leaving room for the readout
+    local st, g = geo(ctx, 640)
+    local cx, cy = g.cx, g.cy
     local rise, set, rough = sun_for(ctx)
 
-    -- rings are baked once per rise/set pair (daily with a real location)
+    -- the bands are baked once per rise/set pair (daily with a real location)
     local bake_key = ("%.3f/%.3f"):format(rise, set)
-    if st0.d_month ~= bake_key then
-        -- a partial ring = a row of overlapping stamped dots (baked per month)
-        local function dot_arc(b, r, d0, d1, dr, c)
-            local n = math.ceil(math.abs(d1 - d0) * pi * r / 180 / (dr * 0.6))
-            for i = 0, n do
-                local x, y = pt(st, r, d0 + (d1 - d0) * i / n)
-                D.disc(b, x, y, stroke(st, dr), c)
-            end
-        end
-        st0.d_night = bake(ctx.W, ctx.H, function(b)
-            dot_arc(b, 500, day_ang(set), day_ang(rise + 24), 40, G(D, 5))
+    if g.d_month ~= bake_key then
+        g.d_night = bake(ctx.W, ctx.H, function(b)
+            sector(D, b, g, 455, 36, day_ang(set), day_ang(rise + 24), G(D, 5))
         end)
-        st0.d_day = bake(ctx.W, ctx.H, function(b)
-            dot_arc(b, 500, day_ang(rise), day_ang(set), 12, G(D, 11))
+        g.d_day = bake(ctx.W, ctx.H, function(b)
+            sector(D, b, g, 455, 7, day_ang(rise), day_ang(set), G(D, 10))
         end)
-        st0.d_month = bake_key
+        g.d_month = bake_key
     end
-    if not st0.d_hours then
-        st0.d_hours = bake(ctx.W, ctx.H, function(b)
+    if not g.d_hours then
+        g.d_hours = bake(ctx.W, ctx.H, function(b)
             for i = 0, 23 do
-                local x, y = pt(st, 400, day_ang(i))
-                D.disc(b, x, y, stroke(st, i % 6 == 0 and 14 or 8), D.BLACK)
+                local x, y = pt(g, 375, day_ang(i))
+                D.disc(b, x, y, stroke(g, i % 6 == 0 and 9 or 5), D.BLACK)
             end
         end)
-        st0.d_lab = {}
-        local names = ctx.twelve and { [0] = "12 AM", [6] = "6 AM", [12] = "12 PM", [18] = "6 PM" } or {}
-        for _, h in ipairs({ 0, 6, 12, 18 }) do
-            -- wider "6 AM" / "6 PM" sit further in, clear of the hour dots
-            local x, y = pt(st, (ctx.twelve and h % 12 == 6) and 280 or 330, day_ang(h))
-            st0.d_lab[#st0.d_lab + 1] = { names[h] or tostring(h), x, y }
-        end
     end
-    replay(D, bb, st0.d_night)
-    replay(D, bb, st0.d_day)
-    replay(D, bb, st0.d_hours)
-    local fl = cached_face(ctx, "d_labf", INTER, SANS, sz(st, 64), ctx.font)
-    for _, l in ipairs(st0.d_lab) do D.text(bb, fl, l[1], l[2], l[3], "center", D.BLACK) end
+    if st.d_lab_k ~= tostring(ctx.twelve) then
+        -- { text, x, y, align }: 12-hour "6 AM" / "6 PM" grow inward from the dots
+        if ctx.twelve then
+            st.d_lab = {
+                { "12 PM", cx, cy - sz(g, 300), "center" }, { "12 AM", cx, cy + sz(g, 300), "center" },
+                { "6 AM", cx - sz(g, 335), cy, "left" }, { "6 PM", cx + sz(g, 335), cy, "right" },
+            }
+        else
+            st.d_lab = {
+                { "12", cx, cy - sz(g, 300), "center" }, { "00", cx, cy + sz(g, 300), "center" },
+                { "06", cx - sz(g, 310), cy, "center" }, { "18", cx + sz(g, 310), cy, "center" },
+            }
+        end
+        st.d_lab_k = tostring(ctx.twelve)
+    end
+    -- day arc under the night band, so the band's round ends stay solid
+    replay(D, bb, g.d_day)
+    replay(D, bb, g.d_night)
 
+    -- the pointer: a pale hairline under the dots and labels
     local now = t.hour + t.min / 60
     local a = day_ang(now)
-    ray(D, bb, st, 0, 430, a, 18, D.BLACK)
-    D.disc(bb, cx, cy, sz(st, 26), D.BLACK)
-    local px, py = pt(st, 500, a)
-    if now > rise and now < set then          -- sun: an open ring by day
-        D.disc(bb, px, py, sz(st, 58), D.BLACK)
-        D.disc(bb, px, py, sz(st, 40), D.WHITE)
-    else                                      -- moon: a solid disc on the night band
-        D.disc(bb, px, py, sz(st, 60), D.WHITE)
-        D.disc(bb, px, py, sz(st, 46), D.BLACK)
+    ray(D, bb, g, 0, 405, a, 8, G(D, 7))
+    D.disc(bb, cx, cy, sz(g, 20), D.BLACK)
+    replay(D, bb, g.d_hours)
+    local lw = sz(g, 200)
+    for _, l in ipairs(st.d_lab) do
+        local fl = fit_face(ctx, "d_labf", INTER, SANS, sz(g, 46), l[1], lw)
+        D.text(bb, fl, l[1], l[2], l[3], l[4], G(D, 3))
     end
 
+    local px, py = pt(g, 455, a)
+    if now > rise and now < set then          -- sun: an open ring by day
+        D.disc(bb, px, py, sz(g, 52), D.BLACK)
+        D.disc(bb, px, py, sz(g, 36), D.WHITE)
+    else                                      -- moon: a solid disc on the night band
+        D.disc(bb, px, py, sz(g, 56), D.WHITE)
+        D.disc(bb, px, py, sz(g, 44), D.BLACK)
+    end
+
+    -- readout: big hh:mm, and a smaller AM/PM on the same baseline
+    local maxw = ctx.W - 2 * sz(g, 110)
     local hh, mm = ctx.logic.clock_parts(ctx.now, ctx.twelve)
-    local fr = cached_face(ctx, "d_read", INTER, SANS, sz(st, 116), ctx.font)
-    D.text(bb, fr, hh .. ":" .. mm .. ampm_suffix(ctx), cx, ctx.H * 1392 / 1648, "center", D.BLACK)
+    local digits = hh .. ":" .. mm
+    local suffix = ctx.twelve and ctx.logic.ampm(ctx.now) or nil
+    local pr, ps = sz(g, 170), sz(g, 66)
+    local fr = cached_face(ctx, "d_read", INTER, SANS, pr, ctx.font)
+    local fs = suffix and cached_face(ctx, "d_suf", INTER, SANS, ps, ctx.font)
+    local wd = D.text_size(fr, digits)
+    local ws = suffix and D.text_size(fs, suffix) or 0
+    local gap = suffix and ps * 0.3 or 0
+    local total = wd + gap + ws
+    if total > maxw then
+        local s = maxw / total * 0.97
+        pr, ps = max(24, floor(pr * s)), max(24, floor(ps * s))
+        fr = cached_face(ctx, "d_read_fit", INTER, SANS, pr, ctx.font)
+        fs = suffix and cached_face(ctx, "d_suf_fit", INTER, SANS, ps, ctx.font)
+        wd = D.text_size(fr, digits)
+        ws = suffix and D.text_size(fs, suffix) or 0
+        gap = suffix and ps * 0.3 or 0
+        total = wd + gap + ws
+    end
+    local x0, base = cx - total / 2, ctx.H * 1330 / 1648
+    D.text_baseline(bb, fr, digits, x0, base, "left", D.BLACK)
+    if suffix then D.text_baseline(bb, fs, suffix, x0 + wd + gap, base, "left", D.BLACK) end
+
     local info = "rise " .. hm_text(rise, ctx.twelve) .. "  \194\183  set " .. hm_text(set, ctx.twelve)
     if rough then info = "~ " .. info end   -- no location: an estimate
     if ctx.show_date then info = date_text(ctx) .. "  \194\183  " .. info end
-    local fi = cached_face(ctx, "d_info", INTER, SANS, sz(st, 54), ctx.font)
-    D.text(bb, fi, info, cx, ctx.H * 1490 / 1648, "center", G(D, 6))
+    draw_foot(bb, ctx, g, info, "d_info", INTER, SANS, 48)
 end
 
 -- ================================================================ D5 Orbit
 
 local function paint_orbit(bb, ctx)
     local D, t = ctx.D, ctx.t
-    local st = geo(ctx)
-    local cx, cy = st.cx, st.cy
-    if not st.o_rings then
-        st.o_rings = bake(ctx.W, ctx.H, function(b)
-            local w = stroke(st, 10) / 2
-            D.ring(b, cx, cy, sz(st, 285) + w, sz(st, 285) - w, G(D, 11))
-            D.ring(b, cx, cy, sz(st, 485) + w, sz(st, 485) - w, G(D, 11))
+    local ft = foot(ctx, true)
+    local _, g = geo(ctx, cy_for(ft))
+    local cx, cy = g.cx, g.cy
+    if not g.o_rings then
+        g.o_rings = bake(ctx.W, ctx.H, function(b)
+            local w = stroke(g, 8) / 2
+            D.ring(b, cx, cy, sz(g, 250) + w, sz(g, 250) - w, G(D, 11))
+            D.ring(b, cx, cy, sz(g, 432) + w, sz(g, 432) - w, G(D, 11))
         end)
-        st.o_marks = bake(ctx.W, ctx.H, function(b)
+        g.o_marks = bake(ctx.W, ctx.H, function(b)
             for i = 0, 11 do
-                local x, y = pt(st, 485, i * 30)
-                D.disc(b, x, y, stroke(st, i % 3 == 0 and 16 or 10), G(D, 6))
+                local x, y = pt(g, 432, i * 30)
+                D.disc(b, x, y, stroke(g, i % 3 == 0 and 13 or 8), G(D, 6))
             end
         end)
     end
-    replay(D, bb, st.o_rings)
-    replay(D, bb, st.o_marks)
-    D.disc(bb, cx, cy, sz(st, 22), D.BLACK)       -- the tiny "sun"
+    replay(D, bb, g.o_rings)
+    replay(D, bb, g.o_marks)
+    D.disc(bb, cx, cy, sz(g, 20), D.BLACK)       -- the tiny "sun"
 
     local ha, ma = angles(t)
-    -- comet trail behind the minute disc: palest and smallest first
-    for _, tr in ipairs({ { 28, 20, 12 }, { 22, 28, 9 }, { 15, 36, 6 } }) do
-        local x, y = pt(st, 485, ma - tr[1])
-        D.disc(bb, x, y, stroke(st, tr[2]), G(D, tr[3]))
+    -- comet trail behind the minute disc, fading out. Even ~17 px gaps, and
+    -- the first dot clears the disc halo (at 12 deg the halo would bite it).
+    for _, tr in ipairs({ { 27.5, 10, 11 }, { 22, 15, 9 }, { 15, 20, 7 } }) do
+        local x, y = pt(g, 432, ma - tr[1])
+        D.disc(bb, x, y, stroke(g, tr[2]), G(D, tr[3]))
     end
 
-    local hx, hy = pt(st, 285, ha)
-    local mx, my = pt(st, 485, ma)
-    local hh, mm = ctx.logic.clock_parts(ctx.now, ctx.twelve)
-    hh = tostring(tonumber(hh))                   -- "9", not "09", inside the disc
-    D.disc(bb, hx, hy, sz(st, 98), D.WHITE)       -- halo: the disc floats over its ring
-    D.disc(bb, hx, hy, sz(st, 86), D.BLACK)
-    local fh = cached_face(ctx, "o_hour", INTER, SANS, sz(st, 112), ctx.font)
+    local hx, hy = pt(g, 250, ha)
+    local mx, my = pt(g, 432, ma)
+    local hh, mm = ctx.logic.clock_parts(ctx.now, ctx.twelve)   -- 24 h: "00".."23"
+    D.disc(bb, hx, hy, sz(g, 88), D.WHITE)       -- halo: the disc floats over its ring
+    D.disc(bb, hx, hy, sz(g, 78), D.BLACK)
+    local fh = fit_face(ctx, "o_hour", INTER, SANS, sz(g, 100), hh, sz(g, 120))
     D.text(bb, fh, hh, hx, hy, "center", D.WHITE)
-    D.disc(bb, mx, my, sz(st, 84), D.BLACK)
-    D.disc(bb, mx, my, sz(st, 70), D.WHITE)
-    local fm = cached_face(ctx, "o_min", INTER, SANS, sz(st, 92), ctx.font)
+    D.disc(bb, mx, my, sz(g, 84), D.WHITE)
+    D.disc(bb, mx, my, sz(g, 76), D.BLACK)
+    D.disc(bb, mx, my, sz(g, 64), D.WHITE)
+    local fm = fit_face(ctx, "o_min", INTER, SANS, sz(g, 82), mm, sz(g, 100))
     D.text(bb, fm, mm, mx, my, "center", D.BLACK)
 
-    local foot = foot_text(ctx)
-    if foot then
-        local fd = cached_face(ctx, "o_date", INTER, SANS, sz(st, 60), ctx.font)
-        D.text(bb, fd, foot, cx, ctx.H * 1470 / 1648, "center", G(D, 8))
-    end
+    draw_foot(bb, ctx, g, ft, "o_foot", INTER, SANS, 52)
 end
 
 return {

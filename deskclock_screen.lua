@@ -35,18 +35,32 @@ local floor, max, min = math.floor, math.max, math.min
 
 -- file: optional font in <plugin>/fonts/ (open licence, downloaded separately).
 -- fallback: a font KOReader ships, used until the file is installed.
+-- Clock-only extras (the countdown, "Done" and the face menu use file/fallback):
+-- digit_w: digit width as a part of the screen width (default: the frame);
+-- row_gap: ink gap between stacked rows as a part of the height (default: the
+-- frame margin); cap_file/cap_fallback: font of the date/AM-PM line (default:
+-- the face's own); cap_upper: that line in capitals; jitter: hand-lettered
+-- baseline (each digit sits a little up or down, always the same way).
 local FACES = {
     { id = "classic", name = "Classic", file = "Inter-Medium.ttf", fallback = "NotoSans-Regular.ttf", layout = "single", sep = "none" },
     { id = "classic_stack", name = "Classic Stacked", file = "Inter-Medium.ttf", fallback = "NotoSans-Regular.ttf", layout = "stacked", sep = "none" },
-    { id = "serif", name = "Serif", file = "Fraunces-SemiBold.ttf", fallback = "NotoSerif-Regular.ttf", layout = "stacked", sep = "bar" },
-    { id = "bold", name = "Bold", file = "Inter-Black.ttf", fallback = "NotoSans-Bold.ttf", layout = "stacked", sep = "rule" },
-    { id = "hand", name = "Handwritten", file = "Caveat-Medium.ttf", fallback = "NotoSans-Regular.ttf", layout = "stacked", sep = "none" },
-    { id = "callig", name = "Calligraphy", file = "KaushanScript-Regular.ttf", fallback = "NotoSerif-BoldItalic.ttf", layout = "stacked", sep = "dots" },
+    { id = "serif", name = "Serif", file = "Fraunces-SemiBold.ttf", fallback = "NotoSerif-Regular.ttf", layout = "stacked", sep = "bar",
+        row_gap = 0.075, cap_file = "InstrumentSerif-Italic.ttf", cap_fallback = "NotoSerif-Italic.ttf" },
+    { id = "bold", name = "Bold", file = "Inter-Black.ttf", fallback = "NotoSans-Bold.ttf", layout = "stacked", sep = "rule",
+        row_gap = 0.07, cap_file = "Inter-Medium.ttf", cap_fallback = "NotoSans-Regular.ttf", cap_upper = true },
+    { id = "hand", name = "Handwritten", file = "Caveat-Medium.ttf", fallback = "NotoSans-Regular.ttf", layout = "stacked", sep = "none",
+        jitter = true },
+    { id = "callig", name = "Calligraphy", file = "KaushanScript-Regular.ttf", fallback = "NotoSerif-BoldItalic.ttf", layout = "stacked", sep = "dots",
+        row_gap = 0.08 },
     -- Alignment variants of the stacked faces (align: left, right, stagger, corners).
-    { id = "serif_left", name = "Serif Left", file = "Fraunces-SemiBold.ttf", fallback = "NotoSerif-Regular.ttf", layout = "stacked", sep = "bar", align = "left" },
-    { id = "callig_right", name = "Calligraphy Right", file = "KaushanScript-Regular.ttf", fallback = "NotoSerif-BoldItalic.ttf", layout = "stacked", sep = "dots", align = "right" },
-    { id = "hand_stagger", name = "Handwritten Staggered", file = "Caveat-Medium.ttf", fallback = "NotoSans-Regular.ttf", layout = "stacked", sep = "none", align = "stagger" },
-    { id = "bold_corners", name = "Bold Corners", file = "Inter-Black.ttf", fallback = "NotoSans-Bold.ttf", layout = "stacked", sep = "none", align = "corners" },
+    { id = "serif_left", name = "Serif Left", file = "Fraunces-SemiBold.ttf", fallback = "NotoSerif-Regular.ttf", layout = "stacked", sep = "bar", align = "left",
+        digit_w = 0.78, row_gap = 0.075, cap_file = "InstrumentSerif-Italic.ttf", cap_fallback = "NotoSerif-Italic.ttf" },
+    { id = "callig_right", name = "Calligraphy Right", file = "KaushanScript-Regular.ttf", fallback = "NotoSerif-BoldItalic.ttf", layout = "stacked", sep = "dots", align = "right",
+        digit_w = 0.78, row_gap = 0.08 },
+    { id = "hand_stagger", name = "Handwritten Staggered", file = "Caveat-Medium.ttf", fallback = "NotoSans-Regular.ttf", layout = "stacked", sep = "none", align = "stagger",
+        digit_w = 0.72, row_gap = 0.03, jitter = true },
+    { id = "bold_corners", name = "Bold Corners", file = "Inter-Black.ttf", fallback = "NotoSans-Bold.ttf", layout = "stacked", sep = "none", align = "corners",
+        digit_w = 0.70, cap_file = "Inter-Medium.ttf", cap_fallback = "NotoSans-Regular.ttf", cap_upper = true },
     { id = "words", name = "Words", file = "DancingScript-SemiBold.ttf", fallback = "NotoSerif-Italic.ttf", layout = "words" },
 }
 -- More faces live in family modules (see deskclock_faces_*.lua): each returns
@@ -81,6 +95,104 @@ local path_to_font_name, get_face, own_glyph, free_glyphs = D.path_to_font_name,
 local fit_digits, draw_cells, baseline_for, fit_text, draw_text, outline =
     D.fit_digits, D.draw_cells, D.baseline_for, D.fit_text, D.draw_text, D.outline
 local function font_name(face_def, override) return D.font_name(face_def.file, face_def.fallback, override) end
+
+-- ---------------------------------------------------------------- clock layout helpers
+
+local SEP = "  \194\183  "          -- between the date and AM/PM
+-- Hand-lettered baseline: a fixed nudge per digit value 0..9, in units of
+-- JIT_F x the digit ink height (positive = down). The same digit always sits
+-- the same way, so it adds no per-minute churn.
+local JIT = { [0] = 0, 2, -1, 1, -2, 1, -1, 2, -1, 0 }
+local JIT_F = 0.012
+
+-- A glyph from the font itself (nil if the font lacks it: KOReader would
+-- borrow it from a fallback font, whose metrics would mislead the sizing).
+local function font_glyph(face, code)
+    local ok, has = pcall(function() return face.ftsize:hasGlyph(code) end)
+    if ok and not has then return nil end
+    local ok2, g = pcall(RenderText.getGlyph, RenderText, face, code)
+    if ok2 and g and g.bb and g.t and g.t > 0 then return g end
+    return nil
+end
+
+-- Width of the ink of one digit glyph (the cell width if it has none).
+local function ink_w(m, ch)
+    local g = own_glyph(m, ch)
+    return g and g.bb:getWidth() or m.cell
+end
+
+-- Gap between a digit's ink and the side of its cell.
+local function inset(m, ch)
+    return (m.cell - ink_w(m, ch)) / 2
+end
+
+-- draw_cells with two extras: colon_dy moves the ':' (optical centring), and
+-- jit (px per JIT unit) nudges each digit by its value. Same cells as draw_cells.
+local function draw_row(bb, m, text, cx, baseline, colon_dy, jit)
+    local x = cx - D.cells_width(m, text) / 2
+    for i = 1, #text do
+        local ch = text:sub(i, i)
+        local cell = (ch == ":") and m.colon_cell or m.cell
+        local g = own_glyph(m, ch)
+        if g then
+            local gw, gh = g.bb:getWidth(), g.bb:getHeight()
+            local dy = 0
+            if ch == ":" then dy = colon_dy or 0
+            elseif jit then dy = (JIT[tonumber(ch) or 0] or 0) * jit end
+            bb:colorblitFrom(g.bb, floor(x + (cell - gw) / 2), floor(baseline - g.t + dy), 0, 0, gw, gh, BLACK)
+        end
+        x = x + cell + m.gap
+    end
+end
+
+-- Ink that an italic/script glyph hangs past its advance at the aligned edge
+-- of `s` (right: last glyph, left: first), so the ink, not the advance,
+-- lines up with the frame. 0 for centred text or unknown metrics.
+local function edge_overhang(face, s, align)
+    if align ~= "left" and align ~= "right" then return 0 end
+    local ch = (align == "right") and s:sub(-1) or s:sub(1, 1)
+    local g = font_glyph(face, ch:byte())
+    if not g then return 0 end
+    local w, l = g.bb:getWidth(), g.l or 0
+    local oh
+    if align == "right" then
+        local adv = g.ax or g.r
+        if not adv then return 0 end
+        oh = l + w - adv
+    else
+        oh = -l
+    end
+    return max(0, min(oh, w / 2))
+end
+
+-- The info line (date and/or AM/PM): font, size by measured x-height (cap
+-- height for an all-caps line), cap height and descent. Sets L.f_info,
+-- L.info_upper, L.cap_h, L.info_desc.
+local function info_setup(L, face_def, override, W, H, show_date, twelve)
+    local file, cfb = face_def.file, face_def.fallback
+    if face_def.cap_file then file, cfb = face_def.cap_file, face_def.cap_fallback or cfb end
+    local cname = D.font_name(file, cfb, override)
+    local upper = face_def.cap_upper and true or false
+    local sample = (show_date and twelve and ("Wed 30 Sep" .. SEP .. "PM")) or (show_date and "Wed 30 Sep") or "PM"
+    if upper then sample = sample:upper() end
+    local maxw = W - 2 * floor(W * 0.07)
+    local pf = get_face(cname, PROBE, cfb)
+    local g = font_glyph(pf, upper and 72 or 120)   -- "H" or "x"
+    local face
+    if g then
+        local size = max(8, min(200, floor(PROBE * H * (upper and 0.022 or 0.019) / g.t)))
+        face = get_face(cname, size, cfb)
+        local tw = D.text_size(face, sample)
+        if tw > maxw then face = get_face(cname, max(8, floor(size * maxw / tw)), cfb) end
+    else
+        face = fit_text(cname, { sample }, W * (show_date and 0.5 or 0.12), H * 0.045, cfb)
+    end
+    local hgt, asc = face.ftsize:getHeightAndAscender()
+    local hg = font_glyph(face, 72)
+    L.f_info, L.info_upper = face, upper
+    L.cap_h = hg and hg.t or floor(asc * 0.75)
+    L.info_desc = upper and 0 or max(0, hgt - asc)
+end
 
 -- ---------------------------------------------------------------- widget
 
@@ -138,48 +250,12 @@ function ClockScreen:layout(face_def, show_date, override)
     local fb = face_def.fallback
     L = { name = name }
     local layout = face_def.layout
-    -- The bottom strip holds the date and/or AM/PM (12-hour clock).
-    local strip = layout ~= "module" and (show_date or twelve)
-    local top, bottom = H * 0.05, H * (strip and 0.86 or 0.95)
     L.layout = layout
-
-    if layout == "single" then
-        L.m = fit_digits(name, fb, 4, true, W * 0.92, H * 0.30)
-        L.cy = strip and H * 0.44 or H * 0.48
-    elseif layout == "stacked" then
-        L.align = face_def.align
-        if L.align == "corners" then
-            -- hours top-left, minutes bottom-right, open space between
-            local row_h = (bottom - top) * 0.36
-            L.m = fit_digits(name, fb, 2, false, W * 0.62, row_h)
-            L.cy1 = top + row_h / 2
-            L.cy2 = bottom - row_h / 2
-            L.sep_y = (top + bottom) / 2
-        else
-            local gap = H * 0.06
-            local row_h = (bottom - top - gap) / 2
-            -- aligned variants use smaller digits, so the alignment shows
-            L.m = fit_digits(name, fb, 2, false, W * (L.align and 0.66 or 0.88), row_h)
-            L.cy1 = top + row_h / 2
-            L.cy2 = top + row_h + gap + row_h / 2
-            L.sep_y = top + row_h + gap / 2
-        end
-    elseif layout == "module" then
+    if layout == "module" then
         L.store = {}            -- the face's own cache (faces, sizes, glyphs)
         L.override = override
-    else -- words
-        -- 2-3 lines ("eleven / forty / seven"), sized each minute to fill the
-        -- screen (see word_face). Lines overlap their tall script line boxes a
-        -- little: pitch = 0.82 x line height.
-        L.word_name, L.word_fb = name, fb
-        L.word_area = bottom - top
-        L.word_cy = (top + bottom) / 2
-    end
-    if strip then   -- module faces draw their own date and AM/PM
-        L.show_date, L.twelve = show_date, twelve
-        L.f_date = fit_text(name, { show_date and twelve and "Wed 30 Sep \194\183 PM"
-            or show_date and "Wed 30 Sep" or "PM" }, W * (show_date and 0.5 or 0.12), H * 0.045, fb)
-        L.date_cy = H * 0.92
+    else
+        self:clockLayout(L, face_def, name, fb, override, show_date, twelve)
     end
     -- Timer screen: two digit cells that fit inside the ring, "Done" in the face font.
     L.tm = fit_digits(name, fb, 2, false, W * 0.56, W * 0.34)
@@ -187,6 +263,174 @@ function ClockScreen:layout(face_def, show_date, override)
     L.f_phase = fit_text(name, { "LONG BREAK" }, W * 0.70, H * 0.075, fb)
     self.cache[key] = L
     return L
+end
+
+--[[
+Clock layout of the Digits faces. One frame: margin M = 7 % of the width on
+every side. The info line (date and/or AM/PM) sits G = 4.5 % of the height
+under the lowest digit ink, on the face's alignment axis; digits + info line
+are centred as one group, lifted 1 % above the middle. Words and Bold Corners
+pin the info line to the bottom of the frame instead.
+Every position depends only on the layout key (face, date, 12h, font), so
+nothing moves from minute to minute: rows use the ink box of all ten digits.
+]]
+function ClockScreen:clockLayout(L, face_def, name, fb, override, show_date, twelve)
+    local W, H = self.W, self.H
+    local M = floor(W * 0.07)
+    local G = H * 0.045
+    local fw = W - 2 * M
+    local mid = H / 2 - H * 0.01
+    local a = face_def.align
+    local strip = show_date or twelve
+    L.M, L.align = M, a
+    local info_h, desc = 0, 0
+    if strip then
+        info_setup(L, face_def, override, W, H, show_date, twelve)
+        L.show_date, L.twelve = show_date, twelve
+        info_h, desc = G + L.cap_h, L.info_desc
+        if a == nil then L.info_x, L.info_align = W / 2, "center"
+        elseif a == "left" then L.info_x, L.info_align = M, "left"
+        else L.info_x, L.info_align = W - M, "right" end
+    end
+    -- height left for the digits
+    local avail = H - 2 * M - info_h - desc
+    -- top of a group of height h, centred (lifted) and kept inside the frame
+    local function group_top(h)
+        return max(M, min(mid - h / 2, H - M - desc - h))
+    end
+
+    if face_def.layout == "single" then
+        -- HH:MM on one line. The colon is narrow and optically centred, so fit
+        -- to a little more than the frame, then shrink until "00:00" fits.
+        local m, wtry = nil, fw * 1.06
+        for i = 1, 6 do
+            m = fit_digits(name, fb, 4, true, wtry, min(H * 0.22, avail))
+            local cg = own_glyph(m, ":")
+            m.colon_cell = floor((cg and cg.bb:getWidth() or m.cell * 0.25) + 0.20 * m.cell)
+            local w = D.cells_width(m, "00:00")
+            if w <= fw or i == 6 then break end
+            free_glyphs(m)
+            wtry = wtry * fw / w * 0.99
+        end
+        L.m = m
+        local cg = own_glyph(m, ":")
+        L.colon_dy = cg and ((cg.t - cg.bb:getHeight() / 2) - (m.top - m.bottom) / 2) or 0
+        local ink = m.top + m.bottom
+        local y0 = group_top(ink + info_h)
+        L.base1 = floor(y0 + m.top)
+        L.info_base = floor(y0 + ink + info_h)
+    elseif face_def.layout == "stacked" then
+        local dw = face_def.digit_w and W * face_def.digit_w or fw
+        if a == "corners" then
+            -- hours top-left, minutes bottom-right, info line pinned under them
+            local bottom = strip and (H - M - L.cap_h - G) or (H - M)
+            local m = fit_digits(name, fb, 2, false, dw, (bottom - M - H * 0.08) / 2)
+            L.m = m
+            L.base1 = floor(M + m.top)
+            L.base2 = floor(bottom - m.bottom)
+            L.info_base = H - M
+        else
+            local gap = face_def.row_gap and H * face_def.row_gap or M
+            local row_h = (avail - gap) / 2
+            -- the jitter reaches 2 units above and below the ink box
+            if face_def.jitter then row_h = row_h / (1 + 4 * JIT_F) end
+            local m = fit_digits(name, fb, 2, false, dw, row_h)
+            L.m = m
+            local j2 = 0
+            if face_def.jitter then
+                L.jit = JIT_F * (m.top + m.bottom)
+                j2 = 2 * L.jit
+            end
+            local et, eb = m.top + j2, m.bottom + j2
+            local ink = et + eb
+            local group = 2 * ink + gap + info_h
+            local y0 = group_top(group)
+            L.base1 = floor(y0 + et)
+            L.base2 = floor(y0 + ink + gap + et)
+            L.sep_y = y0 + ink + gap / 2
+            L.gap = gap
+            L.info_base = floor(y0 + group)
+        end
+        local m = L.m
+        -- Minutes rows flush to a side use one inset for every minute (the
+        -- smallest of the digits that can stand at that edge: the widest ink
+        -- touches the frame), so the row never shifts when a digit changes.
+        local edge = (a == "left") and "012345" or "0123456789"
+        L.inset0 = math.huge
+        for i = 1, #edge do L.inset0 = min(L.inset0, inset(m, edge:sub(i, i))) end
+        -- (The corners layout sets no sep_y: a separator needs one.)
+        local sep = L.sep_y and face_def.sep or nil
+        if sep == "bar" then
+            -- hairline rule, centred (or from the left edge of the ink)
+            local w, t = floor(0.72 * m.cell), max(4, floor(0.012 * m.cell))
+            local x = (a == "left") and M or floor(W / 2 - w / 2)
+            L.sep_rect = { x, floor(L.sep_y - t / 2), w, t }
+        elseif sep == "rule" then
+            -- as wide as the digit column
+            local w, t = floor(D.cells_width(m, "00")), max(10, floor(0.028 * m.cell))
+            L.sep_rect = { floor(W / 2 - w / 2), floor(L.sep_y - t / 2), w, t }
+        elseif sep == "dots" then
+            -- Two small brush dots in the gap, with clear air to both rows:
+            -- the font's own colon, small (a side-by-side pair of full stops
+            -- read as an umlaut on the slanted script digits). No colon in
+            -- the font: two full stops side by side.
+            local dsize = m.face.orig_size or m.face.size
+            local big = own_glyph(m, ":")
+            local df, dg, code
+            if dsize and big and font_glyph(m.face, 58) then
+                code = 58
+                -- colon ink 70 % of the gap: 15 % (over half a dot) of air each side
+                local s = max(8, floor(dsize * 0.70 * L.gap / big.bb:getHeight()))
+                df = get_face(name, s, fb)
+                dg = font_glyph(df, code)
+            else
+                code = 46
+                local s = dsize and max(8, floor(dsize * 0.40))
+                for _ = 1, 5 do
+                    df = s and get_face(name, s, fb) or fit_text(name, { "." }, W, H * 0.03, fb)
+                    dg = font_glyph(df, code)
+                    if not (s and dg) or L.gap >= 2.2 * dg.bb:getHeight() or s <= 8 then break end
+                    s = max(8, floor(s * 0.8))
+                end
+            end
+            if dg then
+                L.dot_face, L.dot_code = df, code
+                L.dot_dx = (code == 58) and 0 or 0.10 * m.cell
+                L.dot_cx = (a == "right") and (W - M + L.inset0 - D.cells_width(m, "00") / 2) or W / 2
+            end
+        end
+    else -- words
+        -- 2-3 lines ("eleven / forty / seven"). The minute lines share one
+        -- size for the whole day (the widest minute line fits the frame); the
+        -- hour line uses it too unless its word is wider (24 h "twenty-three").
+        -- Fixed line slots: line i is centred at cy + (i - 1.75) x pitch, so
+        -- the hour line never moves within the hour.
+        L.word_name, L.word_fb = name, fb
+        local bottom = strip and (H - M - L.cap_h - G) or (H - M)
+        L.word_cy = (M + bottom) / 2
+        L.word_fw = fw
+        local pf = get_face(name, PROBE, fb)
+        local lh = pf.ftsize:getHeightAndAscender()
+        local widest, seen = 1, {}
+        for _, h24 in ipairs({ false, true }) do
+            for mm = 0, 59 do
+                local lines = logic.word_lines(os.time{ year = 2026, month = 1, day = 1, hour = 1, min = mm }, h24)
+                for i = 2, #lines do
+                    if not seen[lines[i]] then
+                        seen[lines[i]] = true
+                        widest = max(widest, D.text_size(pf, lines[i]))
+                    end
+                end
+            end
+        end
+        -- line 3 reaches 1.25 pitch + half a line below cy: 3.05 line heights
+        local s = min(fw / widest, (bottom - M) / (3.05 * lh))
+        L.word_size = max(12, floor(PROBE * s * 0.98))
+        L.word_face = get_face(name, L.word_size, fb)
+        L.word_pitch = L.word_face.ftsize:getHeightAndAscender() * 0.82
+        L.word_faces = {}
+        L.info_x, L.info_align, L.info_base = W / 2, "center", H - M
+    end
 end
 
 function ClockScreen:paintClock(bb, L, face_def, now)
@@ -209,88 +453,63 @@ function ClockScreen:paintClock(bb, L, face_def, now)
         end
         return
     end
+    local twelve = self.controller:twelveHour()
     if L.layout == "single" then
-        local hh, mm = logic.clock_parts(now, self.controller:twelveHour())
-        draw_cells(bb, L.m, hh .. ":" .. mm, W / 2, baseline_for(L.m, L.cy))
+        local hh, mm = logic.clock_parts(now, twelve)
+        draw_row(bb, L.m, hh .. ":" .. mm, W / 2, L.base1, L.colon_dy)
     elseif L.layout == "stacked" then
-        local hh, mm = logic.clock_parts(now, self.controller:twelveHour())
-        -- x centre of a line for this face's alignment (margin 7 % of width)
-        local margin, a = W * 0.07, L.align
-        local function line_cx(text, second)
-            local w = D.cells_width(L.m, text)
-            local side = a
-            if a == "stagger" or a == "corners" then side = second and "right" or "left" end
-            -- flush the ink, not the cell: a narrow "1" would leave a gap
-            local function inset(ch)
-                local g = own_glyph(L.m, ch)
-                return g and (L.m.cell - g.bb:getWidth()) / 2 or 0
-            end
-            if side == "left" then return margin - inset(text:sub(1, 1)) + w / 2 end
-            if side == "right" then return W - margin + inset(text:sub(-1)) - w / 2 end
-            return W / 2
-        end
-        draw_cells(bb, L.m, hh, line_cx(hh, false), baseline_for(L.m, L.cy1))
-        draw_cells(bb, L.m, mm, line_cx(mm, true), baseline_for(L.m, L.cy2))
-        local sy = floor(L.sep_y)
-        -- short separators sit at the aligned edge (centre otherwise)
-        local ax = W / 2
-        if a == "left" then ax = margin + 0.3 * L.m.cell
-        elseif a == "right" then ax = W - margin - 0.3 * L.m.cell end
-        if face_def.sep == "bar" then
-            bb:paintRect(floor(ax - 40), sy - 4, 80, 8, BLACK)
-        elseif face_def.sep == "rule" then
-            bb:paintRect(floor(W * 0.06), sy - 6, floor(W * 0.88), 12, BLACK)
-        elseif face_def.sep == "dots" then
-            -- the font's own full stop, twice: brush dots like the sketch
-            local g = own_glyph(L.m, ".")
-            if g then
-                local gw, gh = g.bb:getWidth(), g.bb:getHeight()
-                for _, dx in ipairs({ -0.16, 0.16 }) do
-                    bb:colorblitFrom(g.bb, floor(ax + dx * L.m.cell - gw / 2), floor(sy - gh / 2), 0, 0, gw, gh, BLACK)
-                end
+        local hh, mm = logic.clock_parts(now, twelve)
+        local m, a, M = L.m, L.align, L.M
+        local w1, w2 = D.cells_width(m, hh), D.cells_width(m, mm)
+        -- Hour row (changes at most once an hour): flush the ink, not the
+        -- cell, so a narrow "1" leaves no gap; centred faces centre the ink.
+        local x1
+        if a == "left" or a == "stagger" or a == "corners" then x1 = M - inset(m, hh:sub(1, 1)) + w1 / 2
+        elseif a == "right" then x1 = W - M + inset(m, hh:sub(-1)) - w1 / 2
+        else x1 = W / 2 + (ink_w(m, hh:sub(1, 1)) - ink_w(m, hh:sub(-1))) / 4 end
+        -- Minutes row: fixed position (see inset0).
+        local x2 = W / 2
+        if a == "left" then x2 = M - L.inset0 + w2 / 2
+        elseif a then x2 = W - M + L.inset0 - w2 / 2 end
+        draw_row(bb, m, hh, x1, L.base1, nil, L.jit)
+        draw_row(bb, m, mm, x2, L.base2, nil, L.jit)
+        local r = L.sep_rect
+        if r then bb:paintRect(r[1], r[2], r[3], r[4], BLACK) end
+        local g = L.dot_face and font_glyph(L.dot_face, L.dot_code)
+        if g then
+            local gw, gh = g.bb:getWidth(), g.bb:getHeight()
+            for _, s in ipairs(L.dot_dx > 0 and { -1, 1 } or { 0 }) do
+                bb:colorblitFrom(g.bb, floor(L.dot_cx + s * L.dot_dx - gw / 2), floor(L.sep_y - gh / 2), 0, 0, gw, gh, BLACK)
             end
         end
     else
-        local lines = logic.word_lines(now, not self.controller:twelveHour())
-        local face = self:wordFace(L, lines)
-        local pitch = face.ftsize:getHeightAndAscender() * 0.82
-        local y = L.word_cy - (#lines - 1) * pitch / 2
-        for _, line in ipairs(lines) do
-            draw_text(bb, face, line, W / 2, y)
-            y = y + pitch
+        local lines = logic.word_lines(now, not twelve)
+        for i, line in ipairs(lines) do
+            local face = (i == 1) and self:wordFace(L, line) or L.word_face
+            draw_text(bb, face, line, W / 2, L.word_cy + (i - 1.75) * L.word_pitch)
         end
     end
-    if L.f_date then
+    if L.f_info then
         local s = L.show_date and logic.short_date_text(now) or nil
-        if L.twelve then s = s and (s .. " \194\183 " .. logic.ampm(now)) or logic.ampm(now) end
-        -- left/right faces align the date with the digits
-        if L.align == "left" then D.text(bb, L.f_date, s, W * 0.07, L.date_cy, "left")
-        elseif L.align == "right" then D.text(bb, L.f_date, s, W * 0.93, L.date_cy, "right")
-        else draw_text(bb, L.f_date, s, W / 2, L.date_cy) end
+        if L.twelve then s = s and (s .. SEP .. logic.ampm(now)) or logic.ampm(now) end
+        if L.info_upper then s = s:upper() end
+        local oh = edge_overhang(L.f_info, s, L.info_align)
+        local x = L.info_x + ((L.info_align == "right") and -oh or oh)
+        D.text_baseline(bb, L.f_info, s, x, L.info_base, L.info_align)
     end
 end
 
--- Biggest face for these word lines: widest line fits 90 % of the width, all
--- lines fit the height. Sizes are rounded down to steps of 12 so only a few
--- sizes (and glyph sets) ever get created.
-function ClockScreen:wordFace(L, lines)
-    local key = table.concat(lines, "|")
-    L.word_faces = L.word_faces or {}
-    if L.word_faces[key] then return L.word_faces[key] end
+-- Face for the hour line of the Words face: the shared word size, or smaller
+-- if this hour's word is wider than the frame. Cached per word.
+function ClockScreen:wordFace(L, word)
+    local f = L.word_faces[word]
+    if f then return f end
     local pf = get_face(L.word_name, PROBE, L.word_fb)
-    local lh = pf.ftsize:getHeightAndAscender()
-    local widest = 1
-    for _, line in ipairs(lines) do
-        local tw = TextWidget:new{ text = line, face = pf }
-        widest = max(widest, tw:getSize().w)
-        tw:free()
-    end
-    local n = #lines
-    local s = min(self.W * 0.90 / widest, L.word_area / ((n - 1) * 0.82 + 1) / lh)
-    local size = max(12, floor(PROBE * s * 0.98 / 12) * 12)
-    local face = get_face(L.word_name, size, L.word_fb)
-    L.word_faces[key] = face
-    return face
+    local w = D.text_size(pf, word)
+    local size = min(L.word_size, max(12, floor(PROBE * L.word_fw / max(1, w) * 0.98)))
+    f = (size == L.word_size) and L.word_face or get_face(L.word_name, size, L.word_fb)
+    L.word_faces[word] = f
+    return f
 end
 
 function ClockScreen:smallClock(now)

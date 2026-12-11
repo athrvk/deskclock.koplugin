@@ -43,7 +43,7 @@ Switch faces with `‹ face ›` on screen, or pick one from the menu. Every fac
 | Calligraphy Right | Kaushan Script | stacked, flush right |
 | Handwritten Staggered | Caveat | hours left, minutes right |
 | Bold Corners | Inter Black | hours top-left, minutes bottom-right |
-| Words | Dancing Script | *"eleven / forty / seven"*, resized every minute to fill the screen |
+| Words | Dancing Script | *"eleven / forty / seven"*, one calm size all day |
 
 ![Classic Stacked and the aligned faces](docs/faces-aligned.png)
 
@@ -213,7 +213,7 @@ With **Find my location automatically** on, the Daylight and Horizon faces use y
 The pure logic has no KOReader dependencies, so you can unit-test it with plain LuaJIT:
 
 ```sh
-cd tests && TZ=UTC luajit test_logic.lua   # 164 tests
+cd tests && TZ=UTC luajit test_logic.lua   # 167 tests
 ```
 
 | File | Role |

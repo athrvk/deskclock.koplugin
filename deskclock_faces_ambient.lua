@@ -94,6 +94,53 @@ end
 
 local function ampm(t) return t.hour < 12 and "AM" or "PM" end
 
+-- Family LABEL style (date and AM/PM): Inter Medium 44 px, upper case,
+-- tracked 4 px. Never grey.
+local function label_face(ctx)
+    local _, _, s = scale(ctx)
+    return face(ctx, INTER_M, SANS, 44 * s)
+end
+
+local function label(ctx, bb, text, x, baseline, align, color)
+    local _, _, s = scale(ctx)
+    return spaced(ctx.D, bb, label_face(ctx), text, x, baseline, align, color, floor(4 * s))
+end
+
+-- Width of a LABEL without drawing it.
+local function label_width(ctx, text)
+    local _, _, s = scale(ctx)
+    local f, n, total = label_face(ctx), 0, 0
+    for ch in text:gmatch("[%z\1-\127\194-\244][\128-\191]*") do
+        total = total + ctx.D.text_size(f, ch)
+        n = n + 1
+    end
+    return total + floor(4 * s) * max(0, n - 1)
+end
+
+-- Cap height of the LABEL face (Inter caps are 0.727 em; the em is 44/1.21).
+local function label_cap(ctx)
+    local _, _, s = scale(ctx)
+    return floor(0.6 * 44 * s)
+end
+
+-- AM/PM as a "superscript" LABEL: its cap top sits on the digits' ink top.
+local function ampm_sup(ctx, bb, t, x, digit_top, color)
+    return label(ctx, bb, ampm(t), x, digit_top + label_cap(ctx), "left", color)
+end
+
+-- hh:mm in tabular cells with a tight colon (the colon cell from fit_digits
+-- leaves the colon floating). Fixed layout per hour-digit count, so nothing
+-- jitters from minute to minute. Returns the total width.
+local function clock_line(D, bb, m, hh, mm, x, baseline, color)
+    local wh = cells_left(D, bb, m, hh, x, baseline, color)
+    local cc = floor(0.36 * m.cell)
+    local g = D.own_glyph(m, ":")
+    if g then cc = max(cc, g.bb:getWidth() + 2 * m.gap) end   -- heavy override colons
+    D.draw_cells(bb, m, ":", x + wh + m.gap + cc / 2, baseline, color)
+    local wm = cells_left(D, bb, m, mm, x + wh + 2 * m.gap + cc, baseline, color)
+    return wh + 2 * m.gap + cc + wm
+end
+
 -- Row spans: consecutive rows with the same left edge and width are merged
 -- into one rectangle (a leaning bar or a disc's middle needs far fewer rects).
 local span = {}
@@ -196,12 +243,13 @@ local function paint_daygrid(bb, ctx)
     local D, t = ctx.D, ctx.t
     local sx, sy, s = scale(ctx)
     local BLACK, WHITE, GREY = D.BLACK, D.WHITE, D.grey(0.47)
-    local C, P, GUT = floor(76 * s), floor(92 * s), floor(20 * s)
+    local C, P, GUT = floor(70 * s), floor(90 * s), floor(30 * s)
     local gx = floor((ctx.W - (11 * P + C)) / 2)
-    local gy = floor(130 * sy)
+    local GR = gx + 11 * P + C                         -- grid right edge
+    local gy = floor(96 * sy)
     local cur = t.hour * 6 + floor(t.min / 10)
-    local b = max(4, floor(10 * s))
-    local dot = max(4, 7 * s)
+    local b = max(4, floor(9 * s))
+    local dot = max(4, 6.5 * s)
     for i = 0, 143 do
         local r, c = floor(i / 12), i % 12
         local x, y = gx + c * P, gy + r * P + floor(r / 3) * GUT
@@ -219,19 +267,14 @@ local function paint_daygrid(bb, ctx)
         end
     end
 
-    -- time set left, date right (on purpose)
+    -- the readout: time on the grid's left edge, date on its right edge,
+    -- one shared baseline
     local hh, mm = ctx.logic.clock_parts(ctx.now, ctx.twelve)
-    local m = digits(ctx, "dg", INTER_M, SANS, 4, true, 0.6 * ctx.W, 124 * sy, ctx.font)
-    local base = D.baseline_for(m, 1408 * sy)
-    local left = floor(74 * sx)
-    local w = cells_left(D, bb, m, hh .. ":" .. mm, left, base, BLACK)
-    local small = face(ctx, INTER_M, SANS, 52 * s)
-    if ctx.twelve then
-        D.text_baseline(bb, small, ampm(t), left + w + 22 * s, base, "left", GREY)
-    end
-    if ctx.show_date then
-        D.text_baseline(bb, small, upper_date(ctx), ctx.W - left, base, "right", BLACK)
-    end
+    local m = digits(ctx, "dg", INTER_M, SANS, 4, true, 600 * sx, 168 * sy, ctx.font)
+    local base = floor(1548 * sy)
+    local w = clock_line(D, bb, m, hh, mm, gx, base, BLACK)
+    if ctx.twelve then ampm_sup(ctx, bb, t, gx + w + 24 * s, base - m.top, BLACK) end
+    if ctx.show_date then label(ctx, bb, upper_date(ctx), GR, base, "right", BLACK) end
 end
 
 -- ---------------------------------------------------------------- F2 Flip Deck
@@ -265,19 +308,21 @@ end
 local function paint_flip(bb, ctx)
     local D, t = ctx.D, ctx.t
     local sx, sy, s = scale(ctx)
-    local w, h, r = floor(900 * sx), floor(580 * sy), floor(44 * s)
-    local m = digits(ctx, "flip", BEBAS, SANS_B, 2, false, 0.74 * w, 0.64 * h, ctx.font)
+    local w, h, r = floor(980 * sx), floor(540 * sy), floor(44 * s)
+    local m = digits(ctx, "flip", BEBAS, SANS_B, 2, false, 0.80 * w, 0.78 * h, ctx.font)
     local hh, mm = ctx.logic.clock_parts(ctx.now, ctx.twelve)
-    local hx, hy = floor(150 * sx), floor(140 * sy)
-    flip_card(D, bb, ctx, m, hx, hy, w, h, r, hh, math.ceil((24 - t.hour) / 6))
-    flip_card(D, bb, ctx, m, floor(210 * sx), floor(870 * sy), w, h, r, mm, math.ceil((60 - t.min) / 20))
-    if ctx.twelve then
-        local f = face(ctx, INTER_M, SANS, 44 * s)
-        D.text(bb, f, ampm(t), hx + floor(40 * s), hy + h - floor(52 * sy), "left", D.WHITE)
+    -- one column, optically centred (the -10 balances the right-falling shadow);
+    -- without a date line the pair drops a little to stay centred
+    local x = floor((ctx.W - w) / 2 - 10 * s)
+    local dy = ctx.show_date and 0 or floor(48 * sy)
+    local hy, my = floor(112 * sy) + dy, floor(816 * sy) + dy
+    flip_card(D, bb, ctx, m, x, hy, w, h, r, hh, math.ceil((24 - t.hour) / 6))
+    flip_card(D, bb, ctx, m, x, my, w, h, r, mm, math.ceil((60 - t.min) / 20))
+    if ctx.twelve then           -- fixed corner spot: never moves with the hour
+        label(ctx, bb, ampm(t), x + w - floor(40 * s), hy + floor(40 * s) + label_cap(ctx), "right", D.WHITE)
     end
     if ctx.show_date then
-        local f = face(ctx, INTER_M, SANS, 46 * s)
-        spaced(D, bb, f, upper_date(ctx), hx, floor(1610 * sy), "left", D.BLACK, floor(3 * s))
+        label(ctx, bb, upper_date(ctx), floor(ctx.W / 2), floor(1552 * sy), "center", D.BLACK)
     end
 end
 
@@ -293,7 +338,7 @@ local function paint_tearoff(bb, ctx)
     local D, t = ctx.D, ctx.t
     local sx, sy, s = scale(ctx)
     local BLACK, WHITE, LIGHT = D.BLACK, D.WHITE, D.grey(0.33)
-    local X0, Y0, X1, Y1 = floor(80 * sx), floor(200 * sy), floor(1156 * sx), floor(1568 * sy)
+    local X0, Y0, X1, Y1 = floor(84 * sx), floor(200 * sy), floor(1152 * sx), floor(1568 * sy)
     local bd = max(4, floor(10 * s))
     local cx = floor((X0 + X1) / 2)
     -- binding rings first: the page hides their lower half
@@ -331,13 +376,13 @@ local function paint_tearoff(bb, ctx)
     end
     -- the hour, big
     local hh, mm = ctx.logic.clock_parts(ctx.now, ctx.twelve)
-    local mh = digits(ctx, "tear_h", FRAUNCES, SERIF_B, 2, false, 760 * sx, 500 * sy, ctx.font)
-    local hb = D.baseline_for(mh, 885 * sy)
+    local mh = digits(ctx, "tear_h", FRAUNCES, SERIF_B, 2, false, 760 * sx, 540 * sy, ctx.font)
+    local hb = D.baseline_for(mh, 873 * sy)            -- centred between perforation and rule
     D.draw_cells(bb, mh, hh, cx, hb, BLACK)
     if ctx.twelve then
-        local fa = face(ctx, INTER_M, SANS, 56 * s)
-        local right = cx + D.cells_width(mh, hh) / 2
-        D.text(bb, fa, ampm(t), right + 26 * s, hb - mh.top + 28 * s, "left", D.grey(0.6))
+        local ax = cx + D.cells_width(mh, hh) / 2 + 24 * s
+        ax = min(ax, X1 - bd - 28 * s - label_width(ctx, ampm(t)))
+        ampm_sup(ctx, bb, t, ax, hb - mh.top, BLACK)
     end
     D.rect(bb, floor(200 * sx), floor(1240 * sy), floor(836 * sx), max(4, floor(10 * s)), BLACK)
     -- minutes: fixed left anchor, tabular cells
@@ -384,8 +429,10 @@ end
 
 -- Moon: an unlit grey disc, then the lit part row by row with an elliptical
 -- terminator (lit side right while waxing, left while waning).
-local function draw_moon(D, bb, x, y, r, p)
-    disc(D, bb, x, y, r, D.grey(0.67))
+local function draw_moon(D, bb, x, y, r, p, s)
+    disc(D, bb, x, y, r, D.grey(11 / 15))
+    -- thin light rim, so a near-new moon still reads as a moon on black
+    D.ring(bb, x, y, r + 5 * s, r + 1 * s, D.grey(6 / 15))
     local k = cos(2 * pi * p)
     if r * (1 - k) < 10 then return end               -- too thin to show: dark moon
     local r2 = r * r
@@ -411,7 +458,8 @@ local function paint_horizon(bb, ctx)
     local D, t, W, H = ctx.D, ctx.t, ctx.W, ctx.H
     local sx, sy, s = scale(ctx)
     local BLACK, WHITE = D.BLACK, D.WHITE
-    local GREY = D.grey(0.53)
+    local GREY = D.grey(8 / 15)                        -- future arc dots, the tree
+    local GROUND = D.grey(10 / 15)                     -- dark enough for white text
     local rise, set = sun_for(ctx)
     local tt = t.hour + t.min / 60
     local night = tt < rise or tt >= set
@@ -429,7 +477,7 @@ local function paint_horizon(bb, ctx)
     -- the disc and the minute label positions
     local a = pi * (1 - el / 12)
     local bx, by = cx + R0 * cos(a), HY - R0 * sin(a)
-    local fm = face(ctx, INTER_B, SANS_B, 68 * s, ctx.font)
+    local fm = face(ctx, INTER_B, SANS_B, 72 * s, ctx.font)
     local mm_txt = string.format("%02d", t.min)
     local lw = D.text_size(fm, mm_txt)
     local off = 205 * s
@@ -471,15 +519,20 @@ local function paint_horizon(bb, ctx)
         end
     end
 
-    -- 13-dot arc: the dots already passed are filled
-    for k = 0, 12 do
+    -- arc dots (the passed ones filled). The two end points sit on the horizon
+    -- line and are left out, and so are dots under the sun's rays or the moon.
+    local clear2 = ((night and 96 or 150) * s) ^ 2
+    for k = 1, 11 do
         local ak = pi * (1 - k / 12)
-        disc(D, bb, cx + R0 * cos(ak), HY - R0 * sin(ak), (k == 6 and 15 or 10) * s, k <= el and fg or GREY)
+        local dx, dyy = cx + R0 * cos(ak), HY - R0 * sin(ak)
+        if (dx - bx) ^ 2 + (dyy - by) ^ 2 >= clear2 then
+            disc(D, bb, dx, dyy, (k == 6 and 15 or 10) * s, k <= el and fg or GREY)
+        end
     end
 
     -- sun or moon
     if night then
-        draw_moon(D, bb, bx, by, 62 * s, moon_phase(ctx.now))
+        draw_moon(D, bb, bx, by, 62 * s, moon_phase(ctx.now), s)
     else
         disc(D, bb, bx, by, 64 * s, BLACK)
         for j = 0, 7 do
@@ -490,26 +543,21 @@ local function paint_horizon(bb, ctx)
     end
 
     -- ground, horizon, the lone tree (in front of a setting sun)
-    D.rect(bb, 0, HY, W, H - HY, GREY)
+    D.rect(bb, 0, HY, W, H - HY, GROUND)
     D.rect(bb, 0, HY - floor(7 * sy), W, max(4, floor(14 * sy)), BLACK)
     D.rect(bb, floor(1142 * sx), HY - floor(56 * sy), max(4, floor(16 * s)), floor(56 * sy), GREY)
     disc(D, bb, 1150 * sx, HY - 92 * sy, 46 * s, GREY)
 
     D.text(bb, fm, mm_txt, lx, ly, "center", fg)
 
-    -- the full time small in the ground
+    -- the full time, centred in the ground; the date on the same baseline
     local hh, mm = ctx.logic.clock_parts(ctx.now, ctx.twelve)
-    local m = digits(ctx, "hz", INTER_M, SANS, 4, true, 0.5 * W, 88 * sy, ctx.font)
-    local base = floor(1560 * sy)
-    local tw = cells_left(D, bb, m, hh .. ":" .. mm, floor(90 * sx), base, WHITE)
-    if ctx.twelve then
-        local f = face(ctx, INTER_M, SANS, 46 * s)
-        D.text_baseline(bb, f, ampm(t), floor(90 * sx) + tw + 18 * s, base, "left", WHITE)
-    end
-    if ctx.show_date then
-        local f = face(ctx, INTER_M, SANS, 46 * s)
-        spaced(D, bb, f, upper_date(ctx), floor(1146 * sx), base - floor(4 * sy), "right", WHITE, floor(3 * s))
-    end
+    local m = digits(ctx, "hz", INTER_M, SANS, 4, true, 600 * sx, 168 * sy, ctx.font)
+    local base = D.baseline_for(m, (HY + H) / 2)
+    local left = floor(84 * sx)
+    local tw = clock_line(D, bb, m, hh, mm, left, base, WHITE)
+    if ctx.twelve then ampm_sup(ctx, bb, t, left + tw + 24 * s, base - m.top, WHITE) end
+    if ctx.show_date then label(ctx, bb, upper_date(ctx), W - left, base, "right", WHITE) end
 end
 
 -- ---------------------------------------------------------------- F5 Tally Wall
@@ -521,16 +569,20 @@ local function paint_tally(bb, ctx)
     local sx, sy, s = scale(ctx)
     local BLACK, GREY = D.BLACK, D.grey(0.47)
     local bw, sw = 16 * s, 14 * s
-    for i = 0, t.hour - 1 do
+    local L = 250 * sy                                 -- bar length
+    local fr = max(4, 9 * s)                           -- "future" dot, hours and minutes alike
+    for i = 0, 23 do
         local g, j = floor(i / 5), i % 5
         local gx = (175 + (g % 3) * 350) * sx
-        local gy = (150 + floor(g / 3) * 340) * sy
-        if j < 4 then
+        local gy = (120 + floor(g / 3) * 320) * sy
+        if i >= t.hour then
+            if j < 4 then disc(D, bb, gx + j * 62 * sx, gy + L / 2, fr, GREY) end   -- hour to come
+        elseif j < 4 then
             local x = gx + j * 62 * sx
             local function d(k) return floor((hash01(i * 7 + k + 1000) - 0.5) * 22 * s + 0.5) end
-            capsule(D, bb, x + d(1), gy + d(2), x + d(3), gy + 260 * sy + d(4), bw, BLACK)
+            capsule(D, bb, x + d(1), gy + d(2), x + d(3), gy + L + d(4), bw, BLACK)
         else
-            capsule(D, bb, gx - 30 * sx, gy + 212 * sy, gx + 216 * sx, gy + 48 * sy, sw, GREY)
+            capsule(D, bb, gx - 30 * sx, gy + 0.815 * L, gx + 216 * sx, gy + 0.185 * L, sw, GREY)
         end
     end
     local P = 96 * s
@@ -538,24 +590,24 @@ local function paint_tally(bb, ctx)
     for i = 0, 59 do
         local r, c = floor(i / 10), i % 10
         local x = x0 + c * P + (c >= 5 and 30 * s or 0)
-        local y = (900 * sy) + r * P
+        local y = (820 * sy) + r * P
         if i < t.min then
             disc(D, bb, x, y, 30 * s, BLACK)
         elseif i == t.min then
             D.ring(bb, x, y, 30 * s, 24 * s, BLACK)
         else
-            disc(D, bb, x, y, max(4, 9 * s), GREY)
+            disc(D, bb, x, y, fr, GREY)
         end
     end
+    -- footer clock, on the ink edges of the dot grid
+    local XL = floor(x0 - 30 * s)
+    local XR = ctx.W - XL
     local hh, mm = ctx.logic.clock_parts(ctx.now, ctx.twelve)
-    local txt = hh .. ":" .. mm .. (ctx.twelve and (" " .. ampm(t)) or "")
-    local base = floor(1562 * sy)
-    local f = face(ctx, INTER_M, SANS, 64 * s, ctx.font)
-    D.text_baseline(bb, f, txt, x0, base, "left", BLACK)
-    if ctx.show_date then
-        local fd = face(ctx, INTER_M, SANS, 44 * s)
-        spaced(D, bb, fd, upper_date(ctx), ctx.W - x0, base - floor(4 * sy), "right", GREY, floor(3 * s))
-    end
+    local m = digits(ctx, "tally", INTER_M, SANS, 4, true, 480 * sx, 96 * sy, ctx.font)
+    local base = floor(1548 * sy)
+    local w = clock_line(D, bb, m, hh, mm, XL, base, BLACK)
+    if ctx.twelve then ampm_sup(ctx, bb, t, XL + w + 24 * s, base - m.top, BLACK) end
+    if ctx.show_date then label(ctx, bb, upper_date(ctx), XR, base, "right", BLACK) end
 end
 
 return {
