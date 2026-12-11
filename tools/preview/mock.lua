@@ -38,8 +38,20 @@ end
 local glyph_bb_mt = { __index = {
     getWidth = function(self) return self.w end,
     getHeight = function(self) return self.h end,
+    getType = function() return 1 end,
     free = function() end,
 } }
+
+-- Blitbuffer.new: a buffer that only remembers which glyph was copied into
+-- it (D.stretch_bb copies one glyph, row by row), drawn stretched to w x h.
+local stretch_mt = { __index = {
+    getWidth = function(self) return self.w end,
+    getHeight = function(self) return self.h end,
+    getType = function() return 1 end,
+    free = function() end,
+    blitFrom = function(self, src) self.src = src.src or src end,
+} }
+function Blitbuffer.new(w, h) return setmetatable({ w = w, h = h }, stretch_mt) end
 
 local function make_face(name, size)
     local m, key = metrics_for(name)
@@ -117,7 +129,11 @@ function M.new_bb(W, H)
     function bb:getHeight() return H end
     function bb:paintRect(x, y, w, h, c) emit("rect", x, y, w, h, lum(c)) end
     function bb:colorblitFrom(g, x, y, _, _, _, _, c)
-        emit("glyph", g.face.key, g.face.size, g.code, x, y, lum(c))
+        if g.src then
+            emit("sglyph", g.src.face.key, g.src.face.size, g.src.code, x, y, g.w, g.h, lum(c))
+        else
+            emit("glyph", g.face.key, g.face.size, g.code, x, y, lum(c))
+        end
     end
     function bb:invertRect(x, y, w, h) emit("invert", x, y, w, h) end
     return bb

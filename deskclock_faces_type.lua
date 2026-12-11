@@ -7,7 +7,7 @@ clock (mockup E-type.html).
   e3_poster      Poster: the minute fills the screen; the hour sits in a disc
   e4_gazette     Desk Gazette: a front page whose headline is the time
   e5_typewriter  Typewriter: one log line per minute, a new page every 10 min
-  e6_lanky       Lanky: giant Six Caps digits stepping down a black/white split
+  e6_lanky       Lanky: one row of stretched Six Caps digits, edge to edge
 
 Each face is { id, name, file, fallback, paint(bb, ctx) }; see FACE-BRIEF /
 deskclock_screen.lua. Pure Lua: no io, no os, no globals, no randomness.
@@ -898,72 +898,84 @@ end
 -- ================================================================ E6 lanky
 
 --[[
-Six Caps digits, as tall as the screen allows. The screen is split in two:
-the hour hangs from the top of the white part, the minutes stand on the
-bottom of the black part, so the pairs step down across the screen. 70s
-speed stripes slice the hour's feet and the minutes' heads. AM/PM sits in the
-white corner under the hour, the date in the black corner over the minutes.
-The split runs down the middle for tall narrow fonts (Six Caps); a wide font
-(the Anton fallback, or a font override) gets whichever split, down or across,
-gives the bigger digits. Positions depend only on the screen size, font and
-options, so nothing moves between minutes except the digits themselves.
+One row, HH:MM, edge to edge: Six Caps digits stretched to the full screen
+height (about 1:6 in portrait; landscape stretches less), with a colon of two
+tall ovals. The stretched glyphs are made once per layout (see
+D.stretch_bb) and kept in the store, where the screen frees them.
+The date and AM/PM live in the colon's column, in small tall caps: weekday
+and day above the ovals, AM/PM between them, the month below. 12-hour
+hours keep a leading zero, so the row never changes shape. Positions depend
+only on the screen size, font and options: nothing moves between minutes.
 ]]
 
 local E6_FONT = { "SixCaps.ttf", "Anton-Regular.ttf" }
 local E6_FB = "NotoSans-Bold.ttf"
+local E6_DAYS = { "MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN" }
+local E6_MONTHS = { "JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC" }
+
+-- A tall oval between y0 and y1, centred on x, w wide. Spans.
+local function oval(out, x, y0, y1, w)
+    local h = y1 - y0
+    for y = floor(y0), floor(y1) do
+        local t = (y + 0.5 - y0) / h
+        if t > 0 and t < 1 then
+            local hw = w / 2 * math.sqrt(1 - (2 * t - 1) ^ 2)
+            local a = floor(x - hw + 0.5)
+            local b = floor(x + hw + 0.5)
+            if b > a then out[#out + 1] = a; out[#out + 1] = y; out[#out + 1] = b - a end
+        end
+    end
+end
 
 local function lanky_layout(ctx)
     local D, W, H, st = ctx.D, ctx.W, ctx.H, ctx.store
-    local info = ctx.show_date or ctx.twelve
-    local key = W .. "x" .. H .. "|" .. tostring(ctx.font) .. (info and "|i" or "")
+    local key = W .. "x" .. H .. "|" .. tostring(ctx.font)
     local L = st.e6
     if L and L.key == key then return L end
-    if st.e6_m then D.free_glyphs(st.e6_m); st.e6_m = nil end
+    if st.e6s then D.free_glyphs(st.e6s) end
     local u = min(W, H) / 1236
-    local mg = floor(30 * u)
-    local cap = floor(min(W, H) * 0.13)         -- room kept for an info line
+    local mgx, mgy = floor(10 * u), floor(14 * u)
+    -- cells: digit, digit, colon (k wide), digit, digit; four small gaps
+    local k, gp = 0.34, 0.045
+    local c = (W - 2 * mgx) / (4 + k + 4 * gp)
     local name = D.font_name(E6_FONT, E6_FB, ctx.font)
-
-    -- the font's shape: width of a digit pair per unit of ink height
-    local probe = D.fit_digits(name, E6_FB, 2, false, 4000, 100)
-    local r = (2 * probe.cell + probe.gap) / max(1, probe.top + probe.bottom)
-    D.free_glyphs(probe)
-    -- down the middle (columns) or across (rows): digit box w x h for each
-    local half_w, half_h = floor(W / 2), floor(H / 2)
-    local col_h = H - 2 * mg - (info and cap + 2 * mg or 0)
-    local row_h = half_h - 2 * mg - (info and cap + mg or 0)
-    local cols = min(col_h, (half_w - 2 * mg) / r) * 1.15 >= min(row_h, (W - 2 * mg) / r)
-
-    L = { key = key, u = u, mg = mg }
-    local hr, mr                                -- regions { x0, y0, x1, y1 }
-    local m
-    if cols then
-        hr, mr = { 0, 0, half_w, H }, { half_w, 0, W, H }
-        m = D.fit_digits(name, E6_FB, 2, false, half_w - 2 * mg, col_h)
-    else
-        hr, mr = { 0, 0, W, half_h }, { 0, half_h, W, H }
-        m = D.fit_digits(name, E6_FB, 2, false, W - 2 * mg, row_h)
+    local m = D.fit_digits(name, E6_FB, 1, false, c, 100000)
+    local ink = max(1, m.top + m.bottom)
+    local f = (H - 2 * mgy) / ink                 -- the vertical stretch
+    -- stretch the ten digits once (narrow ones like 1 and 7 also widen to
+    -- nearly the cell, so no wide gaps open up); the plain glyphs are freed
+    local set = { glyphs = {}, owned = {} }
+    for d = 0, 9 do
+        local ch = tostring(d)
+        local g = D.own_glyph(m, ch)
+        if g then
+            local bb = D.stretch_bb(g.bb, max(g.bb:getWidth(), c * 0.96), g.bb:getHeight() * f)
+            set.owned[#set.owned + 1] = bb
+            set.glyphs[ch] = { bb = bb, t = floor(g.t * f + 0.5) }
+        end
     end
-    st.e6_m = m
-    L.hr, L.mr = hr, mr
-    L.hbase = hr[2] + mg + m.top                -- hour: ink top on the top margin
-    L.mbase = mr[4] - mg - m.bottom             -- minutes: ink bottom on the bottom margin
-    L.hx, L.mx = (hr[1] + hr[3]) / 2, (mr[1] + mr[3]) / 2
-    -- the free corners: under the hour, over the minutes
-    L.ampm_y0, L.ampm_y1 = L.hbase + m.bottom + mg, hr[4]
-    L.date_y0, L.date_y1 = mr[2], L.mbase - m.top - mg
-    L.boxw = (hr[3] - hr[1]) - 4 * mg
-    -- stripes over the lowest third of the hour ink, thickening downwards
-    -- (mirrored over the minutes' heads); sized from the ink, not the screen
-    L.stripes = {}
-    local ink = m.top + m.bottom
-    local y0, y1 = L.hbase + m.bottom - ink * 0.32, L.hbase + m.bottom
-    local n = 6
-    for i = 1, n do
-        local sh = max(2, floor(ink * (0.002 + 0.005 * i)))
-        local y = floor(y0 + (y1 - y0) * (i - 0.5) / n - sh / 2)
-        L.stripes[i] = { y - L.hbase, sh }      -- relative to the hour baseline
+    D.free_glyphs(m)
+    st.e6s = set
+    L = { key = key, u = u, c = c }
+    L.base = mgy + floor(m.top * f + 0.5)
+    local gap = gp * c
+    local x = mgx
+    L.cx = {}
+    for i = 1, 5 do
+        local w = (i == 3) and k * c or c
+        L.cx[i] = x + w / 2
+        x = x + w + gap
     end
+    -- the colon: two tall ovals, each 30 % of the height
+    local span = H - 2 * mgy
+    local cw = k * c
+    L.colon = {}
+    L.t1 = { mgy + 0.15 * span, mgy + 0.45 * span }
+    L.t2 = { mgy + 0.55 * span, mgy + 0.85 * span }
+    oval(L.colon, L.cx[3], L.t1[1], L.t1[2], cw)
+    oval(L.colon, L.cx[3], L.t2[1], L.t2[2], cw)
+    L.colw = cw * 0.92
+    L.mgy = mgy
     st.e6 = L
     return L
 end
@@ -982,41 +994,50 @@ local function cap_height(ctx, f)
     return ch[f]
 end
 
+-- Lines of small caps centred in the colon column between y0 and y1.
+local function column_lines(bb, ctx, L, key, samples, lines, y0, y1)
+    local D = ctx.D
+    local n = #lines
+    local f = fit_face(ctx, key, E6_FONT, E6_FB, (y1 - y0) / n * 0.95, samples, L.colw, 0, ctx.font)
+    local cap = cap_height(ctx, f)
+    local pitch = cap * 1.3
+    local top = (y0 + y1) / 2 - (cap + pitch * (n - 1)) / 2
+    for i = 1, n do
+        tracked_b(bb, ctx, f, lines[i], L.cx[3], floor(top + cap + pitch * (i - 1) + 0.5), "center", 0, D.BLACK)
+    end
+end
+
 local function paint_lanky(bb, ctx)
     local D, t, st = ctx.D, ctx.t, ctx.store
     local L = lanky_layout(ctx)
-    local m = st.e6_m
-    local hr, mr = L.hr, L.mr
-    D.rect(bb, mr[1], mr[2], mr[3] - mr[1], mr[4] - mr[2], D.BLACK)
+    local set = st.e6s
     local hh, mm = ctx.logic.clock_parts(ctx.now, ctx.twelve)
-    D.draw_cells(bb, m, hh, L.hx, L.hbase, D.BLACK)
-    D.draw_cells(bb, m, mm, L.mx, L.mbase, D.WHITE)
-    -- the stripes: bars of each part's background colour, so they only cut
-    -- the digits; the minutes' set is the hour's turned upside down
-    local off = (L.hbase - m.top) + (L.mbase + m.bottom)   -- y -> off - y flips
-    for i = 1, #L.stripes do
-        local sy, sh = L.hbase + L.stripes[i][1], L.stripes[i][2]
-        D.rect(bb, hr[1], sy, hr[3] - hr[1], sh, D.WHITE)
-        D.rect(bb, mr[1], off - sy - sh, mr[3] - mr[1], sh, D.BLACK)
+    if #hh < 2 then hh = "0" .. hh end            -- 12-hour: keep the row's shape
+    local digits = { hh:sub(1, 1), hh:sub(2, 2), nil, mm:sub(1, 1), mm:sub(2, 2) }
+    for i = 1, 5 do
+        local g = digits[i] and set.glyphs[digits[i]]
+        if g then
+            local w, h = g.bb:getWidth(), g.bb:getHeight()
+            bb:colorblitFrom(g.bb, floor(L.cx[i] - w / 2), L.base - g.t, 0, 0, w, h, D.BLACK)
+        end
     end
+    local sp = L.colon
+    for i = 1, #sp, 3 do D.rect(bb, sp[i], sp[i + 1], sp[i + 2], 1, D.BLACK) end
 
-    -- info: tall caps, sized to their corner
-    local u = L.u
+    -- date and AM/PM, small, in the colon's column
+    local pad = 18 * L.u
     if ctx.show_date then
-        local s = date_token(t)
-        local hgt = L.date_y1 - L.date_y0
-        local f = fit_face(ctx, "e6_date", E6_FONT, E6_FB, min(hgt * 0.9, 330 * u),
-            { "WED 30 SEP", "MON 28 MAY", "WED 28 MAR", "THU 30 NOV", s }, L.boxw, 0, ctx.font)
-        local c = cap_height(ctx, f)
-        tracked_b(bb, ctx, f, s, L.mx, floor(L.date_y0 + hgt / 2 + c / 2), "center", 0, D.WHITE)
+        local dsamples = {}
+        for _, d in ipairs(E6_DAYS) do dsamples[#dsamples + 1] = d end
+        for _, d in ipairs({ "28", "30", "08", "10" }) do dsamples[#dsamples + 1] = d end
+        column_lines(bb, ctx, L, "e6_day", dsamples,
+            { E6_DAYS[(t.wday + 5) % 7 + 1], tostring(t.day) }, L.mgy + pad, L.t1[1] - pad)
+        column_lines(bb, ctx, L, "e6_mon", E6_MONTHS,
+            { E6_MONTHS[t.month] }, L.t2[2] + pad, ctx.H - L.mgy - pad)
     end
     if ctx.twelve then
-        local s = t.hour < 12 and "AM" or "PM"
-        local hgt = L.ampm_y1 - L.ampm_y0
-        local f = fit_face(ctx, "e6_ampm", E6_FONT, E6_FB, min(hgt * 0.9, 330 * u),
-            { "AM", "PM" }, L.boxw, 0, ctx.font)
-        local c = cap_height(ctx, f)
-        tracked_b(bb, ctx, f, s, L.hx, floor(L.ampm_y0 + hgt / 2 + c / 2), "center", 0, D.BLACK)
+        column_lines(bb, ctx, L, "e6_ampm", { "AM", "PM" },
+            { t.hour < 12 and "AM" or "PM" }, L.t1[2] + pad, L.t2[1] - pad)
     end
 end
 

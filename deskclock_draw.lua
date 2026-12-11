@@ -129,6 +129,26 @@ local function fit_digits(name, fallback, cells, with_colon, w, h)
     return m
 end
 
+-- A glyph bitmap stretched (nearest neighbour) to nw x nh: a new buffer of the
+-- same type, to free with :free(). Built from one-pixel rows (and columns
+-- when the width changes) with blitFrom, which KOReader does in C, so it is
+-- far quicker than Blitbuffer:scale()'s per-pixel Lua loop.
+local function stretch_bb(src, nw, nh)
+    local sw, sh = src:getWidth(), src:getHeight()
+    nw, nh = max(1, floor(nw + 0.5)), max(1, floor(nh + 0.5))
+    local tall = Blitbuffer.new(sw, nh, src:getType())
+    for y = 0, nh - 1 do
+        tall:blitFrom(src, 0, y, 0, min(sh - 1, floor((y + 0.5) * sh / nh)), sw, 1)
+    end
+    if nw == sw then return tall end
+    local out = Blitbuffer.new(nw, nh, src:getType())
+    for x = 0, nw - 1 do
+        out:blitFrom(tall, x, 0, min(sw - 1, floor((x + 0.5) * sw / nw)), 0, 1, nh)
+    end
+    tall:free()
+    return out
+end
+
 -- Width of a string of digits (and ':') laid out in cells.
 local function cells_width(m, text)
     local w = 0
@@ -344,6 +364,7 @@ D.get_face = get_face
 D.own_glyph = own_glyph
 D.free_glyphs = free_glyphs
 D.fit_digits = fit_digits
+D.stretch_bb = stretch_bb
 D.cells_width = cells_width
 D.draw_cells = draw_cells
 D.baseline_for = baseline_for
