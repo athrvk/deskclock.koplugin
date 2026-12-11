@@ -22,7 +22,7 @@ It has 26 hand-tuned clock faces, a one-tap timer and a focus (pomodoro) timer, 
 - 🍅 **It helps you focus.** One tap starts a 25/5 focus timer, shown as a calm ring of ticks. Breaks turn the screen white on black, so you know you're on a break without reading anything.
 - 🌅 **It knows your sky.** The Daylight and Horizon faces can show your real sunrise and sunset (optional).
 - 🔌 **It can live on any stand, or on a charger.** Prop it up anywhere, or snap it onto a MagSafe or Qi charging stand and leave it there. An optional limit (the separate [Smart charge limit](https://github.com/athrvk/smartchargelimit.koplugin) plugin) keeps the battery between 40 % and 80 %, switching the charger off and on by itself. [See the setup](#make-it-a-permanent-desk-clock).
-- 💤 **It can be your lock screen.** Turn on *Show the clock instead of sleeping*, and when you put the Kindle down the clock takes over from KOReader's idle sleep. One tap and Exit, and you're back on your page. If you put the Kindle to sleep from there (power button or cover), waking it takes you straight back to your page too.
+- 💤 **It can be your lock screen.** Turn on *Show the clock instead of sleeping*, and when you put the Kindle down the clock takes over from KOReader's idle sleep. Press the power button and you're straight back on your page, just like waking it from sleep.
 - 🛟 **It's safe.** Exiting, a crash or a reboot always puts every setting back the way it was.
 
 ## All 26 faces

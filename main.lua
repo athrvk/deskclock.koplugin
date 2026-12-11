@@ -482,6 +482,13 @@ function Ctl:sleepUntil(target)
             if irq_before[k] and v > irq_before[k] then logger.info("deskclock: early wake irq", k, v - irq_before[k]) end
         end
         logger.info("deskclock: touch irqs after early wake", sleeper.touch_irqs())
+        -- The idle clock stands in for sleep: waking it (power button, cover)
+        -- goes straight back to where the user was, like waking from sleep.
+        if self.idle_started and not self:timerBusy() then
+            logger.info("deskclock: idle clock woken by hand, closing it")
+            UIManager:nextTick(function() self:guard(function() self:stop() end) end)
+            return
+        end
         self.touch_until = t_ret + self.s.touch_window
         -- Woken by hand: show the controls straight away.
         self.controls_until = t_ret + CONTROLS_SECS
@@ -576,6 +583,13 @@ function Ctl:chargeCheck()
     if sc and type(sc.check) == "function" then pcall(sc.check, "deskclock") end
 end
 
+-- A timer or Focus session runs (or shows "Done"): the user started it on
+-- purpose, so the idle clock stays open for it.
+function Ctl:timerBusy()
+    local t = self.timer
+    return t ~= nil and (logic.timer_running(t) or t.done_until ~= nil)
+end
+
 -- KOReader is entering its own (powerd) suspend: never call rtcwake now.
 function Ctl:onHostSuspend()
     if not self.active then return end
@@ -596,10 +610,7 @@ function Ctl:onHostResume()
     -- The idle clock stood in for sleep. After a real sleep (power button or
     -- cover), waking goes back to where the user was: close the clock. Next
     -- tick, so the Resume event finishes going round the windows first.
-    -- Not while a timer or Focus session runs (or shows "Done"): the user
-    -- started it on purpose and wants to keep seeing it.
-    local busy = logic.timer_running(self.timer) or self.timer.done_until ~= nil
-    if self.idle_started and not busy then
+    if self.idle_started and not self:timerBusy() then
         logger.info("deskclock: woke from a real sleep, closing the idle clock")
         UIManager:nextTick(function() self:guard(function() self:stop() end) end)
         return
@@ -794,7 +805,7 @@ function DeskClock:addToMainMenu(menu_items)
             },
             {
                 text = _("Show the clock instead of sleeping"),
-                help_text = _("When KOReader would go to sleep because it wasn't used, it starts the desk clock instead, so you always see the right time. Press the power button or tap, then Exit, to get back to where you were. Pressing the power button or closing the cover still puts the Kindle to sleep as usual; when it wakes up, the clock closes by itself and you're back where you were. Also works on a charger. Skipped while Keep-alive is on."),
+                help_text = _("When KOReader would go to sleep because it wasn't used, it starts the desk clock instead, so you always see the right time. Press the power button to get back to where you were, just like waking the Kindle from sleep. (In its first minute you can also tap to use its controls, e.g. to start a timer; it then stays open until you exit.) Also works on a charger. Skipped while Keep-alive is on."),
                 checked_func = function() return settings().idle_clock end,
                 callback = function()
                     local s = settings()
