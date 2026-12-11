@@ -593,6 +593,14 @@ end
 function Ctl:onHostResume()
     if not self.active then return end
     self.host_suspended = false
+    -- The idle clock stood in for sleep. After a real sleep (power button or
+    -- cover), waking goes back to where the user was: close the clock. Next
+    -- tick, so the Resume event finishes going round the windows first.
+    if self.idle_started then
+        logger.info("deskclock: woke from a real sleep, closing the idle clock")
+        UIManager:nextTick(function() self:guard(function() self:stop() end) end)
+        return
+    end
     if IS_KINDLE and self.paused_apps then sleeper.pause_apps(self.s.pause_list) end
     -- KOReader already queues a full refresh on resume: don't add a second one.
     self.last_draw = self:now()
@@ -776,7 +784,7 @@ function DeskClock:addToMainMenu(menu_items)
             },
             {
                 text = _("Show the clock instead of sleeping"),
-                help_text = _("When KOReader would go to sleep because it wasn't used, it starts the desk clock instead, so you always see the right time. Press the power button or tap, then Exit, to get back to where you were. Pressing the power button or closing the cover still puts the Kindle to sleep as usual. Also works on a charger. Skipped while Keep-alive is on."),
+                help_text = _("When KOReader would go to sleep because it wasn't used, it starts the desk clock instead, so you always see the right time. Press the power button or tap, then Exit, to get back to where you were. Pressing the power button or closing the cover still puts the Kindle to sleep as usual; when it wakes up, the clock closes by itself and you're back where you were. Also works on a charger. Skipped while Keep-alive is on."),
                 checked_func = function() return settings().idle_clock end,
                 callback = function()
                     local s = settings()
