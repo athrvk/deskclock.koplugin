@@ -737,6 +737,7 @@ function DeskClock:addToMainMenu(menu_items)
                     local f = ClockScreen.FACE_BY_ID[settings().face] or ClockScreen.FACES[1]
                     return _("Clock face") .. ": " .. f.name
                 end,
+                help_text = _("26 faces in four families. Each entry is shown in the face's own font. You can also switch faces on the clock itself with ‹ face ›."),
                 -- One submenu per family (Digits, Dials, Type, Ambient).
                 sub_item_table_func = function()
                     local items, by_family = {}, {}
@@ -775,6 +776,7 @@ function DeskClock:addToMainMenu(menu_items)
                     if f then f:close() else p = nil end
                     return _("Font") .. ": " .. (p and p:match("([^/]+)$") or _("face default"))
                 end,
+                help_text = _("Each face comes with its own font. Pick another font here to use it on every face instead (each entry is shown in its own font)."),
                 sub_item_table_func = function()
                     local items = { {
                         text = _("Face default"),
@@ -803,9 +805,11 @@ function DeskClock:addToMainMenu(menu_items)
                     return items
                 end,
             },
+            toggle_item(_("Show the date"), "show_date",
+                _("Show the day and date with the time. (On the 12-hour clock, AM or PM is always shown.)")),
             {
                 text = _("Show the clock instead of sleeping"),
-                help_text = _("When KOReader would go to sleep because it wasn't used, it starts the desk clock instead, so you always see the right time. Press the power button to get back to where you were, just like waking the Kindle from sleep. (In its first minute you can also tap to use its controls, e.g. to start a timer; it then stays open until you exit.) Also works on a charger. Skipped while Keep-alive is on."),
+                help_text = _("When KOReader would go to sleep because you stopped using it, the desk clock appears instead, like a lock screen that always shows the right time.\n\nPress the power button to go straight back to where you were. In the clock's first minute you can also tap it, e.g. to start a timer; it then stays open until you exit.\n\nThe power button and the cover still put the Kindle to sleep as usual. Skipped while Keep-alive is on."),
                 checked_func = function() return settings().idle_clock end,
                 callback = function()
                     local s = settings()
@@ -814,109 +818,131 @@ function DeskClock:addToMainMenu(menu_items)
                     Idle.last = os.time()
                     self:scheduleIdle()
                 end,
-            },
-            toggle_item(_("Show the date"), "show_date"),
-            toggle_item(_("Battery log"), "battery_log",
-                _("While the clock runs, every 10 minutes add a line with the battery level and how often the clock slept and woke to /mnt/us/deskclock-battery.csv. Rows older than 30 days are removed when the clock starts.")),
-            {
-                text = _("Clear battery log"),
-                enabled_func = function() return lfs.attributes(BATTERY_LOG, "mode") == "file" end,
-                keep_menu_open = true,
-                callback = function(touchmenu_instance)
-                    local ConfirmBox = require("ui/widget/confirmbox")
-                    UIManager:show(ConfirmBox:new{
-                        text = _("Delete the battery log?\n\n/mnt/us/deskclock-battery.csv\n\nThis can't be undone."),
-                        ok_text = _("Delete"),
-                        ok_callback = function()
-                            os.remove(BATTERY_LOG)
-                            if touchmenu_instance then touchmenu_instance:updateItems() end
-                        end,
-                    })
-                end,
-            },
-            {
-                -- The limit itself is in the Smart charge limit plugin.
-                text_func = function()
-                    local sc = smartcharge()
-                    if not sc then return _("Install the Smart charge limit plugin") end
-                    local st = type(sc.status) == "function" and sc.status()
-                    if type(st) ~= "table" then return _("Charge limit: unknown (Smart charge limit)") end
-                    if not st.enabled then return _("Charge limit: off (Smart charge limit)") end
-                    return T(_("Charge limit: %1 % / %2 % (Smart charge limit)"), st.stop, st.resume)
-                end,
-                keep_menu_open = true,
-                callback = function()
-                    local InfoMessage = require("ui/widget/infomessage")
-                    local text
-                    if smartcharge() then
-                        text = _("The charge limit is set in the Smart charge limit plugin: Settings › Device › Smart charge limit. It also works while the clock runs and deep-sleeps.")
-                    else
-                        text = _("The charge limit (pause charging at 80 %, switch back on at 40 %, on USB and Qi) is now a separate plugin, so it also works while you read.\n\nInstall smartchargelimit.koplugin from github.com/athrvk/smartchargelimit.koplugin, then turn it on in Settings › Device › Smart charge limit. Your old setting is taken over.")
-                    end
-                    UIManager:show(InfoMessage:new{ text = text })
-                end,
-            },
-            {
-                text = _("Find my location automatically"),
-                help_text = _("For real sunrise and sunset times on the Daylight and Horizon faces. Once a week, when the clock starts while Wi-Fi is connected, it asks ipinfo.io for the approximate location (city level) of your internet address. This sends your public IP address to ipinfo.io. When off, those faces show an estimate marked ~, and the saved location is forgotten."),
-                checked_func = function() return settings().auto_location end,
-                callback = function()
-                    local s = settings()
-                    s.auto_location = not s.auto_location
-                    if not s.auto_location then s.location, s.location_tried = nil, nil end
-                    save_settings(s)
-                end,
-            },
-            {
-                text_func = function()
-                    local l = settings().location
-                    if type(l) == "table" and type(l.lat) == "number" and type(l.lon) == "number" then
-                        return T(_("Location: %1 (look up again)"), l.city or ("%.2f, %.2f"):format(l.lat, l.lon))
-                    end
-                    return _("Location: not set (look up now)")
-                end,
-                enabled_func = function() return settings().auto_location end,
-                keep_menu_open = true,
-                callback = function(touchmenu_instance)
-                    local InfoMessage = require("ui/widget/infomessage")
-                    if not Location.online() then
-                        UIManager:show(InfoMessage:new{ text = _("Connect to Wi-Fi first.") })
-                        return
-                    end
-                    local loc, why = Location.lookup()
-                    local s = settings()
-                    local msg
-                    if loc then
-                        loc.at = os.time()
-                        s.location, s.location_tried = loc, loc.at
-                        save_settings(s)
-                        msg = T(_("Found: %1 (%2, %3)"), loc.city or "?", ("%.2f"):format(loc.lat), ("%.2f"):format(loc.lon))
-                    else
-                        s.location_tried = os.time()
-                        save_settings(s)
-                        msg = T(_("Couldn't look it up: %1"), why or "?")
-                    end
-                    UIManager:show(InfoMessage:new{ text = msg })
-                    if touchmenu_instance then touchmenu_instance:updateItems() end
-                end,
-            },
-            {
-                text = _("About face fonts"),
-                keep_menu_open = true,
-                callback = function()
-                    UIManager:show(require("ui/widget/infomessage"):new{
-                        text = _("Each face has its own open-licence font. Put the .ttf files in deskclock.koplugin/fonts/. Until then the faces use KOReader's built-in fonts. \"Font\" above overrides the face's font."),
-                    })
-                end,
                 separator = true,
             },
-            toggle_item(_("Deep sleep between updates"), "deep_sleep",
-                _("Sleep between minute updates and wake on a timer. Uses far less battery. Press the power button to use touch.")),
-            toggle_item(_("Turn Wi-Fi off while running"), "wifi_off"),
-            toggle_item(_("Turn frontlight off while running"), "frontlight_off"),
-            toggle_item(_("Update every 10 min at night (1-6 am)"), "thin_night"),
-            toggle_item(_("Pause background apps (experimental)"), "pause_apps",
-                _("Pauses Amazon's background apps while the clock runs and resumes them on exit. Measured on a Paperwhite 5: no battery gain, so leave it off.")),
+            {
+                text_func = function()
+                    local s = settings()
+                    local l = s.location
+                    if s.auto_location and type(l) == "table" and l.city then
+                        return T(_("Sunrise and sunset: %1"), l.city)
+                    end
+                    return s.auto_location and _("Sunrise and sunset: location not found yet")
+                        or _("Sunrise and sunset: estimated")
+                end,
+                help_text = _("The Daylight and Horizon faces show the sun. With your location they use real sunrise and sunset times; without it, an estimate marked ~."),
+                sub_item_table = {
+                    {
+                        text = _("Find my location automatically"),
+                        help_text = _("Once a week, when the clock starts while Wi-Fi is connected, it asks ipinfo.io for the approximate location (city level) of your internet address. This sends your public IP address to ipinfo.io.\n\nWhen off, the faces show an estimate marked ~, and the saved location is forgotten."),
+                        checked_func = function() return settings().auto_location end,
+                        callback = function()
+                            local s = settings()
+                            s.auto_location = not s.auto_location
+                            if not s.auto_location then s.location, s.location_tried = nil, nil end
+                            save_settings(s)
+                        end,
+                    },
+                    {
+                        text_func = function()
+                            local l = settings().location
+                            if type(l) == "table" and type(l.lat) == "number" and type(l.lon) == "number" then
+                                return T(_("Location: %1 (look up again)"), l.city or ("%.2f, %.2f"):format(l.lat, l.lon))
+                            end
+                            return _("Location: not set (look up now)")
+                        end,
+                        help_text = _("Look up the location now (needs Wi-Fi)."),
+                        enabled_func = function() return settings().auto_location end,
+                        keep_menu_open = true,
+                        callback = function(touchmenu_instance)
+                            local InfoMessage = require("ui/widget/infomessage")
+                            if not Location.online() then
+                                UIManager:show(InfoMessage:new{ text = _("Connect to Wi-Fi first.") })
+                                return
+                            end
+                            local loc, why = Location.lookup()
+                            local s = settings()
+                            local msg
+                            if loc then
+                                loc.at = os.time()
+                                s.location, s.location_tried = loc, loc.at
+                                save_settings(s)
+                                msg = T(_("Found: %1 (%2, %3)"), loc.city or "?", ("%.2f"):format(loc.lat), ("%.2f"):format(loc.lon))
+                            else
+                                s.location_tried = os.time()
+                                save_settings(s)
+                                msg = T(_("Couldn't look it up: %1"), why or "?")
+                            end
+                            UIManager:show(InfoMessage:new{ text = msg })
+                            if touchmenu_instance then touchmenu_instance:updateItems() end
+                        end,
+                    },
+                },
+            },
+            {
+                text = _("Battery and power"),
+                help_text = _("How the clock saves battery while it runs. The defaults are the measured best; you rarely need to change them."),
+                sub_item_table = {
+                    toggle_item(_("Deep sleep between minutes"), "deep_sleep",
+                        _("Between minute updates the Kindle deep-sleeps and wakes itself on a timer. This is what makes the clock last weeks on one charge.\n\nWhile it sleeps, touch doesn't work: press the power button first. When off, the clock stays awake: touch always works, but it uses much more battery.")),
+                    toggle_item(_("Turn Wi-Fi off while running"), "wifi_off",
+                        _("Wi-Fi is switched off while the clock runs and back on when you exit. Saves battery; leave it on unless something needs Wi-Fi meanwhile.")),
+                    toggle_item(_("Turn the frontlight off while running"), "frontlight_off",
+                        _("The frontlight is switched off while the clock runs and restored when you exit. The light uses a lot of battery.")),
+                    toggle_item(_("Update every 10 minutes at night"), "thin_night",
+                        _("Between 1 and 6 am, redraw only every 10 minutes instead of every minute, to save a little battery while you sleep.")),
+                    {
+                        -- The limit itself is in the Smart charge limit plugin.
+                        text_func = function()
+                            local sc = smartcharge()
+                            if not sc then return _("Charge limit: install Smart charge limit") end
+                            local st = type(sc.status) == "function" and sc.status()
+                            if type(st) ~= "table" then return _("Charge limit: unknown") end
+                            if not st.enabled then return _("Charge limit: off") end
+                            return T(_("Charge limit: %1 % / %2 %"), st.stop, st.resume)
+                        end,
+                        keep_menu_open = true,
+                        callback = function()
+                            local InfoMessage = require("ui/widget/infomessage")
+                            local text
+                            if smartcharge() then
+                                text = _("The charge limit is set in the Smart charge limit plugin: Settings › Device › Smart charge limit. It keeps working while the clock runs and deep-sleeps.")
+                            else
+                                text = _("To protect the battery on a charger (pause charging at 80 %, switch back on at 40 %, on USB and Qi), install the Smart charge limit plugin from github.com/athrvk/smartchargelimit.koplugin, then turn it on in Settings › Device › Smart charge limit.")
+                            end
+                            UIManager:show(InfoMessage:new{ text = text })
+                        end,
+                    },
+                    toggle_item(_("Pause background apps (experimental)"), "pause_apps",
+                        _("Pauses Amazon's background apps while the clock runs and resumes them on exit. Measured on a Paperwhite 5: no battery gain, so leave it off.")),
+                },
+            },
+            {
+                text_func = function()
+                    return settings().battery_log and _("Battery log: on") or _("Battery log: off")
+                end,
+                help_text = _("A record of the battery level while the clock runs, for checking how long a charge lasts."),
+                sub_item_table = {
+                    toggle_item(_("Keep a battery log"), "battery_log",
+                        _("While the clock runs, every 10 minutes add a line with the battery level and how often the clock slept and woke to /mnt/us/deskclock-battery.csv. Rows older than 30 days are removed when the clock starts.")),
+                    {
+                        text = _("Clear battery log"),
+                        enabled_func = function() return lfs.attributes(BATTERY_LOG, "mode") == "file" end,
+                        keep_menu_open = true,
+                        callback = function(touchmenu_instance)
+                            local ConfirmBox = require("ui/widget/confirmbox")
+                            UIManager:show(ConfirmBox:new{
+                                text = _("Delete the battery log?\n\n/mnt/us/deskclock-battery.csv\n\nThis can't be undone."),
+                                ok_text = _("Delete"),
+                                ok_callback = function()
+                                    os.remove(BATTERY_LOG)
+                                    if touchmenu_instance then touchmenu_instance:updateItems() end
+                                end,
+                            })
+                        end,
+                    },
+                },
+            },
         },
     }
 end

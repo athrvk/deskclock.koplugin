@@ -149,7 +149,7 @@ You can also set the following in the **Desk clock** menu:
 - **"Three weeks" is an estimate:** a full battery of about 1700 mAh divided by about 3 mA. The frontlight (off in these runs; it's left as it is by default), the face and Wi-Fi all change the result.
 - **Pause background apps** (experimental) made no difference in these runs, so it stays off by default.
 
-**Measure your own:** turn on **Battery log** (off by default). While the clock runs, it writes a CSV row to `/mnt/us/deskclock-battery.csv` every 10 minutes. Rows older than 30 days are removed when the clock starts, and **Clear battery log** in the menu deletes the file. The columns are:
+**Measure your own:** turn on **Battery log › Keep a battery log** (off by default). While the clock runs, it writes a CSV row to `/mnt/us/deskclock-battery.csv` every 10 minutes. Rows older than 30 days are removed when the clock starts, and **Clear battery log** in the menu deletes the file. The columns are:
 - battery %, charge, current, voltage and temperature;
 - the PMIC coulomb counter;
 - wakes, early wakes and failed suspends;
@@ -188,7 +188,7 @@ While the clock runs, it asks Smart charge limit to check at every wake (KOReade
 <details>
 <summary><b>Real sunrise and sunset (privacy note)</b></summary>
 
-With **Find my location automatically** on, the Daylight and Horizon faces use your location's real sunrise and sunset. They're calculated with the standard NOAA formula, which is accurate to within a minute or two.
+With **Sunrise and sunset › Find my location automatically** on, the Daylight and Horizon faces use your location's real sunrise and sunset. They're calculated with the standard NOAA formula, which is accurate to within a minute or two.
 
 - The location comes from your internet address. It is looked up at most once a week, when the clock starts on Wi-Fi.
 - **This sends your public IP address to [ipinfo.io](https://ipinfo.io).**
@@ -204,7 +204,7 @@ With **Find my location automatically** on, the Daylight and Horizon faces use y
 | Other Kindles | Should work, but untested. Deep sleep needs `rtcwake` and `/dev/rtc0`. The battery readout and log use the `bd71827_bat` gauge, so they may be blank on other models. |
 | Kobo, PocketBook, Android, desktop | The clock, faces and timers work. Deep sleep and Wi-Fi control are turned off (Kindle only). |
 
-> **Note:** deep sleep goes around the Kindle's power manager, `powerd`. It worked reliably in testing, but treat it as experimental. If anything misbehaves, turn off *Deep sleep between updates* in the menu. A reboot, or holding power for about 40 s, always recovers the device.
+> **Note:** deep sleep goes around the Kindle's power manager, `powerd`. It worked reliably in testing, but treat it as experimental. If anything misbehaves, turn off *Battery and power › Deep sleep between minutes* in the menu. A reboot, or holding power for about 40 s, always recovers the device.
 
 **Tried it on another device?** Please [open an issue](https://github.com/athrvk/deskclock.koplugin/issues) and say how it went; it helps everyone. If you enjoy the clock, a ⭐ on the repo is much appreciated.
 
