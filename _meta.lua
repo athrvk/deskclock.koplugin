@@ -1,7 +1,7 @@
 local _ = require("gettext")
 return {
     name = "deskclock",
-    version = "1.7.0",
+    version = "1.8.0",
     fullname = _("Desk clock"),
-    description = _([[A big desk clock with 29 faces and a one-tap timer. Between minute updates the Kindle deep-sleeps and wakes itself, to save battery. Press the power button to use touch.]]),
+    description = _([[A big desk clock with 24 faces and a one-tap timer. Between minute updates the Kindle deep-sleeps and wakes itself, to save battery. Press the power button to use touch.]]),
 }

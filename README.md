@@ -2,30 +2,30 @@
 
 **Turn your Kindle into a beautiful e-ink desk clock that runs for weeks on a charge.**
 
-It has 29 hand-tuned clock faces, a one-tap timer and a focus (pomodoro) timer, all on a paper-like screen that doesn't glow. Between minute updates the Kindle deep-sleeps, drawing only about **2–3 mA**. In our tests that works out to roughly **three weeks on one charge** with the frontlight off. On a charger it can run indefinitely, with an optional charge limit ([Smart charge limit](https://github.com/athrvk/smartchargelimit.koplugin) plugin) to protect the battery.
+It has 24 hand-tuned clock faces, a one-tap timer and a focus (pomodoro) timer, all on a paper-like screen that doesn't glow. Between minute updates the Kindle deep-sleeps, drawing only about **2–3 mA**. In our tests that works out to roughly **three weeks on one charge** with the frontlight off. On a charger it can run indefinitely, with an optional charge limit ([Smart charge limit](https://github.com/athrvk/smartchargelimit.koplugin) plugin) to protect the battery.
 
 ![The six Digits faces](docs/faces-preview.png)
 
 <p align="center">
   <a href="https://github.com/athrvk/deskclock.koplugin/releases/latest"><b>⬇ Download the latest release</b></a>
   &nbsp;·&nbsp; <a href="#install">Install in a minute</a>
-  &nbsp;·&nbsp; <a href="#all-29-faces">See all 29 faces</a>
+  &nbsp;·&nbsp; <a href="#all-24-faces">See all 24 faces</a>
 </p>
 
 ## Why you'll like it
 
-- 🕰 **It looks like a real object on your desk.** E-ink has no backlight and no flicker. The faces range from station clocks and word clocks to a newspaper front page and a tear-off calendar.
+- 🕰 **It looks like a real object on your desk.** E-ink has no backlight and no flicker. The faces range from word clocks and a chalkboard to a newspaper front page and a funhouse-mirror dial.
 - 🔋 **It barely touches the battery.**
   - The Kindle sleeps between minutes and wakes itself on a hardware alarm.
   - Wi-Fi goes off while the clock runs.
   - At night, it can update every 10 minutes instead.
 - 🍅 **It helps you focus.** One tap starts a 25/5 focus timer, shown as a calm ring of ticks. Breaks turn the screen white on black, so you know you're on a break without reading anything.
-- 🌅 **It knows your sky.** The Daylight and Horizon faces can show your real sunrise and sunset (optional).
+- 🌅 **It knows your sky.** The Horizon face can show your real sunrise and sunset (optional).
 - 🔌 **It can live on any stand, or on a charger.** Prop it up anywhere, or snap it onto a MagSafe or Qi charging stand and leave it there. An optional limit (the separate [Smart charge limit](https://github.com/athrvk/smartchargelimit.koplugin) plugin) keeps the battery between 40 % and 80 %, switching the charger off and on by itself. [See the setup](#make-it-a-permanent-desk-clock).
 - 💤 **It can be your lock screen.** Turn on *Show the clock instead of sleeping*, and when you put the Kindle down the clock takes over from KOReader's idle sleep. Press the power button and you're straight back on your page, just like waking it from sleep.
 - 🛟 **It's safe.** Exiting, a crash or a reboot always puts every setting back the way it was.
 
-## All 29 faces
+## All 24 faces
 
 Switch faces with `‹ face ›` on screen, or pick one from the menu. Every face fills the screen and is drawn crisp for e-ink.
 
@@ -52,7 +52,7 @@ Switch faces with `‹ face ›` on screen, or pick one from the menu. Every fac
 | Dials | Type | Ambient |
 |---|---|---|
 | ![Dials faces](docs/faces-dials.png) | ![Type faces](docs/faces-type.png) | ![Ambient faces](docs/faces-ambient.png) |
-| **Quiet:** a hairline dial with an italic hour<br>**Platform:** a station clock<br>**Sixty:** a ring of 60 ticks<br>**Daylight:** a 24-hour dial with today's daylight<br>**Orbit:** minute and hour orbits<br>**Funhouse:** a full-screen dial with stretchy hands | **Letter grid:** a word clock in a letter grid<br>**Fuzzy time:** *"nearly ten past ten"*<br>**Poster:** giant minutes<br>**Desk Gazette:** a newspaper front page for each hour<br>**Typewriter:** a desk log of the last minutes<br>**Lanky:** stretched digits edge to edge, with an oval colon | **Day Grid:** the day as 10-minute cells<br>**Flip Deck:** flip-clock cards<br>**Tear-off:** a desk calendar page<br>**Horizon:** the sun over a horizon, light by day and dark by night<br>**Tally Wall:** tally marks for the minutes<br>**Chalkboard:** hatched chalk digits, with the month up the side |
+| **Quiet:** a hairline dial with an italic hour<br>**Sixty:** a ring of 60 ticks<br>**Funhouse:** a full-screen dial of bent numerals, with the current hour in black | **Letter grid:** a word clock in a letter grid<br>**Fuzzy time:** *"nearly ten past ten"*<br>**Poster:** giant minutes<br>**Desk Gazette:** a newspaper front page for each hour<br>**Typewriter:** a desk log of the last minutes<br>**Lanky:** stretched digits edge to edge, with an oval colon | **Day Grid:** the day as 10-minute cells<br>**Horizon:** the sun over a horizon, light by day and dark by night<br>**Tally Wall:** tally marks for the minutes<br>**Chalkboard:** hatched chalk digits, with the month up the side |
 
 Want your own look? Any font from KOReader's font list can replace a face's font. The menus show each face and font in its own typeface. You can also add a small date line.
 
@@ -131,7 +131,7 @@ You can also set the following in the **Desk clock** menu:
 - finding your location (for real sunrise and sunset);
 - pausing background apps (experimental).
 
-12- or 24-hour time follows KOReader's own setting (*Settings › Time and date › 12-hour clock*). Every face follows it: in 12-hour mode the faces show AM or PM, and in 24-hour mode the word faces say the hour the 24-hour way (*"fifteen oh seven"*, *"quarter to midnight"*). The Letter grid stays 12-hour, with *in the afternoon* lit up. The analogue dials (Quiet, Platform) have no AM/PM.
+12- or 24-hour time follows KOReader's own setting (*Settings › Time and date › 12-hour clock*). Every face follows it: in 12-hour mode the faces show AM or PM, and in 24-hour mode the word faces say the hour the 24-hour way (*"fifteen oh seven"*, *"quarter to midnight"*). The Letter grid stays 12-hour, with *in the afternoon* lit up. The Quiet dial has no AM/PM.
 
 ## Battery: measured, not guessed
 
@@ -188,7 +188,7 @@ While the clock runs, it asks Smart charge limit to check at every wake (KOReade
 <details>
 <summary><b>Real sunrise and sunset (privacy note)</b></summary>
 
-With **Sunrise and sunset › Find my location automatically** on, the Daylight and Horizon faces use your location's real sunrise and sunset. They're calculated with the standard NOAA formula, which is accurate to within a minute or two.
+With **Sunrise and sunset › Find my location automatically** on, the Horizon face uses your location's real sunrise and sunset. They're calculated with the standard NOAA formula, which is accurate to within a minute or two.
 
 - The location comes from your internet address. It is looked up at most once a week, when the clock starts on Wi-Fi.
 - **This sends your public IP address to [ipinfo.io](https://ipinfo.io).**

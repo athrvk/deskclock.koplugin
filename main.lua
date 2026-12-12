@@ -737,7 +737,7 @@ function DeskClock:addToMainMenu(menu_items)
                     local f = ClockScreen.FACE_BY_ID[settings().face] or ClockScreen.FACES[1]
                     return _("Clock face") .. ": " .. f.name
                 end,
-                help_text = _("29 faces in four families. Each entry is shown in the face's own font. You can also switch faces on the clock itself with ‹ face ›."),
+                help_text = _("24 faces in four families. Each entry is shown in the face's own font. You can also switch faces on the clock itself with ‹ face ›."),
                 -- One submenu per family (Digits, Dials, Type, Ambient).
                 sub_item_table_func = function()
                     local items, by_family = {}, {}
@@ -830,7 +830,7 @@ function DeskClock:addToMainMenu(menu_items)
                     return s.auto_location and _("Sunrise and sunset: location not found yet")
                         or _("Sunrise and sunset: estimated")
                 end,
-                help_text = _("The Daylight and Horizon faces show the sun. With your location they use real sunrise and sunset times; without it, an estimate marked ~."),
+                help_text = _("The Horizon face shows the sun. With your location it uses real sunrise and sunset times; without it, an estimate marked ~."),
                 sub_item_table = {
                     {
                         text = _("Find my location automatically"),

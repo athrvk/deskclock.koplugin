@@ -2,8 +2,6 @@
 Desk clock faces, family F: "Ambient". Time read through shapes and patterns.
 
   f1_daygrid  Day Grid   144 ten-minute cells; the current one fills as it passes
-  f2_flip     Flip Deck  two flip cards with a split line and a thinning deck
-  f3_tearoff  Tear-off   an hour per page; the corner curls as the minutes pass
   f4_horizon  Horizon    the sun crosses the sky by day, the moon by night
   f5_tally    Tally Wall a scratched bar per finished hour, 60 minute dots
   f6_chalk    Chalkboard hatched chalk numerals, the month up the side
@@ -25,10 +23,7 @@ math.randomseed(os.time() + floor((os.clock() * 1e6) % 1e6))
 -- Font lists: the first one present in fonts/ wins, then the KOReader fallback.
 local INTER_M = { "Inter-Medium.ttf" }
 local INTER_B = { "Inter-Black.ttf" }
-local BEBAS = { "BebasNeue-Regular.ttf", "Inter-Black.ttf" }
-local ZILLA = { "ZillaSlab-Bold.ttf", "Fraunces-SemiBold.ttf" }
-local FRAUNCES = { "Fraunces-SemiBold.ttf" }
-local COURIER = { "CourierPrime-Bold.ttf", "ZillaSlab-Bold.ttf" }
+local COURIER = { "CourierPrime-Bold.ttf" }
 local SANS, SANS_B, SERIF_B = "NotoSans-Regular.ttf", "NotoSans-Bold.ttf", "NotoSerif-Bold.ttf"
 
 -- Deterministic 0..1 value from a non-negative integer (Park-Miller steps;
@@ -109,17 +104,6 @@ end
 local function label(ctx, bb, text, x, baseline, align, color)
     local _, _, s = scale(ctx)
     return spaced(ctx.D, bb, label_face(ctx), text, x, baseline, align, color, floor(4 * s))
-end
-
--- Width of a LABEL without drawing it.
-local function label_width(ctx, text)
-    local _, _, s = scale(ctx)
-    local f, n, total = label_face(ctx), 0, 0
-    for ch in text:gmatch("[%z\1-\127\194-\244][\128-\191]*") do
-        total = total + ctx.D.text_size(f, ch)
-        n = n + 1
-    end
-    return total + floor(4 * s) * max(0, n - 1)
 end
 
 -- Cap height of the LABEL face (Inter caps are 0.727 em; the em is 44/1.21).
@@ -221,25 +205,6 @@ local function capsule(D, bb, x0, y0, x1, y1, w, c)
     span_flush(D, bb)
 end
 
--- Rounded rectangle: two rects plus four corner discs.
-local function rrect(D, bb, x, y, w, h, r, c)
-    D.rect(bb, x + r, y, w - 2 * r, h, c)
-    D.rect(bb, x, y + r, w, h - 2 * r, c)
-    disc(D, bb, x + r, y + r, r, c)
-    disc(D, bb, x + w - r - 1, y + r, r, c)
-    disc(D, bb, x + r, y + h - r - 1, r, c)
-    disc(D, bb, x + w - r - 1, y + h - r - 1, r, c)
-end
-
--- Only the part of a rounded rectangle from row `cut` down (cut > y + r):
--- for deck leaves, whose upper part is always hidden by the card above.
-local function rrect_bottom(D, bb, x, y, w, h, r, c, cut)
-    D.rect(bb, x, cut, w, y + h - r - cut, c)
-    D.rect(bb, x + r, y + h - r, w - 2 * r, r, c)
-    disc(D, bb, x + r, y + h - r - 1, r, c)
-    disc(D, bb, x + w - r - 1, y + h - r - 1, r, c)
-end
-
 -- ---------------------------------------------------------------- F1 Day Grid
 -- One row = 2 hours (12 cells of 10 minutes). A wider gutter every 3 rows
 -- splits the day into quarters. Sleep hours (fixed 22:00-06:00) are grey.
@@ -280,134 +245,6 @@ local function paint_daygrid(bb, ctx)
     local w = clock_line(D, bb, m, hh, mm, gx, base, BLACK)
     if ctx.twelve then ampm_sup(ctx, bb, t, gx + w + 24 * s, base - m.top, BLACK) end
     if ctx.show_date then label(ctx, bb, upper_date(ctx), GR, base, "right", BLACK) end
-end
-
--- ---------------------------------------------------------------- F2 Flip Deck
--- Two cards stepping right like a hand-stacked pile. Under each card a deck of
--- spare leaves thins out: the hour deck by one leaf every 6 hours, the minute
--- deck every 20 minutes.
-
-local function flip_card(D, bb, ctx, m, x, y, w, h, r, text, leaves)
-    local _, sy, s = scale(ctx)
-    local BLACK, WHITE, GREY = D.BLACK, D.WHITE, D.grey(0.47)
-    local step, edge = floor(16 * sy), max(4, floor(6 * s))
-    -- flat shadow under the last leaf, falling right
-    rrect(D, bb, x + floor(20 * s), y + leaves * step + floor(22 * sy), w, h, r, GREY)
-    -- spare leaves: black-edged white copies; only their bottom strips show
-    for k = leaves, 1, -1 do
-        local ly = y + k * step
-        local cut = ly + h - r - step          -- rows above are covered by the card above
-        rrect_bottom(D, bb, x, ly, w, h, r, BLACK, cut)
-        rrect_bottom(D, bb, x + edge, ly + edge, w - 2 * edge, h - 2 * edge, r - edge, WHITE, cut)
-    end
-    rrect(D, bb, x, y, w, h, r, BLACK)
-    D.draw_cells(bb, m, text, x + w / 2, D.baseline_for(m, y + h / 2), WHITE)
-    -- the split, then the hinge pins on both sides
-    local sh = max(6, floor(12 * sy))
-    D.rect(bb, x, y + floor(h / 2 - sh / 2), w, sh, WHITE)
-    local pw, ph = floor(24 * s), floor(72 * sy)
-    D.rect(bb, x - floor(16 * s), y + floor(h / 2 - ph / 2), pw, ph, GREY)
-    D.rect(bb, x + w - floor(8 * s), y + floor(h / 2 - ph / 2), pw, ph, GREY)
-end
-
-local function paint_flip(bb, ctx)
-    local D, t = ctx.D, ctx.t
-    local sx, sy, s = scale(ctx)
-    local w, h, r = floor(980 * sx), floor(540 * sy), floor(44 * s)
-    local m = digits(ctx, "flip", BEBAS, SANS_B, 2, false, 0.80 * w, 0.78 * h, ctx.font)
-    local hh, mm = ctx.logic.clock_parts(ctx.now, ctx.twelve)
-    -- one column, optically centred (the -10 balances the right-falling shadow);
-    -- without a date line the pair drops a little to stay centred
-    local x = floor((ctx.W - w) / 2 - 10 * s)
-    local dy = ctx.show_date and 0 or floor(48 * sy)
-    local hy, my = floor(112 * sy) + dy, floor(816 * sy) + dy
-    flip_card(D, bb, ctx, m, x, hy, w, h, r, hh, math.ceil((24 - t.hour) / 6))
-    flip_card(D, bb, ctx, m, x, my, w, h, r, mm, math.ceil((60 - t.min) / 20))
-    if ctx.twelve then           -- fixed corner spot: never moves with the hour
-        label(ctx, bb, ampm(t), x + w - floor(40 * s), hy + floor(40 * s) + label_cap(ctx), "right", D.WHITE)
-    end
-    if ctx.show_date then
-        label(ctx, bb, upper_date(ctx), floor(ctx.W / 2), floor(1552 * sy), "center", D.BLACK)
-    end
-end
-
--- ---------------------------------------------------------------- F3 Tear-off
--- The hour is the big "date" number of a tear-off calendar page. The bottom
--- right corner curls a little more each minute, waiting to be torn on the hour.
--- The page always shows its weekday and date: they are part of the design.
--- Digits use Fraunces (lining figures): Zilla Slab's default figures are
--- old-style, which looks uneven as one big number. Zilla is used for the
--- weekday header.
-
-local function paint_tearoff(bb, ctx)
-    local D, t = ctx.D, ctx.t
-    local sx, sy, s = scale(ctx)
-    local BLACK, WHITE, LIGHT = D.BLACK, D.WHITE, D.grey(0.33)
-    local X0, Y0, X1, Y1 = floor(84 * sx), floor(200 * sy), floor(1152 * sx), floor(1568 * sy)
-    local bd = max(4, floor(10 * s))
-    local cx = floor((X0 + X1) / 2)
-    -- binding rings first: the page hides their lower half
-    local ro, ri = 63 * s, 45 * s
-    for _, x in ipairs({ 350, 886 }) do D.ring(bb, floor(x * sx), Y0, ro, ri, LIGHT) end
-    -- page: black outline, black header band
-    D.rect(bb, X0, Y0, X1 - X0, Y1 - Y0, BLACK)
-    D.rect(bb, X0 + bd, Y0 + bd, X1 - X0 - 2 * bd, Y1 - Y0 - 2 * bd, WHITE)
-    D.rect(bb, X0, Y0, X1 - X0, floor(270 * sy), BLACK)
-    -- punched holes, with the bottom of each ring showing through
-    local hy, hr = floor(250 * sy), 20 * s
-    for _, x in ipairs({ 350, 886 }) do
-        local rx = floor(x * sx)
-        disc(D, bb, rx, hy, hr, WHITE)
-        for dy = -floor(hr), floor(hr) do
-            local y = hy + dy
-            if y >= Y0 + ri and y <= Y0 + ro then
-                local hw = sqrt(max(0, hr * hr - dy * dy))
-                D.rect(bb, rx - hw, y, 2 * hw + 1, 1, LIGHT)
-            end
-        end
-    end
-    -- header: weekday, then the date
-    local fw = face(ctx, ZILLA, SERIF_B, 96 * s)
-    spaced(D, bb, fw, os.date("%A", ctx.now):upper(), cx, floor(376 * sy), "center", WHITE, floor(8 * s))
-    local fd = face(ctx, INTER_M, SANS, 44 * s)
-    local date = tostring(t.day) .. " " .. os.date("%B", ctx.now):upper() .. " " .. tostring(t.year)
-    spaced(D, bb, fd, date, cx, floor(440 * sy), "center", LIGHT, floor(6 * s))
-    -- perforation
-    local pr = max(4, 7 * s)
-    local px = X0 + floor(30 * sx)
-    while px < X1 - 10 * sx do
-        disc(D, bb, px, floor(506 * sy), pr, LIGHT)
-        px = px + floor(40 * sx)
-    end
-    -- the hour, big
-    local hh, mm = ctx.logic.clock_parts(ctx.now, ctx.twelve)
-    local mh = digits(ctx, "tear_h", FRAUNCES, SERIF_B, 2, false, 760 * sx, 540 * sy, ctx.font)
-    local hb = D.baseline_for(mh, 873 * sy)            -- centred between perforation and rule
-    D.draw_cells(bb, mh, hh, cx, hb, BLACK)
-    if ctx.twelve then
-        local ax = cx + D.cells_width(mh, hh) / 2 + 24 * s
-        ax = min(ax, X1 - bd - 28 * s - label_width(ctx, ampm(t)))
-        ampm_sup(ctx, bb, t, ax, hb - mh.top, BLACK)
-    end
-    D.rect(bb, floor(200 * sx), floor(1240 * sy), floor(836 * sx), max(4, floor(10 * s)), BLACK)
-    -- minutes: fixed left anchor, tabular cells
-    local mm_m = digits(ctx, "tear_m", FRAUNCES, SERIF_B, 2, false, 240 * sx, 134 * sy, ctx.font)
-    local mb = floor(1450 * sy)
-    local mw = cells_left(D, bb, mm_m, mm, floor(200 * sx), mb, BLACK)
-    local fl = face(ctx, INTER_M, SANS, 52 * s)
-    spaced(D, bb, fl, "MINUTES PAST", floor(200 * sx) + mw + floor(34 * s), mb, "left", BLACK, floor(4 * s))
-    -- the curl: 80 px at :00 to 222 px at :59. Staircase triangles (6 px
-    -- steps) under a thick diagonal that hides the steps.
-    local sz = floor((80 + t.min * 2.4) * s)
-    local st = max(4, floor(6 * s))
-    for k = 0, sz, st do
-        D.rect(bb, X1 - k - st, Y1 - sz + k, k + st + bd + 6, st, WHITE)       -- corner cut away
-        if sz - k > 0 then D.rect(bb, X1 - sz, Y1 - sz + k, sz - k, st, LIGHT) end -- back of the page
-    end
-    local lw = max(4, floor(10 * s))
-    capsule(D, bb, X1 - sz, Y1 - sz, X1 - sz, Y1, lw, BLACK)
-    capsule(D, bb, X1 - sz, Y1 - sz, X1, Y1 - sz, lw, BLACK)
-    capsule(D, bb, X1 - sz, Y1, X1, Y1 - sz, max(4, floor(14 * s)), BLACK)
 end
 
 -- ---------------------------------------------------------------- F4 Horizon
@@ -774,8 +611,6 @@ end
 
 return {
     { id = "f1_daygrid", name = "Day Grid", file = INTER_M, fallback = SANS, paint = paint_daygrid },
-    { id = "f2_flip", name = "Flip Deck", file = BEBAS, fallback = SANS_B, paint = paint_flip },
-    { id = "f3_tearoff", name = "Tear-off", file = ZILLA, fallback = SERIF_B, paint = paint_tearoff },
     { id = "f4_horizon", name = "Horizon", file = INTER_M, fallback = SANS, paint = paint_horizon },
     { id = "f5_tally", name = "Tally Wall", file = INTER_M, fallback = SANS, paint = paint_tally },
     { id = "f6_chalk", name = "Chalkboard", file = COURIER, fallback = SERIF_B, paint = paint_chalk },
