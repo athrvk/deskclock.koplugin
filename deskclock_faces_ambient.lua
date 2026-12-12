@@ -6,6 +6,7 @@ Desk clock faces, family F: "Ambient". Time read through shapes and patterns.
   f3_tearoff  Tear-off   an hour per page; the corner curls as the minutes pass
   f4_horizon  Horizon    the sun crosses the sky by day, the moon by night
   f5_tally    Tally Wall a scratched bar per finished hour, 60 minute dots
+  f6_chalk    Chalkboard hatched chalk numerals, the month up the side
 
 Layout is authored in device pixels (1236 x 1648) and scaled by W and H.
 Everything that varies (birds, stars, the lean of tally bars) comes from a
@@ -27,6 +28,7 @@ local INTER_B = { "Inter-Black.ttf" }
 local BEBAS = { "BebasNeue-Regular.ttf", "Inter-Black.ttf" }
 local ZILLA = { "ZillaSlab-Bold.ttf", "Fraunces-SemiBold.ttf" }
 local FRAUNCES = { "Fraunces-SemiBold.ttf" }
+local COURIER = { "CourierPrime-Bold.ttf", "ZillaSlab-Bold.ttf" }
 local SANS, SANS_B, SERIF_B = "NotoSans-Regular.ttf", "NotoSans-Bold.ttf", "NotoSerif-Bold.ttf"
 
 -- Deterministic 0..1 value from a non-negative integer (Park-Miller steps;
@@ -618,10 +620,163 @@ local function paint_tally(bb, ctx)
     if ctx.show_date then label(ctx, bb, upper_date(ctx), XR, base, "right", BLACK) end
 end
 
+-- ---------------------------------------------------------------- F6 Chalkboard
+-- White chalk on a black board: the month climbs the left side along a dashed
+-- rule, the time is two rows of big hatched numerals (one row in landscape),
+-- and the weekday and date sit under a ruled line. The date is part of the
+-- design, so it always shows. The lettering is drawn by deskclock_chalk.lua
+-- and kept in the store: digits for the layout's life, words until midnight.
+
+-- Fixed names: Chalk.text draws ASCII only, os.date follows the locale.
+local DAYS = { "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday" }
+local MONTHS = { "JANUARY", "FEBRUARY", "MARCH", "APRIL", "MAY", "JUNE", "JULY", "AUGUST",
+    "SEPTEMBER", "OCTOBER", "NOVEMBER", "DECEMBER" }
+
+local function ordinal(d)
+    local e = d % 10
+    if floor(d / 10) == 1 or e < 1 or e > 3 then return d .. "th" end
+    return d .. ({ "st", "nd", "rd" })[e]
+end
+
+local function chalk_layout(ctx)
+    local D, W, H, st = ctx.D, ctx.W, ctx.H, ctx.store
+    local key = W .. "x" .. H .. "|" .. tostring(ctx.font)
+    local L = st.f6
+    if L and L.key == key then return L end
+    if st.f6_digits then D.free_glyphs(st.f6_digits) end
+    if st.f6_words then D.free_glyphs(st.f6_words) end
+    st.f6_words = nil
+    local _, _, s = scale(ctx)
+    if W > H then s = H / 1236 end
+    L = { key = key, s = s, wide = W > H }
+    L.mx = floor(66 * s)                          -- month: its left edge ...
+    L.mcap = floor(150 * s)                       -- ... its height ...
+    L.my0, L.my1 = floor(70 * s), H - floor(70 * s)   -- ... and the run it may fill
+    L.dash = floor(258 * s)
+    L.x0, L.x1 = floor(318 * s), W - floor(52 * s)
+    L.rule = H - floor(246 * s)
+    L.word = H - floor(96 * s)                    -- weekday baseline
+    local y0, y1 = floor(76 * s), L.rule - floor(62 * s)
+    local rows, cols = L.wide and 1 or 2, L.wide and 4 or 2
+    local gap = floor(20 * s)
+    L.colon = L.wide and floor(120 * s) or 0
+    L.cw = (L.x1 - L.x0 - L.colon - (cols - 1) * gap) / cols
+    L.gap = gap
+    L.rh = (y1 - y0 - (rows - 1) * floor(34 * s)) / rows
+    L.ry = { y0 + L.rh / 2, y1 - L.rh / 2 }
+    local thin = L.wide and 0.8 or 1
+    L.o = { fat = 8 * s * thin, depth = 36 * s * thin, line = 7 * s, gap = 5 * s, pitch = 13 * s }
+    local spare = 2 * L.o.fat + L.o.depth
+    local name = D.font_name(COURIER, SERIF_B, ctx.font)
+    local m = D.fit_digits(name, SERIF_B, 1, false, L.cw - spare, L.rh - spare)
+    L.o.tall = max(1, min(L.wide and 1.6 or 1.45, (L.rh - spare) / max(1, m.top + m.bottom)))
+    L.m = m
+    L.dy = -(m.top - m.bottom) / 2                -- ink box centre above the baseline
+    st.f6_src = m                                 -- top level: freed with the store
+    st.f6_digits = { glyphs = {}, owned = {} }
+    st.f6 = L
+    return L
+end
+
+local function paint_chalk(bb, ctx)
+    local Chalk = require("deskclock_chalk")
+    local D, t, st = ctx.D, ctx.t, ctx.store
+    local WHITE = D.WHITE
+    local L = chalk_layout(ctx)
+    local s = L.s
+    D.rect(bb, 0, 0, ctx.W, ctx.H, D.BLACK)
+    local function put(m, x, y)
+        bb:colorblitFrom(m, floor(x), floor(y), 0, 0, m:getWidth(), m:getHeight(), WHITE)
+    end
+
+    -- one numeral centred on (cx, cy); the 3-D edge hangs to the lower right
+    local set = st.f6_digits
+    local function numeral(ch, cx, cy)
+        local e = set.glyphs[ch]
+        if not e then
+            local g = D.own_glyph(L.m, ch)
+            if not g then return end
+            L.o.seed = ch:byte() - 47
+            local mask, ox, oy = Chalk.block(g.bb, L.o)
+            e = { bb = mask, dx = g.bb:getWidth() / 2 + ox + L.o.depth / 2,
+                dy = oy + L.o.depth / 2 + (g.t + L.dy) * L.o.tall }
+            set.glyphs[ch] = e
+            set.owned[#set.owned + 1] = mask
+        end
+        put(e.bb, cx - e.dx, cy - e.dy)
+    end
+    local hh, mm = ctx.logic.clock_parts(ctx.now, ctx.twelve)
+    local function pair(text, x0, cy)
+        local x = x0 + L.cw / 2
+        if #text == 1 then x = x + (L.wide and 1 or 0.5) * (L.cw + L.gap) end
+        for i = 1, #text do
+            numeral(text:sub(i, i), x, cy)
+            x = x + L.cw + L.gap
+        end
+    end
+    if L.wide then
+        local cy = (L.ry[1] + L.ry[2]) / 2
+        -- a one-digit hour leaves an empty cell: centre what is there
+        local dx = #hh == 1 and -(L.cw + L.gap) / 2 or 0
+        pair(hh, L.x0 + dx, cy)
+        local xm = L.x1 - 2 * L.cw - L.gap + dx
+        numeral(":", (L.x0 + dx + 2 * L.cw + L.gap + xm) / 2, cy)
+        pair(mm, xm, cy)
+    else
+        pair(hh, L.x0, L.ry[1])
+        pair(mm, L.x0, L.ry[2])
+    end
+
+    -- month, weekday, AM/PM and the rules: drawn once a day
+    local wkey = os.date("%Y%m%d", ctx.now) .. (ctx.twelve and ampm(t) or "")
+    local words = st.f6_words
+    if not words or words.key ~= wkey then
+        if words then D.free_glyphs(words) end
+        words = { key = wkey, owned = {}, glyphs = {} }
+        st.f6_words = words
+        local function keep(m) words.owned[#words.owned + 1] = m; return m end
+        local function fit(text, w, cap, file, fb, track)
+            local name = D.font_name(file, fb)
+            local probe = D.get_face(name, D.PROBE, fb)
+            local pc = D.own_glyph({ face = probe, glyphs = {}, owned = words.owned }, "H")
+            local k = min(w / (D.text_size(probe, text) + track / cap * (#text - 1) * (pc and pc.t or 70)),
+                cap / max(1, pc and pc.t or 70))
+            return D.get_face(name, max(8, floor(D.PROBE * k)), fb)
+        end
+        local month = MONTHS[t.month]
+        local track = 14 * s
+        words.month = keep(Chalk.text(fit(month, L.my1 - L.my0, L.mcap, INTER_B, SANS_B, track), month,
+            { rotate = true, track = track, pressure = 0.80, seed = 3 }))
+        local day = DAYS[t.wday] .. " " .. ordinal(t.day)
+        local dw = L.x1 - L.x0 - 40 * s - (ctx.twelve and floor(250 * s) or 0)
+        local f = fit(day, dw, 84 * s, INTER_B, SANS_B, 3 * s)
+        words.day, words.day_top = Chalk.text(f, day, { track = 3 * s, pressure = 0.82, seed = 5 })
+        keep(words.day)
+        if ctx.twelve then
+            words.ap, words.ap_top = Chalk.text(f, ampm(t), { track = 3 * s, pressure = 0.82, seed = 6 })
+            keep(words.ap)
+        end
+        words.rule = keep(Chalk.stroke(L.x1 - L.x0 - 40 * s, 8 * s, nil, 7))
+        local on, off = floor(44 * s), floor(20 * s)       -- whole dashes only
+        local run = floor((L.my1 - L.my0 + off) / (on + off)) * (on + off) - off
+        words.dash = keep(Chalk.stroke(8 * s, run, { on, off }, 8))
+    end
+    put(words.month, L.mx + (L.mcap - words.month:getWidth()) / 2, L.my1 - words.month:getHeight())
+    put(words.dash, L.dash, (L.my0 + L.my1 - words.dash:getHeight()) / 2)
+    put(words.rule, L.x0 + 20 * s, L.rule)
+    if words.ap then
+        put(words.day, L.x0 + 20 * s, L.word - words.day_top)
+        put(words.ap, L.x1 - 20 * s - words.ap:getWidth(), L.word - words.ap_top)
+    else
+        put(words.day, (L.x0 + L.x1 - words.day:getWidth()) / 2, L.word - words.day_top)
+    end
+end
+
 return {
     { id = "f1_daygrid", name = "Day Grid", file = INTER_M, fallback = SANS, paint = paint_daygrid },
     { id = "f2_flip", name = "Flip Deck", file = BEBAS, fallback = SANS_B, paint = paint_flip },
     { id = "f3_tearoff", name = "Tear-off", file = ZILLA, fallback = SERIF_B, paint = paint_tearoff },
     { id = "f4_horizon", name = "Horizon", file = INTER_M, fallback = SANS, paint = paint_horizon },
     { id = "f5_tally", name = "Tally Wall", file = INTER_M, fallback = SANS, paint = paint_tally },
+    { id = "f6_chalk", name = "Chalkboard", file = COURIER, fallback = SERIF_B, paint = paint_chalk },
 }

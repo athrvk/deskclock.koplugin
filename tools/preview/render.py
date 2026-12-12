@@ -84,6 +84,22 @@ def lua_str(s):
     return '"' + s.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
+_ink = {}
+
+
+def ink_box(f, ch):
+    """Box of the glyph's ink around its origin, as FreeType reports it on the
+    device. (Pillow's getbbox() stretches it to the advance width.)"""
+    k = (f.path, f.size, ch)
+    if k not in _ink:
+        x0, y0, x1, y1 = f.getbbox(ch, anchor="ls")
+        m = Image.new("L", (int(x1 - x0) + 80, int(y1 - y0) + 80), 0)
+        ImageDraw.Draw(m).text((40 - x0, 40 - y0), ch, font=f, fill=255, anchor="ls")
+        b = m.getbbox()
+        _ink[k] = (b[0] + x0 - 40, b[1] + y0 - 40, b[2] + x0 - 40, b[3] + y0 - 40) if b else (0, 0, 0, 0)
+    return _ink[k]
+
+
 def write_metrics(path, files):
     lines = ["return { fonts = {"]
     for key, fp in sorted(files.items()):
@@ -96,7 +112,7 @@ def write_metrics(path, files):
                 continue
             ch = chr(code)
             ax = f.getlength(ch)
-            x0, y0, x1, y1 = f.getbbox(ch, anchor="ls")
+            x0, y0, x1, y1 = ink_box(f, ch)
             chars.append("[%d]={ax=%.1f,l=%d,t=%d,w=%d,h=%d}" % (code, ax, x0, -y0, max(0, x1 - x0), max(0, y1 - y0)))
         lines.append("[%s]={key=%s,asc=%d,desc=%d,chars={%s}}," % (lua_str(key), lua_str(key), asc, desc, ",".join(chars)))
     lines.append("}, alias = {")
@@ -122,6 +138,21 @@ def get_font(files, key, size):
     return _fonts[k]
 
 
+def draw_needed(outdir, files):
+    """Glyph bitmaps the face code wants to read (mock.lua's need list)."""
+    path = os.path.join(outdir, "need.txt")
+    lines = open(path, encoding="utf-8").read().splitlines() if os.path.exists(path) else []
+    for line in lines:
+        key, size, code, w, h = line.split("\t")
+        f = get_font(files, key, int(size))
+        x0, y0, _, _ = ink_box(f, chr(int(code)))
+        m = Image.new("L", (int(w), int(h)), 0)
+        ImageDraw.Draw(m).text((-x0, -y0), chr(int(code)), font=f, fill=255, anchor="ls")
+        with open(os.path.join(outdir, "glyphs", "%s@%s@%s@%sx%s.raw" % (key, size, code, w, h)), "wb") as fh:
+            fh.write(m.tobytes())
+    return len(lines)
+
+
 def unesc(s):
     return s.replace("\\t", "\t").replace("\\n", "\n").replace("\\\\", "\\")
 
@@ -141,17 +172,23 @@ def render_ops(ops_path, png_path, files):
         elif op == "glyph":
             key, size, code, x, y, v = unesc(p[1]), int(p[2]), int(p[3]), int(float(p[4])), int(float(p[5])), int(p[6])
             f = get_font(files, key, size)
-            x0, y0, _, _ = f.getbbox(chr(code), anchor="ls")
+            x0, y0, _, _ = ink_box(f, chr(code))
             d.text((x - x0, y - y0), chr(code), font=f, fill=v, anchor="ls")
         elif op == "sglyph":   # a glyph stretched to w x h (D.stretch_bb)
             key, size, code = unesc(p[1]), int(p[2]), int(p[3])
             x, y, w, h, v = (int(float(a)) for a in p[4:9])
             f = get_font(files, key, size)
-            x0, y0, x1, y1 = f.getbbox(chr(code), anchor="ls")
+            x0, y0, x1, y1 = ink_box(f, chr(code))
             mask = Image.new("L", (max(1, x1 - x0), max(1, y1 - y0)), 0)
             ImageDraw.Draw(mask).text((-x0, -y0), chr(code), font=f, fill=255, anchor="ls")
             mask = mask.resize((max(1, w), max(1, h)), Image.NEAREST)
             img.paste(v, (x, y, x + mask.width, y + mask.height), mask)
+            d = ImageDraw.Draw(img)
+        elif op == "mask":     # a bitmap the face drew itself (deskclock_chalk.lua)
+            x, y, w, h, v = (int(float(a)) for a in p[2:7])
+            with open(os.path.join(os.path.dirname(ops_path), p[1]), "rb") as fh:
+                mask = Image.frombytes("L", (w, h), fh.read())
+            img.paste(v, (x, y, x + w, y + h), mask)
             d = ImageDraw.Draw(img)
         elif op == "text":
             key, size, x, yb, v, text = unesc(p[1]), int(p[2]), int(p[3]), int(p[4]), int(p[5]), unesc("\t".join(p[6:]))
@@ -175,14 +212,18 @@ def main():
         W, H = H, W
     os.makedirs(outdir, exist_ok=True)
     for f in os.listdir(outdir):
-        if f.endswith(".ops"):
+        if f.endswith((".ops", ".raw")):
             os.remove(os.path.join(outdir, f))
     files = font_files()
     metrics = os.path.join(outdir, "metrics.lua")
     write_metrics(metrics, files)
     cmd = "cd %s && TZ=UTC DC_METRICS=%s luajit tools/preview/run.lua %s %s %s %s" % (
         wsl_path(ROOT), wsl_path(metrics), wsl_path(outdir), ids, times, " ".join(opts))
-    r = subprocess.run(["wsl", "-d", "Ubuntu", "bash", "-c", cmd], capture_output=True, text=True)
+    os.makedirs(os.path.join(outdir, "glyphs"), exist_ok=True)
+    for _ in range(3):          # again when the face asked for glyph bitmaps
+        r = subprocess.run(["wsl", "-d", "Ubuntu", "bash", "-c", cmd], capture_output=True, text=True)
+        if not draw_needed(outdir, files):
+            break
     sys.stdout.write(r.stdout)
     sys.stderr.write(r.stderr)
     rows = {}

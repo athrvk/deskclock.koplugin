@@ -88,6 +88,7 @@ end
 local want = {}
 for id in ids:gmatch("[^,]+") do want[id] = true end
 
+if times ~= "sweep" then mock.mask_dir = outdir end
 local failures = 0
 for _, f in ipairs(faces) do
     if want.all or want[f.id] then
@@ -135,4 +136,5 @@ for _, f in ipairs(faces) do
         end
     end
 end
+mock.flush_need(outdir .. "/need.txt")
 os.exit(failures == 0 and 0 or 1)

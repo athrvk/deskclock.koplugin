@@ -35,7 +35,37 @@ local function metrics_for(name)
     return m, m and m.file_key or METRICS.alias[base(name)]
 end
 
-local glyph_bb_mt = { __index = {
+-- Real glyph pixels, for code that reads them (deskclock_chalk.lua): .data and
+-- .stride load the bitmap render.py drew. One that isn't there yet is blank and
+-- goes on the need list; render.py draws it and runs the preview again.
+local ffi = require("ffi")
+local PIX = os.getenv("DC_METRICS"):match("^(.*)/") .. "/glyphs"
+local pix_cache, need = {}, {}
+local function glyph_pixels(g)
+    local id = ("%s@%d@%d@%dx%d"):format(g.face.key, g.face.size, g.code, g.w, g.h)
+    local p = pix_cache[id]
+    if not p then
+        p = ffi.new("uint8_t[?]", g.w * g.h)
+        local f = io.open(PIX .. "/" .. id .. ".raw", "rb")
+        if f then
+            local s = f:read("*a"); f:close()
+            ffi.copy(p, s, math.min(#s, g.w * g.h))
+        else
+            need[#need + 1] = table.concat({ g.face.key, g.face.size, g.code, g.w, g.h }, "\t")
+        end
+        pix_cache[id] = p
+    end
+    return p
+end
+function M.flush_need(path)
+    local f = assert(io.open(path, "w")); f:write(table.concat(need, "\n")); f:close()
+end
+
+local glyph_bb_mt = { __index = function(self, k)
+    if k == "data" then return glyph_pixels(self) end
+    if k == "stride" then return self.w end
+    return rawget(getmetatable(self).methods, k)
+end, methods = {
     getWidth = function(self) return self.w end,
     getHeight = function(self) return self.h end,
     getType = function() return 1 end,
@@ -51,7 +81,17 @@ local stretch_mt = { __index = {
     free = function() end,
     blitFrom = function(self, src) self.src = src.src or src end,
 } }
-function Blitbuffer.new(w, h) return setmetatable({ w = w, h = h }, stretch_mt) end
+function Blitbuffer.new(w, h)
+    return setmetatable({ w = w, h = h }, { __index = function(self, k)
+        if k == "data" then       -- drawn pixel by pixel: make it a real buffer
+            self.data = ffi.new("uint8_t[?]", w * h)
+            return self.data
+        end
+        if k == "stride" then return w end
+        return stretch_mt.__index[k]
+    end })
+end
+Blitbuffer.TYPE_BB8 = 1
 
 local function make_face(name, size)
     local m, key = metrics_for(name)
@@ -123,13 +163,22 @@ end
 function TextWidget:free() end
 
 -- ------------------------------------------------------------ target bb
+local masks = 0
 function M.new_bb(W, H)
     local bb = { W = W, H = H }
     function bb:getWidth() return W end
     function bb:getHeight() return H end
     function bb:paintRect(x, y, w, h, c) emit("rect", x, y, w, h, lum(c)) end
     function bb:colorblitFrom(g, x, y, _, _, _, _, c)
-        if g.src then
+        if rawget(g, "data") then
+            masks = masks + 1
+            local name = ("mask%d.raw"):format(masks)
+            if M.mask_dir then
+                local f = assert(io.open(M.mask_dir .. "/" .. name, "wb"))
+                f:write(ffi.string(g.data, g.w * g.h)); f:close()
+            end
+            emit("mask", name, x, y, g.w, g.h, lum(c))
+        elseif g.src then
             emit("sglyph", g.src.face.key, g.src.face.size, g.src.code, x, y, g.w, g.h, lum(c))
         else
             emit("glyph", g.face.key, g.face.size, g.code, x, y, lum(c))
