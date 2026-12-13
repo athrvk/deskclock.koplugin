@@ -22,6 +22,21 @@ for _, o in ipairs({ arg[4] or "", arg[5] or "", arg[6] or "", arg[7] or "" }) d
     if o == "land" then W, H = H, W end
 end
 
+-- made-up data for the faces that show some; "bare": none of it is available
+local KINDS = { "clear", "partly", "overcast", "fog", "drizzle", "rain", "snow", "storm" }
+local fake = {
+    reading = function() return { percent = 68, streak = 12 } end,
+    weather = function(now)
+        local h = math.floor(now / 3600)
+        return (h * 7) % 55 - 15, KINDS[h % #KINDS + 1]
+    end,
+}
+for _, o in ipairs({ arg[4] or "", arg[5] or "", arg[6] or "", arg[7] or "" }) do
+    if o == "bare" then fake = {} end
+    local k = o:match("^sky=(%a+)$")
+    if k then fake.weather = function() return 31, k end end
+end
+
 local faces = {}
 for _, mod in ipairs({ "deskclock_faces_dials", "deskclock_faces_type", "deskclock_faces_ambient" }) do
     local ok, list = pcall(require, mod)
@@ -101,7 +116,8 @@ for _, f in ipairs(faces) do
                     local now = os.time{ year = day[1], month = day[2], day = day[3], hour = math.floor(minute / 60), min = minute % 60, sec = 0 }
                     for _, opt in ipairs({ { false, false }, { true, true } }) do
                         local ctx = { D = D, logic = logic, W = W, H = H, now = now, t = os.date("*t", now),
-                            twelve = opt[1], show_date = opt[2], font = nil, store = store, loc = loc }
+                            twelve = opt[1], show_date = opt[2], font = nil, store = store, loc = loc,
+                reading = fake.reading, weather = fake.weather }
                         local t0 = os.clock()
                         local ok, err = xpcall(f.paint, debug.traceback, mock.new_bb(W, H), ctx)
                         local ms = (os.clock() - t0) * 1000
@@ -123,7 +139,8 @@ for _, f in ipairs(faces) do
             local bb = mock.new_bb(W, H)
             bb:paintRect(0, 0, W, H, mock.Blitbuffer.COLOR_WHITE)
             local ctx = { D = D, logic = logic, W = W, H = H, now = now, t = os.date("*t", now),
-                twelve = twelve, show_date = show_date, font = nil, store = store, loc = loc }
+                twelve = twelve, show_date = show_date, font = nil, store = store, loc = loc,
+                reading = fake.reading, weather = fake.weather }
             local t0 = os.clock()
             local ok, err = xpcall(f.paint, debug.traceback, bb, ctx)
             local ms = (os.clock() - t0) * 1000
