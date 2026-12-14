@@ -20,12 +20,6 @@ M.BATT = "/sys/class/power_supply/bd71827_bat"
 M.PAUSED_FILE = "/tmp/deskclock.paused"
 M.MAX_SLEEP = 3600   -- never ask for more than an hour in one go
 
--- Never pause these, whatever the settings say.
-M.NEVER_PAUSE = {
-    powerd = true, ["dbus-daemon"] = true, wifid = true, ["init.exe"] = true,
-    init = true, luajit = true, ["reader.lua"] = true, dropbear = true, sshd = true,
-}
-
 local function read_file(path)
     local f = io.open(path, "r")
     if not f then return nil end
@@ -50,10 +44,6 @@ local function capture(cmd)
     local out = p:read("*a")
     p:close()
     return (out:gsub("%s+$", ""))
-end
-
-local function safe_name(n)
-    return type(n) == "string" and n:match("^[%w%._%-]+$") ~= nil
 end
 
 -- ---------------------------------------------------------------- sleep
@@ -85,7 +75,8 @@ function M.suspend_failure_info()
         for l in p:lines() do
             local low = l:lower()
             if low:find("fail") or low:find("abort") or low:find("busy")
-                or low:find("error") or low:find("pm: ") then
+                or low:find("error") or low:find("pm: ")
+                or low:find("active wakeup source") then   -- who kept it awake
                 table.insert(lines, (l:gsub("^%[%s*[%d%.]+%]%s*", "")))
             end
         end
@@ -137,7 +128,11 @@ rm -f /tmp/deskclock-watchdog.pid
 v() { sed -n "s/^$1=//p" "$STATE" | head -n 1; }
 { echo 0 > /sys/class/rtc/rtc0/wakealarm; } 2>/dev/null
 P=$(v pss); [ -n "$P" ] && lipc-set-prop com.lab126.powerd preventScreenSaver "$P" >/dev/null 2>&1
-[ "$(v wifi)" = 1 ] && lipc-set-prop com.lab126.wifid enable 1 >/dev/null 2>&1
+if [ "$(v wifi)" = 1 ]; then
+    lipc-set-prop com.lab126.cmd wirelessEnable 1 >/dev/null 2>&1
+    lipc-set-prop com.lab126.wifid enable 1 >/dev/null 2>&1
+fi
+L=$(v blink); [ -n "$L" ] && lipc-set-prop com.lab126.powerd flIntensity "$L" >/dev/null 2>&1
 [ -f "$PAUSED" ] && kill -CONT $(cat "$PAUSED") 2>/dev/null
 rm -f "$PAUSED" "$STATE"
 ]]
@@ -168,12 +163,25 @@ local function lipc_set_int(publisher, prop, value)
     os.execute(("lipc-set-prop %s %s %d >/dev/null 2>&1"):format(publisher, prop, value))
 end
 
+-- There are two switches: wifid's own, and cmd's wirelessEnable (flight mode).
+-- With only wifid's off, the system puts it back on within 0.4 s (6 of 6 times,
+-- 2026-12-12). Same calls and order as KOReader's kindleEnableWifi().
+
+-- 1 on, 0 off (either switch), nil if wifid doesn't answer.
 function M.wifi_enabled()
-    return tonumber(lipc_get("com.lab126.wifid", "enable"))
+    local wifid = tonumber(lipc_get("com.lab126.wifid", "enable"))
+    if wifid == 1 and tonumber(lipc_get("com.lab126.cmd", "wirelessEnable")) == 0 then return 0 end
+    return wifid
 end
 
 function M.set_wifi(on)
-    lipc_set_int("com.lab126.wifid", "enable", on and 1 or 0)
+    if on then
+        lipc_set_int("com.lab126.cmd", "wirelessEnable", 1)
+        lipc_set_int("com.lab126.wifid", "enable", 1)
+    else
+        lipc_set_int("com.lab126.wifid", "enable", 0)
+        lipc_set_int("com.lab126.cmd", "wirelessEnable", 0)
+    end
 end
 
 function M.prevent_screensaver()
@@ -197,11 +205,12 @@ end
 local ok_ds, DataStorage = pcall(require, "datastorage")
 M.STATE_FILE = (ok_ds and DataStorage and DataStorage:getSettingsDir() or "/tmp") .. "/deskclock.state"
 
--- Persist what must be restored (wifi, pss) so a KOReader crash can be undone
+-- Persist what must be restored (wifi, pss; blink = the light's level while an
+-- alert blinks it, in powerd's own steps, level = KOReader's own setting) so a KOReader crash can be undone
 -- at the next plugin init. Values are small integers.
 function M.save_state(t)
     local lines = {}
-    for _, k in ipairs({ "wifi", "pss", "fl" }) do
+    for _, k in ipairs({ "wifi", "pss", "fl", "blink", "level" }) do
         if tonumber(t[k]) then table.insert(lines, k .. "=" .. math.floor(t[k])) end
     end
     write_file(M.STATE_FILE, table.concat(lines, "\n") .. "\n")
@@ -262,6 +271,7 @@ function M.restore_leftovers()
         logger.warn("deskclock: restoring state left by an earlier run")
         if t.wifi == 1 then pcall(M.set_wifi, true) end
         if t.pss then pcall(M.set_prevent_screensaver, t.pss) end
+        if t.blink then pcall(lipc_set_int, "com.lab126.powerd", "flIntensity", t.blink) end
         if t.chg == 1 or t.wpc == 1 then pcall(legacy_resume_charging, t) end
         pcall(M.clear_alarm)
         pcall(M.clear_state)
@@ -357,41 +367,8 @@ function M.rewrite_lines(path, lines)
     return os.rename(tmp, path) and true or false
 end
 
--- ---------------------------------------------------------------- pausing
-
-local function pids_of(name)
-    local out = capture("pidof " .. name) or ""
-    local pids = {}
-    for pid in out:gmatch("%d+") do table.insert(pids, pid) end
-    return pids
-end
-
---[[
-SIGSTOP the named background apps and record their PIDs, so they can be
-resumed even after a crash (resume_paused() runs at plugin init).
-Returns the number of processes paused.
-]]
-function M.pause_apps(names)
-    local recorded = {}
-    for _, name in ipairs(names or {}) do
-        if safe_name(name) and not M.NEVER_PAUSE[name] then
-            for _, pid in ipairs(pids_of(name)) do
-                table.insert(recorded, pid)
-            end
-        else
-            logger.warn("deskclock: refusing to pause", tostring(name))
-        end
-    end
-    if #recorded == 0 then return 0 end
-    -- Record first, then stop: a crash in between leaves nothing stopped.
-    local prev = read_file(M.PAUSED_FILE) or ""
-    write_file(M.PAUSED_FILE, prev .. table.concat(recorded, "\n") .. "\n")
-    os.execute("kill -STOP " .. table.concat(recorded, " ") .. " >/dev/null 2>&1")
-    logger.info("deskclock: paused", table.concat(recorded, ","))
-    return #recorded
-end
-
--- SIGCONT everything we recorded. Safe to call any time, any number of times.
+-- 1.8.0 and older could pause background apps. If one crashed meanwhile, this
+-- lets them go on.
 function M.resume_paused()
     local s = read_file(M.PAUSED_FILE)
     if not s then return 0 end

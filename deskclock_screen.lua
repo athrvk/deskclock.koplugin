@@ -3,12 +3,15 @@ Desk clock: the full-screen widget. It only draws and reports taps; timing and
 state live in main.lua (the controller).
 
 Screens:
-  clock  - only the time, in one of six faces (+ optional date line)
+  clock  - only the time, in one of the faces (+ optional date line)
+  calm   - My day: the same face a little shorter, with the next item under it
+  reminder - My day: the same, with the reminder's text, black and white swapped
+  grid   - My day: a TRMNL picture, with the face and the line in the clock's box
   timer  - big minutes-left countdown, progress bar, small clock
   done   - "Done" after the timer ends (tap or 60 s to dismiss)
 A tap shows a control strip along the bottom for a few seconds:
   [ 5 min ] [ 10 min ] [ 20 min ]      (timer running: [ +5 min ] [ Cancel ])
-  [ ‹ ] [  face name  ] [ › ] [ Exit ]
+  ‹  face name  ›   battery 72%   ( Close clock )
 
 Digits are drawn glyph by glyph, each centred in a fixed-width cell, so the
 time never shifts sideways when a digit changes (fonts' tabular-figure
@@ -24,6 +27,8 @@ local InputContainer = require("ui/widget/container/inputcontainer")
 local RenderText = require("ui/rendertext")
 local TextWidget = require("ui/widget/textwidget")
 local UIManager = require("ui/uimanager")
+local Controls = require("deskclock_controls")
+local Day = require("deskclock_day")
 local logic = require("deskclock_logic")
 local logger = require("logger")
 local Screen = Device.screen
@@ -240,18 +245,21 @@ function ClockScreen:setSize(W, H)
     local lh = pf.ftsize:getHeightAndAscender()
     local function ui_face(font, px) return get_face(font, max(8, floor(PROBE * px / lh))) end
     self.f_label = ui_face("cfont", H * 0.034)
-    self.f_button = ui_face("tfont", H * 0.034)
-    self.f_small = ui_face("cfont", H * 0.026)
+    self.f_button = ui_face("tfont", min(W, H) * 0.046)   -- the control strip: the same size upright
+    self.f_arrow = ui_face("tfont", min(W, H) * 0.085)
+    self.f_note = ui_face("cfont", min(W, H) * 0.04)
     self.f_clock_small = ui_face("cfont", H * 0.045)
     self.ges_events = {
         Tap = { GestureRange:new{ ges = "tap", range = Geom:new{ x = 0, y = 0, w = W, h = H } } },
     }
 end
 
--- Layout for the current face + options, computed once and cached.
-function ClockScreen:layout(face_def, show_date, override)
+-- Layout for the current face + options, computed once and cached. area: the
+-- part of the screen the face gets, { w, h } (default: all of it).
+function ClockScreen:layout(face_def, show_date, override, area)
+    local area_w, area_h = area and area.w or self.W, area and area.h or self.H
     local twelve = self.controller and self.controller:twelveHour() or false
-    local key = face_def.id .. (show_date and "d" or "") .. (twelve and "t" or "") .. "|" .. (override or "")
+    local key = face_def.id .. (show_date and "d" or "") .. (twelve and "t" or "") .. area_w .. "x" .. area_h .. "|" .. (override or "")
     local L = self.cache[key]
     if L then return L end
     -- Only one layout at a time: free the big glyphs of the previous one.
@@ -259,7 +267,7 @@ function ClockScreen:layout(face_def, show_date, override)
     local W, H = self.W, self.H
     local name = font_name(face_def, override)
     local fb = face_def.fallback
-    L = { name = name }
+    L = { name = name, W = area_w, H = area_h }
     local layout = face_def.layout
     L.layout = layout
     if layout == "module" then
@@ -287,7 +295,7 @@ Every position depends only on the layout key (face, date, 12h, font), so
 nothing moves from minute to minute: rows use the ink box of all ten digits.
 ]]
 function ClockScreen:clockLayout(L, face_def, name, fb, override, show_date, twelve)
-    local W, H = self.W, self.H
+    local W, H = L.W, L.H
     local M = floor(W * 0.07)
     local G = H * 0.045
     local fw = W - 2 * M
@@ -445,12 +453,35 @@ function ClockScreen:clockLayout(L, face_def, name, fb, override, show_date, twe
     end
 end
 
-function ClockScreen:paintClock(bb, L, face_def, now)
-    local W = self.W
+-- area: where the face goes (default: the whole screen). A face draws from the
+-- top left corner, so anywhere else it gets a bitmap of its own first. Not
+-- bb:viewport(): KOReader fills a rectangle as wide as a viewport over whole
+-- screen rows, and so past the end of the screen's memory. box: the clock's
+-- box in a TRMNL picture; a dark face is dark in there only.
+function ClockScreen:paintClock(bb, L, face_def, now, area, box)
+    if not area or (area.x == 0 and area.y == 0 and area.w == self.W and not box) then
+        -- A dark face is dark all over, also under its own part.
+        if area and face_def.dark then bb:paintRect(0, area.h, self.W, self.H - area.h, BLACK) end
+        return self:paintFace(bb, L, face_def, now)
+    end
+    local part = Blitbuffer.new(area.w, area.h, Blitbuffer.TYPE_BB8)
+    part:fill(WHITE)
+    local ok, err = pcall(self.paintFace, self, part, L, face_def, now)
+    if ok then
+        box = box or { x = 0, y = 0, w = self.W, h = self.H }
+        if face_def.dark then bb:paintRect(box.x, box.y, box.w, box.h, BLACK) end
+        bb:blitFrom(part, area.x, area.y, 0, 0, area.w, area.h)
+    end
+    part:free()
+    if not ok then error(err, 0) end
+end
+
+function ClockScreen:paintFace(bb, L, face_def, now)
+    local W, H = L.W, L.H
     if L.layout == "module" then
         local c = self.controller
         local ctx = {
-            D = D, logic = logic, W = W, H = self.H,
+            D = D, logic = logic, W = W, H = H,
             now = now, t = os.date("*t", now),
             twelve = c:twelveHour(), show_date = c:showDate(),
             font = L.override, store = L.store, loc = c:location(),
@@ -462,9 +493,9 @@ function ClockScreen:paintClock(bb, L, face_def, now)
         if not ok then
             -- A face bug must not blank the clock: log it, show plain digits.
             logger.err("deskclock: face", face_def.id, "failed:", err)
-            bb:paintRect(0, 0, W, self.H, WHITE)
-            L.err_face = L.err_face or fit_text("cfont", { "00:00 PM" }, W * 0.8, self.H * 0.2)
-            draw_text(bb, L.err_face, self:smallClock(now), W / 2, self.H / 2)
+            bb:paintRect(0, 0, W, H, WHITE)
+            L.err_face = L.err_face or fit_text("cfont", { "00:00 PM" }, W * 0.8, H * 0.2)
+            draw_text(bb, L.err_face, self:smallClock(now), W / 2, H / 2)
         end
         return
     end
@@ -512,6 +543,48 @@ function ClockScreen:paintClock(bb, L, face_def, now)
         local x = L.info_x + ((L.info_align == "right") and -oh or oh)
         D.text_baseline(bb, L.f_info, s, x, L.info_base, L.info_align)
     end
+end
+
+-- My day's line under the face: "Run 6:10" (the time in grey), a reminder's
+-- text, or nothing. It shrinks to fit. area: where it goes (see Day.areas);
+-- dark: the face is white on black.
+function ClockScreen:paintLine(bb, area, label, time, dark)
+    if not (area and label) then return end
+    if area.side then return self:paintBeside(bb, area, label, time, dark) end
+    local W = area.w
+    local px, maxw = 0.085 * min(self.W, self.H), W * 0.90
+    local face, gap, lw, tw
+    for _ = 1, 4 do
+        face = D.face("Inter-Medium.ttf", "NotoSans-Regular.ttf", px)
+        gap = time and px * 0.33 or 0
+        lw, tw = D.text_size(face, label), time and D.text_size(face, time) or 0
+        local w = lw + gap + tw
+        if w <= maxw then break end
+        px = px * maxw / w * 0.98
+    end
+    -- a little nearer to the face than to the edge
+    local x, y = area.x + W / 2 - (lw + gap + tw) / 2, area.y + area.h * (area.y > 0 and 0.4625 or 0.5375)
+    D.text(bb, face, label, x, y, "left", dark and WHITE or BLACK)
+    if time then D.text(bb, face, time, x + lw + gap, y, "left", D.grey(dark and 0.27 or 0.62)) end
+end
+
+-- The same in the half beside the face: large, over a few lines, the time (in
+-- grey) on its own line under them.
+function ClockScreen:paintBeside(bb, area, label, time, dark)
+    local px, maxw, maxh = 0.15 * area.w, area.w * 0.84, area.h * 0.80
+    local face, lines, lh
+    for _ = 1, 12 do
+        face = D.face("Inter-Medium.ttf", "NotoSans-Regular.ttf", px)
+        lines = logic.wrap(label, maxw, function(s) return (D.text_size(face, s)) end)
+        lh = px * 1.12
+        if lines and (#lines + (time and 1 or 0)) * lh <= maxh then break end
+        px = px * 0.87
+    end
+    lines = lines or { label }
+    local n = #lines + (time and 1 or 0)
+    local x, y = area.x + area.w / 2, area.y + area.h / 2 - (n - 1) / 2 * lh
+    for i, s in ipairs(lines) do D.text(bb, face, s, x, y + (i - 1) * lh, "center", dark and WHITE or BLACK) end
+    if time then D.text(bb, face, time, x, y + (n - 1) * lh, "center", D.grey(dark and 0.27 or 0.62)) end
 end
 
 -- Face for the hour line of the Words face: the shared word size, or smaller
@@ -593,113 +666,177 @@ function ClockScreen:paintDone(bb, L, now)
     draw_text(bb, self.f_clock_small, self:smallClock(now), W / 2, H * 0.60)
 end
 
--- Button font for a label: the normal size, or smaller so a long face name
--- ("Handwritten Staggered") fits inside its button. Cached per label/width.
-function ClockScreen:buttonFace(label, maxw)
+-- A font for a text that must fit in maxw: the given one, or a smaller one, so a
+-- long face name ("Handwritten Staggered") stays in its place. Cached.
+function ClockScreen:fitFace(name, f, text, maxw)
     self.btn_faces = self.btn_faces or {}
-    local key = label .. "|" .. maxw
-    local f = self.btn_faces[key]
-    if f then return f end
-    f = self.f_button
+    local key = name .. "|" .. text .. "|" .. maxw
+    if self.btn_faces[key] then return self.btn_faces[key] end
     -- Font:getFace scales the size it is given (orig_size is the unscaled one),
     -- so shrink from orig_size, then re-measure: a few steps at most.
     local base = f.orig_size or f.size
-    local tw = D.text_size(f, label)
+    local tw = D.text_size(f, text)
     local tries = 0
     while tw > maxw and base and base > 8 and tries < 6 do
         tries = tries + 1
         base = max(8, floor(base * min(0.92, maxw / tw)))
-        local ok, small = pcall(get_face, "tfont", base)
+        local ok, small = pcall(get_face, name, base)
         if not (ok and small) then break end
         f = small
-        tw = D.text_size(f, label)
+        tw = D.text_size(f, text)
     end
     self.btn_faces[key] = f
     return f
 end
 
--- Bottom control strip. Records button rects in self.buttons for onTap.
+-- A bar with round ends that fills x, y, w, h.
+local function capsule(bb, x, y, w, h, color)
+    local rad = h / 2
+    D.line(bb, x + rad, y + rad, x + w - rad, y + rad, h, color)
+end
+
+-- Bottom control strip (what goes where: deskclock_controls). Records where to
+-- tap in self.buttons for onTap.
 function ClockScreen:paintControls(bb, face_def)
     local W, H, c = self.W, self.H, self.controller
     local y0 = self.strip_y
     bb:paintRect(0, y0, W, H - y0, WHITE)
-    bb:paintRect(0, y0, W, 6, BLACK)
-    local pad, gap = floor(W * 0.05), floor(W * 0.03)
-    local bh = floor(H * 0.075)
+    bb:paintRect(0, y0, W, 3, BLACK)
+    local batt, online = c:batteryText(), c:onlineText(c:now())
+    local t = c.timer
     local buttons = {}
-    local function row(y, items)   -- items: { {label, id, arg, weight}, ... }
-        local total_w, weights = W - 2 * pad - gap * (#items - 1), 0
-        for _, it in ipairs(items) do weights = weights + (it[4] or 1) end
-        local x = pad
-        for _, it in ipairs(items) do
-            local w = floor(total_w * (it[4] or 1) / weights)
-            outline(bb, x, y, w, bh, 5)
-            draw_text(bb, self:buttonFace(it[1], w - 24), it[1], x + w / 2, y + bh / 2)
-            buttons[#buttons + 1] = { x = x, y = y, w = w, h = bh, id = it[2], arg = it[3] }
-            x = x + w + gap
+    for _, it in ipairs(Controls.layout(W, H, y0, {
+        face = face_def.name, presets = logic.TIMER_PRESETS, status = batt and online and batt .. SEP .. online or batt or online,
+        timer = logic.timer_running(t), focus = t.focus, paused = t.focus and logic.focus_paused(t),
+    })) do
+        local x, y, w, h, kind = it.x, it.y, it.w, it.h, it.kind
+        local filled = kind == "pill" or kind == "solid" or kind == "soft"
+        if filled then
+            capsule(bb, x, y, w, h, kind == "soft" and D.grey(0.13) or BLACK)
+            if kind == "pill" then capsule(bb, x + 4, y + 4, w - 8, h - 8, WHITE) end
         end
+        local grey = kind == "label" or kind == "status"
+        local font = grey and self:fitFace("cfont", self.f_note, it.text, w)
+            or kind == "arrow" and self.f_arrow
+            or self:fitFace("tfont", self.f_button, it.text, filled and w - floor(h * 0.5) or w)
+        local tw = D.text_size(font, it.text)
+        local cx = it.align == "left" and x + tw / 2 or it.align == "right" and x + w - tw / 2 or x + w / 2
+        draw_text(bb, font, it.text, cx, y + h / 2, nil, kind == "solid" and WHITE or grey and D.grey(0.6) or BLACK)
+        if it.id then buttons[#buttons + 1] = { x = it.tap.x, y = it.tap.y, w = it.tap.w, h = it.tap.h, id = it.id, arg = it.arg } end
     end
-    -- status line: battery
-    local batt = c:batteryText()
-    if batt then draw_text(bb, self.f_small, batt, W / 2, y0 + H * 0.025) end
-    local y1 = floor(y0 + H * 0.05)
-    if c.timer.focus then
-        row(y1, { { logic.focus_paused(c.timer) and "Resume" or "Pause", "focus_pause" }, { "Cancel", "timer_cancel" } })
-    elseif logic.timer_running(c.timer) then
-        row(y1, { { "+5 min", "timer_add", 5 }, { "Cancel", "timer_cancel" } })
-    else
-        local items = {}
-        for _, m in ipairs(logic.TIMER_PRESETS) do items[#items + 1] = { m .. " min", "timer_start", m } end
-        items[#items + 1] = { "Focus", "focus_start" }
-        row(y1, items)
-    end
-    row(floor(y1 + bh + H * 0.02), {
-        { "‹", "face", -1, 0.6 }, { face_def.name, "face", 1, 2 }, { "›", "face", 1, 0.6 }, { "Exit", "exit", nil, 1.2 },
-    })
     self.buttons = buttons
 end
 
 -- Repaints can come from UIManager itself (a popup closing, resume), outside
 -- the controller's guard: a paint error must not crash KOReader with the
--- clock's changes applied. Paint white and stop the clock instead.
+-- clock's changes applied. Paint white and stop the clock instead. With My day
+-- on, first try again without the TRMNL picture, without the book's cover,
+-- without the plan's look, then without My day: that may be what broke.
 function ClockScreen:paintTo(bb, x, y)
+    local c = self.controller
     local ok, err = pcall(self.paintUnsafe, self, bb, x, y)
+    if not ok and c and c:gridFailed(err) then
+        ok, err = pcall(self.paintUnsafe, self, bb, x, y)
+    end
+    if not ok and c and c:coverFailed(err) then
+        ok, err = pcall(self.paintUnsafe, self, bb, x, y)
+    end
+    if not ok and c and c:lookFailed(err) then
+        ok, err = pcall(self.paintUnsafe, self, bb, x, y)
+    end
+    if not ok and c and c:dayFailed(err) then
+        ok, err = pcall(self.paintUnsafe, self, bb, x, y)
+    end
     if not ok then
         logger.err("deskclock: paint failed, stopping:", err)
         bb:paintRect(x, y, self.W, self.H, WHITE)
-        local c = self.controller
         UIManager:nextTick(function() if c then pcall(c.stop, c) end end)
     end
+end
+
+-- A TRMNL picture or the page with the book's cover. KOReader's night mode
+-- inverts the whole screen: a cover is inverted first, as KOReader does itself.
+function ClockScreen:paintPicture(bb, pic)
+    bb:blitFrom(pic.bb, 0, 0, 0, 0, self.W, self.H)
+    local i = Screen.night_mode and pic.image
+    if i then bb:invertRect(i.x, i.y, i.w, i.h) end
 end
 
 function ClockScreen:paintUnsafe(bb, x, y)
     local c = self.controller
     local now = c:now()
     local face_def = FACE_BY_ID[c:faceId()] or FACES[1]
-    local L = self:layout(face_def, c:showDate(), c:fontOverride())
+    -- With My day on, the face keeps its area even when there is no line, so
+    -- it never jumps and slow faces are measured only once.
+    local view = c:dayView(now)
+    local rem = view and view.reminder
+    local done = logic.timer_done(c.timer, now)
+    local pic = view and view.picture
+    local at = view and Day.areas(view.look, self.W, self.H, rem, pic and pic.box) or {}
+    local controls = c:controlsVisible() and not done and not rem   -- asked once: it can end any second
+    local grid
+    local light = not face_def.dark and not face_def.heavy   -- black on white: can be cleaned softly
+    local L = self:layout(face_def, c:showDate(), c:fontOverride(), at.face)
     bb:paintRect(x, y, self.W, self.H, WHITE)
-    if logic.timer_done(c.timer, now) then
+    if rem then
+        self:paintClock(bb, L, face_def, now, at.face)
+        self:paintLine(bb, at.text, rem.text, nil, face_def.dark)
+        bb:invertRect(x, y, self.W, self.H)   -- stands out on any face
+        light = false
+    elseif done then
         self:paintDone(bb, L, now)
+        light = true
     elseif logic.timer_running(c.timer) then
         self:paintTimer(bb, L, now)
         -- breaks read as a break at a glance: white on black
-        if c.timer.focus and c.timer.focus.phase ~= "work" then bb:invertRect(x, y, self.W, self.H) end
+        light = not c.timer.focus or c.timer.focus.phase == "work"
+        if not light then bb:invertRect(x, y, self.W, self.H) end
     else
-        self:paintClock(bb, L, face_def, now)
+        if pic then
+            self:paintPicture(bb, pic)
+            grid = pic
+        end
+        self:paintClock(bb, L, face_def, now, at.face, pic and pic.box)
+        if view then
+            local l = view.line or {}
+            self:paintLine(bb, at.text, l.label, l.time and Day.clock_hm(l.time, c:twelveHour()), face_def.dark)
+        end
     end
-    if c:controlsVisible() and not logic.timer_done(c.timer, now) then
+    if controls then
         self:paintControls(bb, face_def)
     else
         self.buttons = {}
     end
     if self.inverted then bb:invertRect(x, y, self.W, self.H) end
+    self.light = light and not self.inverted
+    self.grid = not controls and not self.inverted and grid or nil   -- a picture with nothing on top
 end
 
--- Queue a refresh of the whole screen. mode: "ui" (no flash) or "full" (flash).
+-- Queue a refresh of the whole screen. mode: "ui" (no flash), "full" (flash) or
+-- "clean": away with the traces of old digits, as softly as this screen can.
+-- Soft is REAGL, which is KOReader's "partial" refresh where the screen has it.
+-- It is made for white, so dark screens get the flash; so do other devices.
+-- ("[partial]", because KOReader turns every 6th plain "partial" into a flash.)
 -- An e-ink partial update only changes pixels that differ, so one whole-screen
--- region is cheap when just a digit changed.
+-- region is cheap when just a digit changed. Around the clock's box in a TRMNL
+-- picture nothing changes, so its greys are left alone until the next full one;
+-- nor does anything in a picture without a box. (A tiny region then: for none at
+-- all, KOReader would refresh the whole screen.)
 function ClockScreen:refresh(mode)
-    UIManager:setDirty(self, function() return mode or "ui", self.dimen end)
+    UIManager:setDirty(self, function()   -- called after painting
+        -- The same picture is on the glass already: only the clock's box can
+        -- have changed. (KOReader also paints us without asking for this, when
+        -- a message closes: then it's not on the glass yet.)
+        local g = mode ~= "full" and self.grid and self.grid == self.on_glass and self.grid
+        local b = g and (g.box or g.why and { x = 0, y = 0, w = 8, h = 8 })
+        self.on_glass = self.grid
+        if mode == "clean" then
+            local soft = self.light and Screen.waveform_reagl and Screen.waveform_partial == Screen.waveform_reagl
+                and not G_reader_settings:isTrue("night_mode")
+            mode = soft and "[partial]" or "full"
+        end
+        return mode or "ui", b and Geom:new{ x = b.x, y = b.y, w = b.w, h = b.h } or self.dimen
+    end)
 end
 
 -- Forget measured layouts (face/options changed or fonts installed).
@@ -749,6 +886,11 @@ function ClockScreen:tapUnsafe(ges)
     local p = ges and ges.pos
     local c = self.controller
     if not p then return true end
+    local view = c:dayView(c:now())
+    if view and view.reminder then
+        c:dismissReminder()
+        return true
+    end
     if logic.timer_done(c.timer, c:now()) then
         c:dismissDone()
         return true

@@ -29,15 +29,6 @@ function M.next_minute_target(now, offset)
     return math.floor(now / 60) * 60 + 60 + offset
 end
 
--- Next wall time just after the next local "step-minute" boundary (e.g. every 10
--- min). Uses local time so it lines up with what the clock shows.
-function M.next_step_target(now, step_min, offset)
-    offset = offset or M.WAKE_OFFSET
-    local t = os.date("*t", now)
-    local mins = step_min - (t.min % step_min)
-    return now - t.sec + mins * 60 + offset
-end
-
 -- Is the local hour inside [from_h, to_h)? Handles ranges crossing midnight.
 function M.in_hours(now, from_h, to_h)
     local h = os.date("*t", now).hour
@@ -48,18 +39,10 @@ end
 
 --[[
 When should the device wake next?
-opts.thin = { enabled = bool, from_h = 1, to_h = 6, step_min = 10 }
 pomo = pomodoro state (may be nil)
 ]]
-function M.wake_target(now, pomo, opts)
-    opts = opts or {}
-    local target
-    local thin = opts.thin
-    if thin and thin.enabled and M.in_hours(now, thin.from_h, thin.to_h) then
-        target = M.next_step_target(now, thin.step_min)
-    else
-        target = M.next_minute_target(now)
-    end
+function M.wake_target(now, pomo)
+    local target = M.next_minute_target(now)
     if pomo and pomo.ends_at and not pomo.paused_remaining then
         local pe = pomo.ends_at + M.WAKE_OFFSET
         if pe > now and pe < target then target = pe end
@@ -328,6 +311,15 @@ function M.earliest(target, now, ...)
     return target
 end
 
+-- How bright an alert's blink gets, from `was`: `percent` of the light's range,
+-- but always clearly brighter than it was. nil if it can't get brighter.
+function M.blink_level(was, lowest, highest, percent)
+    if not was or was >= highest then return nil end
+    local range = highest - lowest
+    local up = math.max(lowest + math.floor(range * percent / 100), was + math.ceil(range / 4))
+    return math.min(up, highest)
+end
+
 -- ---------------------------------------------------------------- pomodoro
 -- (on hold: kept for later; not used by the screen)
 
@@ -562,6 +554,41 @@ function M.log_trim(lines, now)
         end
     end
     return keep, dropped
+end
+
+-- Text as a list of lines no wider than max_w, or nil if a word is. Every
+-- sentence starts a line, and its lines get about the same length, so no short
+-- word is left alone. width(s) measures a piece of text.
+function M.wrap(text, max_w, width)
+    local sentences, cur = {}, {}
+    for word in text:gmatch("%S+") do
+        if width(word) > max_w then return nil end
+        cur[#cur + 1] = word
+        if word:find("[.!?]$") then sentences[#sentences + 1] = cur; cur = {} end
+    end
+    if #cur > 0 then sentences[#sentences + 1] = cur end
+    local out = {}
+    -- fill lines up to `limit`; also returns the widest line
+    local function fill(words, limit)
+        local lines, widest = { words[1] }, width(words[1])
+        for i = 2, #words do
+            local longer = lines[#lines] .. " " .. words[i]
+            if width(longer) <= limit then lines[#lines] = longer else lines[#lines + 1] = words[i] end
+            widest = math.max(widest, width(lines[#lines]))
+        end
+        return lines, widest
+    end
+    for _, words in ipairs(sentences) do
+        local lines, widest = fill(words, max_w)
+        while true do   -- narrower, for as long as it takes no extra line
+            local l, w = fill(words, widest - 1)
+            if #l > #lines or w >= widest then break end
+            lines, widest = l, w
+        end
+        for _, l in ipairs(lines) do out[#out + 1] = l end
+    end
+    if #out == 0 then out[1] = "" end
+    return out
 end
 
 return M

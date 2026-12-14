@@ -857,8 +857,8 @@ end
 
 return {
     { id = "f1_daygrid", name = "Day Grid", file = INTER_M, fallback = SANS, paint = paint_daygrid },
-    { id = "f4_horizon", name = "Horizon", file = INTER_M, fallback = SANS, paint = paint_horizon },
+    { id = "f4_horizon", name = "Horizon", file = INTER_M, fallback = SANS, paint = paint_horizon, heavy = true },
     { id = "f5_tally", name = "Tally Wall", file = INTER_M, fallback = SANS, paint = paint_tally },
-    { id = "f6_chalk", name = "Chalkboard", file = COURIER, fallback = SERIF_B, paint = paint_chalk },
+    { id = "f6_chalk", name = "Chalkboard", file = COURIER, fallback = SERIF_B, paint = paint_chalk, dark = true },
     { id = "f7_field", name = "Field Watch", file = INTER_B, fallback = SANS_B, paint = paint_field },
 }

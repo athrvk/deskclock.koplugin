@@ -16,11 +16,23 @@ local WidgetContainer = require("ui/widget/container/widgetcontainer")
 local logger = require("logger")
 local lfs = require("libs/libkoreader-lfs")
 local _ = require("gettext")
-local T = require("ffi/util").template
+local ffiUtil = require("ffi/util")
+local T = ffiUtil.template
 
 local logic = require("deskclock_logic")
 local sleeper = require("deskclock_sleeper")
 local Location = require("deskclock_location")
+local Day = require("deskclock_day")
+local Plan = require("deskclock_plan")
+local PlanFile = require("deskclock_planfile")
+local Checks = require("deskclock_checks")
+local Online = require("deskclock_online")
+local Wifi = require("deskclock_wifi")
+local Net = require("deskclock_net")
+local Status = require("deskclock_status")
+local Picture = require("deskclock_picture")
+local Connect = require("deskclock_connect")
+local Cover = require("deskclock_cover")
 local Reading = require("deskclock_reading")
 local Weather = require("deskclock_weather")
 local ClockScreen = require("deskclock_screen")
@@ -31,17 +43,19 @@ local MAX_FAILS = 5
 local FAIL_BACKOFF = 5 * 60   -- after MAX_FAILS refused suspends, stay awake this long
 local CONTROLS_SECS = 10      -- tap-revealed controls auto-hide after this
 local BATTERY_LOG = "/mnt/us/deskclock-battery.csv"
+local NOTICE_SECS = 10 * 60   -- My day: how long "New list has a mistake" shows
+local TIMER_FLASHES = 3
+local FLASH_EVERY = 6 * 3600 - 60   -- a real full refresh at least this often; a soft clean each hour
+local PICTURE = "/tmp/deskclock-picture.png"
+local LOW_BATTERY = 15        -- %: below it only one online check a day
+local BLINK_US = 400 * 1000   -- half a front light blink without a flash
 local LOG_EVERY = 10 * 60
 local LOG_HEADER = "time,event,pct,charge_uah,current_ua,current_avg_ua,voltage_uv,temp,status,"
     .. "pmic_cc,pmic_curr,wakes,early,failed,slept_s,awake_s,face,timer_running"
 
 local DEFAULTS = {
     deep_sleep = true,        -- rtcwake between updates (Kindle only)
-    wifi_off = true,          -- turn Wi-Fi off while the clock runs
     frontlight_off = false,   -- turn the frontlight off while the clock runs
-    thin_night = false,       -- 01:00-06:00: update every 10 min
-    pause_apps = false,       -- SIGSTOP background apps (measured: no gain, off)
-    pause_list = { "KPPMainApp", "cvm", "phd" },
     touch_window = 60,        -- seconds touch stays live after a wake/tap
     refresh_mode = "ui",      -- minute refresh: "ui" (clean) or "fast" (A2/DU)
     face = "classic",         -- clock face id (see deskclock_screen FACES)
@@ -54,9 +68,29 @@ local DEFAULTS = {
     weather = false,          -- fetch a forecast at clock start (needs auto_location)
     fahrenheit = false,       -- show the temperature in F instead of C
     idle_clock = false,       -- show the clock instead of KOReader's idle sleep
+    quiet_from = 0,           -- no line and no alert between these hours
+    quiet_to = 7,             -- (the same hour twice: no quiet hours)
+    -- airplane = the clock switches Wi-Fi itself, with airplane mode. Not in the menu,
+    --   never set: on its way out once the clock has run well without it
+    -- myday_state = today's dismissed reminders and given alerts (see deskclock_day)
+    -- face_hold = set while a face picked by hand beats the plan's: the plan's
+    --   face at that moment ("" = none, "?" = not looked up yet)
+    -- myday_checks = when it last went online (see deskclock_checks)
+    -- myday_unsent = failed checks the server hasn't heard of (see deskclock_status)
+    -- myday_picture = the day PICTURE was downloaded (or was still the newest)
+    -- myday_picture_is = { name, bytes } of PICTURE: the same one isn't downloaded again
+    -- trmnl_on = show the TRMNL screen whenever it isn't quiet at night; nil until
+    --   it's switched in the menu, or Connect decides (see deskclock_connect)
+    -- trmnl_server = the server to connect to, if it's not the one in use
+    -- myday_cover = { key, state, at } of the last book looked at for its cover
+    -- myday_bad = file time of the last refused plan we told the user about
     -- location = { lat, lon, city, at } once found; location_tried = last attempt
     -- forecast = { from, temp, code, at, lat, lon } once fetched
 }
+
+-- Settings of older versions that nothing reads any more.
+local GONE = { "my_day", "myday_flash", "myday_blink", "myday_look", "wifi_off", "thin_night", "pause_apps", "pause_list",
+    "trmnl_from", "trmnl_to" }   -- the TRMNL screen's hours, only in builds that were never released
 
 local function settings()
     local s = G_reader_settings:readSetting(SETTINGS_KEY) or {}
@@ -68,6 +102,7 @@ local function settings()
         if s.classic_stacked == true and s.face == "classic" then s.face = "classic_stack" end
         s.classic_stacked = nil
     end
+    for _, k in ipairs(GONE) do s[k] = nil end
     return s
 end
 
@@ -87,7 +122,34 @@ local Idle = { last = os.time() }
 local function idle_after()
     local t = G_reader_settings:readSetting("auto_suspend_timeout_seconds", 15 * 60)
     if type(t) ~= "number" or t <= 0 then t = 10 * 60 end
-    return math.max(60, t - 15)
+    return math.max(30, t - 15)   -- KOReader's shortest is 60
+end
+
+-- A Kindle goes to sleep by itself after 5 minutes (its "t1" timer), also on the
+-- charger, unless it's told that it's in use. KOReader's auto-suspend plugin does that
+-- every 4 minutes, but gives up for good once it finds the clock running or the Kindle
+-- charging. So this does it, too, while the idle clock waits for its turn, and after a
+-- clock started by hand until KOReader's own sleep.
+-- KOReader skips it while charging because its own timer then ran in circles and froze
+-- KOReader (koreader#16194). This schedules nothing, so it can't. Never while something
+-- keeps the Kindle awake, though.
+local function say_in_use()
+    local now = os.time()
+    if not IS_KINDLE or math.abs(now - (Idle.told or 0)) < 210 then return end
+    if PluginShare.keepalive or sleeper.prevent_screensaver() ~= 0 then return end   -- nil: no answer
+    Device:getPowerDevice():resetT1Timeout()
+    Idle.told = now
+end
+
+-- Leaving the clock is a touch for KOReader's auto-suspend, too, however it was left.
+-- Otherwise that counts from before the clock: it sleeps too early, or, with its time long
+-- over, its timer runs in circles and KOReader freezes.
+local function touch_koreader()
+    for _, app in ipairs({ "apps/reader/readerui", "apps/filemanager/filemanager" }) do
+        local ui = package.loaded[app]
+        ui = type(ui) == "table" and ui.instance
+        if ui and ui.autosuspend then ui.autosuspend:onInputEvent() end
+    end
 end
 
 -- True while a full-screen tool that takes its own input is open (the USB
@@ -103,6 +165,91 @@ local function busy_window()
     return ok and busy
 end
 
+-- ===================================================================== My day's plan
+
+-- One reader for the clock and the menu; it opens the file only when it changed.
+local plan_file
+local function decode_json(s) return require("json").decode(s) end
+local function read_plan()
+    if not plan_file then
+        local dir = require("datastorage"):getSettingsDir()
+        plan_file = PlanFile.new{
+            path = dir .. "/deskclock-plan.json",
+            good_path = dir .. "/deskclock-plan-good.json",
+            decode = decode_json,
+            mtime = function(path) return lfs.attributes(path, "modification") end,
+        }
+    end
+    plan_file:refresh()
+    return plan_file
+end
+
+-- The server's address and key, in a file of their own: an update of the plugin
+-- can't wipe them, and they never end up in a log. nil and why if not set up.
+local function account_path() return require("datastorage"):getSettingsDir() .. "/deskclock-account.json" end
+local function read_account() return Net.account(account_path(), decode_json) end
+
+-- The picture in storage, if there's one to compare with.
+local function picture_is(s)
+    local p = s.myday_picture_is
+    return type(p) == "table" and type(p.name) == "string" and type(p.bytes) == "number" and p or nil
+end
+
+-- "Check now" in the menu while it runs: { env, child, wait = its message }.
+-- The clock drops it when it starts: it does its own checks.
+local checking
+local function drop_check()
+    local c = checking
+    checking = nil
+    if not c then return end
+    if c.child then pcall(c.env.kill, c.child) end
+    UIManager:close(c.wait)
+end
+
+-- "8:00", or "8:00 PM" on a 12-hour clock.
+local function hour_text(h)
+    if not G_reader_settings:isTrue("twelve_hour_clock") then return h .. ":00" end
+    return ((h + 11) % 12 + 1) .. ":00 " .. (h < 12 and "AM" or "PM")
+end
+
+-- "8:00 to 9:00" for two settings, or nil if they're off.
+local function hours_text(from, to)
+    local function hour(h) return type(h) == "number" and h % 1 == 0 and h >= 0 and h <= 23 end
+    return hour(from) and hour(to) and from ~= to and T(_("%1 to %2"), hour_text(from), hour_text(to)) or nil
+end
+
+-- The plan with the TRMNL screen's hours, if it's switched on.
+local function with_screen(plan, s)
+    if s.trmnl_on ~= true then return plan end
+    return Plan.with_screen(plan, s.quiet_from, s.quiet_to)
+end
+
+-- Does the picture at `path` have a place for the clock? Looked for as the clock
+-- shows it, on its side, so a Kindle that stands upright finds it, too.
+local function has_box(path, turn)
+    local w, h = Device.screen:getWidth(), Device.screen:getHeight()
+    local pic = Picture.load(path, math.max(w, h), math.min(w, h), turn)
+    local box = pic and pic.box ~= nil or false
+    Picture.free(pic)
+    return box
+end
+
+-- A screen is made for a Kindle on its side, so upright it doesn't show.
+local function upright() return Device.screen:getWidth() < Device.screen:getHeight() end
+
+local with_wifi   -- see "Check now"
+
+-- The menu's "TRMNL", and connecting while it runs. The clock drops that, too,
+-- when it starts.
+local connect = Connect.new{
+    settings = settings, save = function(s) save_settings(s); pcall(function() G_reader_settings:flush() end) end,
+    account = read_account, account_path = account_path, decode = decode_json, picture = PICTURE, before = drop_check,
+    with_wifi = function(go) drop_check(); with_wifi(go) end,
+    plan = function() local ok, pf = pcall(read_plan); return ok and pf.plan or nil end,
+    has_box = has_box,
+    upright = function() return upright() end,
+}
+
 -- ===================================================================== controller
 
 local Ctl = {
@@ -116,8 +263,9 @@ local Ctl = {
     controls_until = 0,
     no_sleep_until = 0,
     last_draw = nil,
+    last_flash = 0,           -- time of the last full refresh
+    traces = false,           -- faces were browsed without cleaning
     fails = 0,
-    paused_apps = false,
     stats = nil,         -- wake counters since the last log line
     next_log = 0,
 }
@@ -167,7 +315,11 @@ end
 
 function Ctl:now() return os.time() end
 
-function Ctl:faceId() return self.s and self.s.face or DEFAULTS.face end
+function Ctl:faceId()
+    local s = self.s
+    if not s then return DEFAULTS.face end
+    return not s.face_hold and self:planFace(self:now()) or s.face
+end
 function Ctl:showDate() return self.s and self.s.show_date or false end
 function Ctl:fontOverride() return self.s and self.s.font_path or nil end
 -- Saved location for the sun faces, or nil (they then show an estimate).
@@ -178,6 +330,393 @@ function Ctl:location()
 end
 -- KOReader's own 12/24-hour setting (Settings > Time and date > 12-hour clock).
 function Ctl:twelveHour() return G_reader_settings:isTrue("twelve_hour_clock") end
+
+-- ------------------------------------------------------------------ My day
+-- deskclock_day decides what to show; this only connects it to the clock. It
+-- all runs through daySafe: a bug here turns My day off until the clock is
+-- started again, and the clock itself goes on.
+
+function Ctl:daySafe(fn)
+    if not self.s or self.day_broken then return nil end
+    local ok, res = pcall(fn)
+    if ok then return res end
+    self:dayFailed(res)
+    return nil
+end
+
+-- Turn My day off until the clock is started again. False if it wasn't on.
+function Ctl:dayFailed(err)
+    if not self.s or self.day_broken then return false end
+    self.day_broken = true
+    logger.err("deskclock: My day failed, off for now:", err)
+    return true
+end
+
+function Ctl:dayState(now)
+    self.s.myday_state = Day.state(self.s.myday_state, now)
+    return self.s.myday_state
+end
+
+function Ctl:dayOpts(now)
+    local s = self.s
+    return { quiet_from = s.quiet_from, quiet_to = s.quiet_to, flash = true, blink = true, notice = now < self.notice_until }
+end
+
+-- How the plan wants the clock to look (see Plan.look), or nil.
+function Ctl:planLook(now)
+    return self:lookSafe(function() return Plan.look(self.day_plan, now) end)
+end
+
+-- The look has its own guard: a bug there must not take the reminders along.
+function Ctl:lookOn()
+    local s = self.s
+    return s and self.day_plan and not self.day_broken and not self.look_broken
+end
+
+function Ctl:lookSafe(fn)
+    if not self:lookOn() then return nil end
+    local ok, res = pcall(fn)
+    if ok then return res end
+    self:lookFailed(res)
+    return nil
+end
+
+-- Leave the plan's look out until the clock is started again. False if there
+-- was none to leave out.
+function Ctl:lookFailed(err)
+    if not self:lookOn() then return false end
+    self.look_broken = true
+    logger.err("deskclock: the plan's look failed, off for now:", err)
+    return true
+end
+
+-- The same for a TRMNL picture: without it, the calm view is left.
+function Ctl:gridOn()
+    local s = self.s
+    return s and self.grid_plan and not self.day_broken and not self.grid_broken
+end
+
+-- loading: it failed before there was a picture to blame.
+function Ctl:gridFailed(err, loading)
+    if not self:gridOn() or not (self.pic or loading) then return false end
+    self.grid_broken = true
+    logger.err("deskclock: the TRMNL picture failed, off for now:", err)
+    return true
+end
+
+function Ctl:dropPicture()
+    if self.pic then Picture.free(self.pic) end
+    self.pic = nil
+end
+
+-- The TRMNL picture to show now and the clock's box in it: { bb, box }, or nil.
+-- Only today's, and only with a box, so the clock is never hidden. In the plan's
+-- grid windows the Kindle must stand sideways. It stays in memory until its
+-- window ends.
+function Ctl:picture(now)
+    if not self:gridOn() then return nil end
+    local ok, res = pcall(function()
+        local W, H = Device.screen:getWidth(), Device.screen:getHeight()
+        local kind = self.s.myday_picture == Plan.day_of(now) and Plan.grid_at(self.grid_plan, now) or nil
+        if kind == "plan" and W <= H then kind = nil end
+        local pic_for = kind and kind .. W   -- the screen may have been turned
+        if pic_for ~= self.pic_for then self:dropPicture(); self.pic_for = pic_for end
+        if kind and self.pic == nil then
+            local why, no_box
+            self.pic, why, no_box = Picture.load(PICTURE, W, H, self.account and self.account.turn or 90)
+            if not self.pic then
+                logger.warn("deskclock: no TRMNL picture:", why)
+                self.pic = false   -- don't read it again every minute
+                -- A broken file is downloaded again; one without a box would only come back the same.
+                if not no_box then self.s.myday_picture_is = nil end
+            end
+        end
+        return self.pic or nil
+    end)
+    if ok then return res end
+    self:gridFailed(res, true)
+    return nil
+end
+
+-- The book's cover, with a guard of its own too: without it, the look is left.
+function Ctl:coverOn() return self:lookOn() and not self.cover_broken end
+
+function Ctl:coverFailed(err, loading)
+    if not self:coverOn() or not (self.cov or loading) then return false end
+    self.cover_broken = true
+    self:dropCover()
+    logger.err("deskclock: the book's cover failed, off for now:", err)
+    return true
+end
+
+function Ctl:dropCover()
+    if self.cov then Cover.free(self.cov) end
+    self.cov = nil
+end
+
+-- The page with the book's cover and the clock's half: { bb, box }, or nil.
+-- Only when the plan's look asks for it, only sideways. Made once and kept in
+-- memory until that look ends.
+function Ctl:cover(now)
+    if not self:coverOn() then self:dropCover(); return nil end
+    local ok, res = pcall(function()
+        local W, H = Device.screen:getWidth(), Device.screen:getHeight()
+        local look = self:planLook(now)
+        local side = W > H and look and look.cover and look.clock
+        if side ~= self.cov_side then self:dropCover(); self.cov_side = side end
+        if side and self.cov == nil then
+            local s, why = self.s, nil
+            s.myday_cover = s.myday_cover or {}
+            self.cov, why = Cover.load{ W = W, H = H, side = side, memory = s.myday_cover, now = now,
+                file = require("datastorage"):getSettingsDir() .. "/deskclock-cover.png",
+                save = function() save_settings(s); G_reader_settings:flush() end }
+            if not self.cov then
+                logger.info("deskclock: no cover:", why)
+                self.cov = false   -- don't look again every minute
+            end
+        end
+        return self.cov or nil
+    end)
+    if ok then return res end
+    self:coverFailed(res, true)
+    return nil
+end
+
+-- The look as it is shown: the clock doesn't make room for a cover that isn't there.
+function Ctl:shownLook(now)
+    local l = self:planLook(now)
+    if l and l.without and not self:picture(now) and not self:cover(now) then return l.without end
+    return l
+end
+
+-- The face the plan names now, or nil. One that didn't load doesn't count.
+function Ctl:planFace(now)
+    local look = self:planLook(now)
+    return look and ClockScreen.FACE_BY_ID[look.face or ""] and look.face
+end
+
+-- A face picked by hand stays until the plan asks for another one.
+function Ctl:holdFace(now)
+    local s = self.s
+    if not s.face_hold then return end
+    local face = self:planFace(now) or ""
+    if s.face_hold == face then return end
+    s.face_hold = s.face_hold == "?" and face or nil
+    save_settings(s)
+end
+
+-- Read the plan file if it changed; say so once when a new one is refused.
+function Ctl:dayRefresh(now)
+    self:daySafe(function()
+        local pf = read_plan()
+        self.day_plan = pf.plan
+        self.grid_plan = with_screen(pf.plan, self.s)
+        if not pf.err then
+            self.notice_until = 0
+        elseif pf.bad_mtime ~= self.s.myday_bad then
+            logger.warn("deskclock: My day plan refused:", pf.err)
+            self.notice_until = now + NOTICE_SECS
+            self.s.myday_bad = pf.bad_mtime
+            save_settings(self.s)
+        end
+        self:holdFace(now)
+    end)
+end
+
+-- What to show with the face (see Day.view); nil = the plain face.
+function Ctl:dayView(now)
+    return self:daySafe(function()
+        local plan, opts = self.day_plan, self:dayOpts(now)
+        if not plan then
+            local l, pic = opts.notice and { label = Day.NOTICE } or nil, self:picture(now)
+            return (l or pic) and { line = l, picture = pic, look = pic and { clock = "full", line = l and "bottom" or "off" } } or nil
+        end
+        local view = Day.view(plan, self:dayState(now), now, opts)
+        view.look = self:shownLook(now)
+        view.picture = not view.reminder and (self:picture(now) or self:cover(now)) or nil
+        return view
+    end)
+end
+
+function Ctl:reminder(now)
+    local view = self:dayView(now)
+    return view and view.reminder
+end
+
+function Ctl:lookKey(now)
+    local l = self:shownLook(now)
+    local pic = self:picture(now)
+    return (l and table.concat({ l.face or "", l.clock, l.line }, " ") or "")
+        .. (pic and " grid" or self:cover(now) and " cover" or "")
+end
+
+-- Once per tick, before drawing. Returns the alert a reminder has to give now.
+function Ctl:dayTick(now)
+    self:dayRefresh(now)
+    local rem = self:reminder(now)
+    if (rem and rem.key) ~= self.reminder_key then   -- one appeared or went
+        self.reminder_key = rem and rem.key
+        self.controls_until = 0
+        self.last_draw = nil                         -- one full refresh
+    end
+    local key = self:lookKey(now)
+    if key ~= self.look_key then self.look_key, self.last_draw = key, nil end
+    return rem and rem.alert and self:daySafe(function()
+        Day.mark_alerted(self:dayState(now), rem.key)
+        save_settings(self.s)
+        return rem.alert
+    end)
+end
+
+function Ctl:dayNextChange(now)
+    return self:daySafe(function()
+        local plan = self.day_plan
+        local t = logic.earliest(math.huge, now,
+            plan and Day.next_change(plan, self:dayState(now), now, self:dayOpts(now)),
+            self:lookSafe(function() return Day.next_look(plan, now) end),
+            self.grid_plan and Day.next_grid(self.grid_plan, now), self:nextCheck(now))
+        return t < math.huge and t + logic.WAKE_OFFSET or nil   -- together with that minute's update
+    end)
+end
+
+-- ------------------------------------------------------------------ going online
+-- deskclock_checks says when, deskclock_online does one check, deskclock_net is
+-- the real Wi-Fi and server. Only on a Kindle that is set up for it, and only
+-- if Wi-Fi was on when the clock started: off was the user's choice.
+
+function Ctl:onlineStart(wifi)
+    if not self.account or wifi ~= 1 then return end
+    local env = Net.env(self.account, { picture_path = PICTURE, account_path = account_path(),
+        have = function() return picture_is(self.s) end,
+        schedule = function(s) UIManager:scheduleIn(s, self.online_fn) end,
+        unschedule = function() UIManager:unschedule(self.online_fn) end,
+        unsent = function() return self.s.myday_unsent end,
+        leave_on = function() return not self.s.airplane end })
+    self.online = Online.new(env, {
+        want_plan = function() return self.account.plan ~= nil end,
+        plan = function(body)
+            local text, why = Net.plan_text(body, decode_json)
+            if not text then return false, why end
+            local ok, err = read_plan():offer(text)
+            self:dayRefresh(self:now())
+            return ok, err
+        end,
+        want_picture = function() return self:wantPicture(self:now()) end,
+        want_status = function() return self.account.log end,
+        done = function(result) self:onlineDone(result) end,
+    })
+end
+
+local function battery_low()
+    local pct = sleeper.battery_percent()
+    return pct ~= nil and pct < LOW_BATTERY and not sleeper.charging()
+end
+
+function Ctl:checkOpts()
+    local s = self.s
+    return { quiet_from = s.quiet_from, quiet_to = s.quiet_to, pictures_only = not self.account.plan, pictures = self.account.server ~= nil,
+        low = battery_low(), upright = upright() }
+end
+
+-- nil while one runs, and if there are none.
+function Ctl:nextCheck(now)
+    if not self.online or self.online.stuck or self.online:busy() then return nil end
+    return Checks.next(self.grid_plan, self.s.myday_checks, now, self:checkOpts())
+end
+
+-- A grid window runs, or starts before the next check could get its picture.
+-- Upright, the plan's own windows don't count (see picture).
+function Ctl:wantPicture(now)
+    if upright() or not (self:gridOn() and self.account.server) then return false end
+    return Plan.grid_between(self.grid_plan, now, Checks.next(self.grid_plan, self.s.myday_checks, now, self:checkOpts()) or math.huge)
+end
+
+-- Once per tick, after drawing.
+function Ctl:onlineTick(now)
+    if self.online and self.online.stuck then   -- it didn't go off
+        if self.online:recover() then return end
+        if math.abs(now - self.off_again) >= LOG_EVERY then
+            self.off_again = now
+            sleeper.set_wifi(false)   -- keep asking
+        end
+    end
+    self:daySafe(function()
+        local t = self:nextCheck(now)
+        if not t or t > now then return end
+        self.s.myday_checks = Checks.began(self.s.myday_checks, now)
+        save_settings(self.s)
+        -- On disk now: if KOReader dies in this check, it isn't made up for at
+        -- the next start, again and again.
+        pcall(function() G_reader_settings:flush() end)
+        self.online:begin()
+    end)
+end
+
+function Ctl:onlineDone(r)
+    local now = self:now()
+    if r.recovered then
+        logger.info("deskclock: Wi-Fi went off after all:", r.stuck and "and is stuck again" or "checks go on")
+        UIManager:nextTick(self.tick_fn)
+        return
+    end
+    local ok = r.ok
+    if r.interrupted and not ok then ok = nil end
+    logger.info("deskclock: online check:", r.ok and (r.pictures_only and "no plan to get" or "plan ok") or r.why or "cut short",
+        r.picture ~= nil and (r.picture and (r.got.same and "same picture" or "picture ok") or r.picture_why) or "",
+        r.connect_s and ("connected after %d s"):format(r.connect_s) or "", r.stuck and "Wi-Fi stuck on" or "")
+    self:daySafe(function()
+        self.s.myday_checks = Checks.ended(self.s.myday_checks, now, ok, r.no_screen and r.pictures_only)
+        self.s.myday_unsent = self.account.log and Status.remember(self.s.myday_unsent, r, now) or nil
+        if r.picture then
+            self.s.myday_picture = Plan.day_of(now)
+            if not r.got.same then   -- otherwise it stays on the screen, without a flash
+                self:dropPicture()
+                self.s.myday_picture_is = { name = r.got.name, bytes = r.got.bytes }
+                -- A full refresh for it, but only if it's one that shows.
+                if self.grid_plan and Plan.grid_on(self.grid_plan, now) and self:picture(now) then self.last_draw = nil end
+            end
+        end
+        save_settings(self.s)
+    end)
+    self:logBattery(r.ok and "online_ok" or "online_failed", now)
+    UIManager:nextTick(self.tick_fn)   -- show what's new, and sleep again
+end
+
+-- For the control strip; nil if all is well.
+function Ctl:onlineText(now)
+    if not self.account then return nil end
+    if not self.online then return "no updates: Wi-Fi was off" end
+    if self.online.stuck then return "Wi-Fi stuck on" end
+    local st = self.s.myday_checks
+    if Checks.paused(st, now, {}) then return "no checks left today" end
+    if type(st) ~= "table" or (tonumber(st.fails) or 0) < 3 then return nil end
+    local what = self.account.plan and "list " or "screen "
+    if not st.ok_at then return what .. "not updated" end
+    return what .. "from " .. (Plan.day_of(st.ok_at) == Plan.day_of(now) and "" or os.date("%d %b ", st.ok_at)) .. Day.clock_hm(st.ok_at, self:twelveHour())
+end
+
+-- The power button while a reminder shows: the first press keeps the clock
+-- open so it can be tapped away. True if this was that press.
+function Ctl:lightReminder(now)
+    local rem = self:reminder(now)
+    if not rem or rem.key == self.lit_key then return false end
+    self.lit_key = rem.key
+    self.controls_until = 0
+    self.touch_until = now + self.s.touch_window
+    return true
+end
+
+function Ctl:dismissReminder()
+    local now = self:now()
+    local rem = self:reminder(now)
+    if rem then
+        self:daySafe(function()
+            Day.dismiss(self:dayState(now), rem.key)
+            save_settings(self.s)
+        end)
+    end
+    self:touched(false)   -- the tick sees the reminder go: one full refresh
+end
 
 function Ctl:controlsVisible() return self:now() < self.controls_until end
 
@@ -219,7 +758,7 @@ function Ctl:guard(fn)
     local ok, err = pcall(fn)
     if not ok then
         logger.err("deskclock: error, stopping:", err)
-        pcall(function() self:stop() end)
+        pcall(function() self:stop(true) end)
     end
 end
 
@@ -227,6 +766,8 @@ end
 
 function Ctl:start()
     if self.active then return end
+    self.rejoin = false
+    UIManager:unschedule(self.rejoin_fn)
     local s = settings()
     local now = self:now()
 
@@ -261,6 +802,23 @@ function Ctl:start()
     -- Build the widget first: if that fails, nothing on the device has changed.
     self.s = s
     self.timer = logic.timer_sanitize(s.timer_state, now)
+    self.grid_plan, self.pic_for = nil, nil
+    self.day_plan, self.day_broken, self.look_broken, self.notice_until, self.lit_key = nil, false, false, 0, nil
+    self.grid_broken, self.online, self.account, self.off_again = false, nil, nil, 0
+    self.cover_broken = false
+    drop_check()
+    connect:drop()
+    self:dropPicture()
+    self:dropCover()
+    if IS_KINDLE then
+        local why
+        self.account, why = read_account()
+        if not self.account then logger.info("deskclock: not going online:", why) end
+    end
+    self:dayRefresh(now)
+    local rem = self:reminder(now)
+    self.reminder_key = rem and rem.key   -- in the first picture already
+    self.look_key = self:lookKey(now)     -- the look is, too
     local screen = ClockScreen:new{ controller = self }
 
     self.screen = screen
@@ -280,9 +838,13 @@ function Ctl:start()
     self.fail_logs = 0
     if IS_KINDLE then
         sleeper.restore_leftovers()   -- an earlier crashed run, if any
-        -- nil if lipc didn't answer (twice): then exit leaves it alone.
-        saved.pss = sleeper.prevent_screensaver() or sleeper.prevent_screensaver()
-        if s.wifi_off then saved.wifi = sleeper.wifi_enabled() end
+        -- No answer, twice: take the normal 0. Closing the clock must not leave it at 1,
+        -- or the Kindle would never sleep and ignore the power button.
+        saved.pss = sleeper.prevent_screensaver() or sleeper.prevent_screensaver() or 0
+        local wifi = sleeper.wifi_enabled()
+        if s.airplane then saved.wifi = wifi end   -- otherwise it is never switched, so nothing to put back
+        self.rejoin = not s.airplane and wifi == 1
+        if self.rejoin then pcall(Wifi.connected) end   -- learns which network to ask for later
         sleeper.save_state(saved)     -- before changing anything
         local okp, pid = pcall(function()
             local ffi = require("ffi")
@@ -295,10 +857,7 @@ function Ctl:start()
         sleeper.set_prevent_screensaver(1)
         PluginShare.keepalive = true
         if saved.wifi == 1 then sleeper.set_wifi(false) end
-        if s.pause_apps then
-            sleeper.pause_apps(s.pause_list)
-            self.paused_apps = true
-        end
+        self:onlineStart(wifi)
     end
     local powerd = Device:getPowerDevice()
     if s.frontlight_off and Device:hasFrontlight() and powerd:isFrontlightOn() then
@@ -313,8 +872,9 @@ function Ctl:start()
     end
 
     UIManager:show(screen, "full")
-    self.last_draw = now      -- show() already does the full refresh
-    self.touch_until = now + s.touch_window
+    self.last_draw, self.last_flash, self.traces = now, now, false   -- show() already does the full refresh
+    -- With Wi-Fi just switched off, its chip needs the first 20 s awake (see deskclock_online).
+    self.touch_until = now + math.max(s.touch_window, saved.wifi == 1 and Online.OFF_POLLS or 0)
     self.stats = new_stats(now)
     self:trimBatteryLog(now)
     self:logBattery("start", now)
@@ -323,13 +883,16 @@ function Ctl:start()
     UIManager:nextTick(self.tick_fn)
 end
 
-function Ctl:stop()
+-- failed: after an error. Then the idle clock stays away until the next touch: one that
+-- fails each time would keep the Kindle awake for good.
+function Ctl:stop(failed)
     if not self.active then return end
     self.active = false
     self.idle_started = false
     Idle.last = os.time()   -- leaving the clock counts as activity
+    Idle.failed = failed
     -- Each undo step runs on its own (pcall): one failing step must never
-    -- leave the others (Wi-Fi, screensaver, alarm, paused apps) undone.
+    -- leave the others (Wi-Fi, screensaver, alarm) undone.
     local function try(what, fn)
         local ok, err = pcall(fn)
         if not ok then logger.err("deskclock: restore step failed:", what, err) end
@@ -339,6 +902,18 @@ function Ctl:stop()
         UIManager:unschedule(self.sleep_fn)
         UIManager:unschedule(self.retry_fn)
     end)
+    local was_busy = false
+    try("online", function()
+        if self.online and self.online:busy() then
+            was_busy = true
+            local o, ok = self.online, nil
+            if o.planned then ok = o.result.ok end   -- the plan had come already
+            o:abort()
+            self.s.myday_checks = Checks.ended(self.s.myday_checks, self:now(), ok)
+        end
+    end)
+    try("picture", function() self:dropPicture() end)
+    try("cover", function() self:dropCover() end)
     local saved = self.saved or {}
     if IS_KINDLE then
         try("alarm", function()                       -- no RTC self-wake after exit
@@ -348,12 +923,14 @@ function Ctl:stop()
                 logger.warn("deskclock: wake alarm needed a second clear; armed now:", sleeper.alarm_armed())
             end
         end)
-        try("apps", sleeper.resume_paused)
-        self.paused_apps = false
-        try("wifi", function() if saved.wifi == 1 then sleeper.set_wifi(true) end end)
+        try("wifi", function()
+            if saved.wifi == 1 then sleeper.set_wifi(true) end
+            -- Deep sleep cut the connection, and the Kindle may have given it up.
+            -- A check that was running may have asked just now: keep the distance.
+            if self.rejoin then self.rejoin = 2; UIManager:scheduleIn(was_busy and 10 or 2, self.rejoin_fn) end
+        end)
         try("screensaver", function()
             local want = saved.pss
-            if want == nil then return end           -- unknown at start: leave as is
             sleeper.set_prevent_screensaver(want)
             if sleeper.prevent_screensaver() ~= want then sleeper.set_prevent_screensaver(want) end
         end)
@@ -365,6 +942,7 @@ function Ctl:stop()
         PluginShare.keepalive = saved.keepalive
         PluginShare.pause_auto_suspend = saved.pause_auto_suspend
     end)
+    try("touch", touch_koreader)
     try("frontlight", function()
         if saved.frontlight_was_on then Device:getPowerDevice():turnOnFrontlight() end
     end)
@@ -382,38 +960,95 @@ end
 -- wakelock is released before we try to suspend.
 function Ctl:draw(now, mode)
     mode = mode or self.s.refresh_mode
-    if not self.last_draw or logic.hour_changed(self.last_draw, now) then mode = "full" end
+    local hour = logic.hour_changed(self.last_draw, now)
+    if not self.last_draw or (hour and math.abs(now - self.last_flash) >= FLASH_EVERY) then
+        mode, self.last_flash = "full", now
+    elseif hour or (self.traces and not self:controlsVisible()) then
+        mode = "clean"
+    end
+    if not self:controlsVisible() then self.traces = false end
     self.screen:refresh(mode)
     UIManager:forceRePaint()
     UIManager:waitForVSync()
     self.last_draw = now
 end
 
--- Invert the whole screen a few times: the timer alert (no speaker).
-function Ctl:flash()
-    for _ = 1, 3 do
-        for _, inv in ipairs({ true, false }) do
-            self.screen.inverted = inv
+-- The front light for an alert's blinks: KOReader's power object, the level now
+-- and the level to blink to. nil without a light, or if it can't get brighter.
+-- Kindle only: there setIntensityHW leaves KOReader's own setting alone, and the
+-- watchdog can undo a crash.
+local function blink_light(percent)
+    if not IS_KINDLE or not Device:hasFrontlight() then return nil end
+    local pd = Device:getPowerDevice()
+    local was = pd:frontlightIntensityHW()
+    local up = logic.blink_level(was, pd.fl_min, pd.fl_max, percent)
+    if up then return pd, was, up end
+end
+
+-- The alert (no speaker): invert the whole screen `flash` times, and raise the
+-- front light `blink` times with it. The light always goes back to the level
+-- it had: after every blink, after an error, and after a crash (state file).
+function Ctl:alert(a)
+    local pd, was, up
+    if a.blink > 0 then
+        local ok
+        ok, pd, was, up = pcall(blink_light, a.brightness)
+        if not ok then
+            logger.warn("deskclock: no front light for the alert:", pd)
+            pd = nil
+        end
+    end
+    local blinks = pd and a.blink or 0
+    if blinks > 0 then
+        -- powerd's own steps: one lower where KOReader adds an "off" step
+        local extra = Device.canTurnFrontlightOff and not Device:canTurnFrontlightOff()
+        self.saved.blink = extra and math.max(0, was - 1) or was
+        self.saved.level = pd.fl_intensity
+        sleeper.save_state(self.saved)
+    end
+    local bright = false
+    local function half(i, on)   -- first half of a flash/blink: on; second: back
+        if i <= blinks then
+            bright = true
+            pd:setIntensityHW(on and up or was)
+            bright = on
+        end
+        if i <= a.flash then
+            self.screen.inverted = on
             self.screen:refresh("full")
             UIManager:forceRePaint()
             UIManager:waitForVSync()
+        else
+            ffiUtil.usleep(BLINK_US)
         end
     end
+    local ok, err = pcall(function()
+        for i = 1, math.max(a.flash, blinks) do half(i, true); half(i, false) end
+    end)
+    if blinks > 0 then
+        -- Believe the hardware, not the writes: one can fail without an error.
+        local function is_back() return not bright and pd:frontlightIntensityHW() == was end
+        for _ = 1, 3 do
+            local okb, back = pcall(is_back)
+            if okb and back then break end
+            bright = not pcall(pd.setIntensityHW, pd, was)
+        end
+        self.saved.blink, self.saved.level = nil, nil
+        sleeper.save_state(self.saved)
+    end
+    if not ok then error(err, 0) end
 end
 
 -- Next time we must be awake for, and whether deep sleep is allowed now.
 function Ctl:plan(now)
-    -- No night thinning while a timer runs or "Done" shows.
-    local busy = (logic.timer_running(self.timer) and not logic.focus_paused(self.timer))
-        or self.timer.done_until
-    local target = logic.wake_target(now, self.timer, { thin = {
-        enabled = self.s.thin_night and not busy, from_h = 1, to_h = 6, step_min = 10 } })
+    local target = logic.wake_target(now, self.timer)
     local awake_until = math.max(self.touch_until, self.controls_until)
     -- Also wake to hide the controls, end the touch window, or drop "Done".
     target = logic.earliest(target, now, self.controls_until, self.touch_until,
-        self.timer.done_until, logic.timer_next_change(self.timer, now))
+        self.timer.done_until, logic.timer_next_change(self.timer, now), self:dayNextChange(now))
     local may_sleep = IS_KINDLE and self.s.deep_sleep
         and now >= awake_until and now >= self.no_sleep_until
+        and not (self.online and self.online:busy())
         and target - now >= logic.MIN_SLEEP
     return target, may_sleep
 end
@@ -425,15 +1060,22 @@ function Ctl:tick()
     UIManager:unschedule(self.retry_fn)
 
     local now = self:now()
+    local alert = self:dayTick(now)
     local ev = logic.timer_check(self.timer, now)
     if ev == "ended" or ev == "phase" then   -- timer done / focus phase change or cycle done
         self:saveTimer()
         self.controls_until = 0
-        self:flash()
-        self.last_draw = now   -- the flash ended on a full refresh
+        alert = { flash = math.max(TIMER_FLASHES, alert and alert.flash or 0), blink = alert and alert.blink or 0, brightness = alert and alert.brightness }
     elseif ev then             -- "late" / "expired" / "phase_late": whole screen changes
         self:saveTimer()
         self.last_draw = nil
+    end
+    if alert then              -- once, also when a timer and a reminder meet
+        -- A reminder is drawn before its first flash, so every flash shows.
+        if not self.last_draw then self:draw(now) end
+        self:alert(alert)
+        self.last_draw = now   -- a flash ends on a full refresh
+        if alert.flash > 0 then self.last_flash = now end
     end
     self:draw(now)
     self:chargeCheck()
@@ -441,6 +1083,8 @@ function Ctl:tick()
         self:logBattery("row", now)
         self.next_log = math.floor(now / LOG_EVERY) * LOG_EVERY + LOG_EVERY
     end
+
+    self:onlineTick(now)
 
     local target, may_sleep = self:plan(now)
     if may_sleep then
@@ -519,6 +1163,7 @@ function Ctl:sleepUntil(target)
             if irq_before[k] and v > irq_before[k] then logger.info("deskclock: early wake irq", k, v - irq_before[k]) end
         end
         logger.info("deskclock: touch irqs after early wake", sleeper.touch_irqs())
+        if self:lightReminder(t_ret) then return UIManager:nextTick(self.tick_fn) end
         -- The idle clock stands in for sleep: waking it (power button, cover)
         -- goes straight back to where the user was, like waking from sleep.
         if self.idle_started and not self:timerBusy() then
@@ -569,8 +1214,10 @@ function Ctl:stepFace(delta)
     local cur = (ClockScreen.FACE_BY_ID[self:faceId()] or faces[1]).index
     local nxt = (cur - 1 + delta) % #faces + 1
     self.s.face = faces[nxt].id
+    self.s.face_hold = self.day_plan and "?" or nil   -- without a list there's nothing to hold off
     save_settings(self.s)
-    -- "ui" refresh (no flash) while browsing; the hourly full refresh cleans up.
+    -- "ui" refresh (no flash) while browsing; cleaned once the buttons are gone.
+    self.traces = true
     self:touched(true)
 end
 
@@ -634,27 +1281,28 @@ function Ctl:onHostSuspend()
     UIManager:unschedule(self.tick_fn)
     UIManager:unschedule(self.sleep_fn)
     UIManager:unschedule(self.retry_fn)
+    if self.online and self.online:busy() then self.online:suspend() end
     -- No stray self-wake from an alarm a refused rtcwake left behind.
     if IS_KINDLE then sleeper.clear_alarm() end
     -- Don't leave Amazon's apps frozen through powerd's suspend handshake.
-    if IS_KINDLE and self.paused_apps then sleeper.resume_paused() end
     -- (The Smart charge limit plugin switches charging on for this sleep itself.)
 end
 
 function Ctl:onHostResume()
     if not self.active then return end
     self.host_suspended = false
+    if self.online and self.online:busy() then self.online:resume() end
     -- The idle clock stood in for sleep. After a real sleep (power button or
     -- cover), waking goes back to where the user was: close the clock. Next
     -- tick, so the Resume event finishes going round the windows first.
-    if self.idle_started and not self:timerBusy() then
+    -- (Not while a reminder waits: the first wake shows it.)
+    if self.idle_started and not self:lightReminder(self:now()) and not self:timerBusy() then
         logger.info("deskclock: woke from a real sleep, closing the idle clock")
         UIManager:nextTick(function() self:guard(function() self:stop() end) end)
         return
     end
-    if IS_KINDLE and self.paused_apps then sleeper.pause_apps(self.s.pause_list) end
     -- KOReader already queues a full refresh on resume: don't add a second one.
-    self.last_draw = self:now()
+    self.last_draw, self.last_flash = self:now(), self:now()
     self.touch_until = self:now() + self.s.touch_window
     UIManager:nextTick(self.tick_fn)
 end
@@ -664,6 +1312,20 @@ end
 Ctl.tick_fn = function() Ctl:guard(function() Ctl:tick() end) end
 Ctl.sleep_fn = function() Ctl:guard(function() Ctl:sleepStep() end) end
 Ctl.retry_fn = function() Ctl:guard(function() Ctl:retry() end) end
+-- After the clock was closed: ask for the connection it had, twice at most. The
+-- second time also if there seemed to be one: right after a wake-up that can be old.
+Ctl.rejoin_fn = function()
+    if Ctl.active or not Ctl.rejoin then return end
+    Ctl.rejoin = Ctl.rejoin > 1 and Ctl.rejoin - 1
+    pcall(Wifi.ask)
+    if Ctl.rejoin then UIManager:scheduleIn(10, Ctl.rejoin_fn) end
+end
+-- KOReader itself closes: there is no later.
+function Ctl:quit()
+    self:stop()
+    if self.rejoin then pcall(Wifi.ask) end
+end
+Ctl.online_fn = function() Ctl:guard(function() if Ctl.active and Ctl.online then Ctl.online:step() end end) end
 
 -- ===================================================================== plugin
 
@@ -674,17 +1336,19 @@ local DeskClock = WidgetContainer:extend{
 
 -- Idle clock: every tap, swipe or key press resets the countdown.
 function DeskClock:onInputEvent()
-    Idle.last = os.time()
+    Idle.last, Idle.failed = os.time(), nil
 end
 
 -- KOReader is going to sleep: no idle clock over the screensaver.
 -- (onResume schedules the check again.)
 function DeskClock:onSuspend()
+    connect:drop()
     if self.idle_task then UIManager:unschedule(self.idle_task) end
 end
 
 function DeskClock:onResume()
-    Idle.last = os.time()   -- back from KOReader's own sleep: start counting afresh
+    Idle.last, Idle.failed = os.time(), nil   -- back from KOReader's own sleep: start counting afresh
+    if not Ctl.active then Idle.ran = nil end
     self:scheduleIdle()
 end
 
@@ -696,26 +1360,34 @@ function DeskClock:onChargeLimitChanged(st)
 end
 
 function DeskClock:onCloseWidget()
+    connect:drop()
     if self.idle_task then UIManager:unschedule(self.idle_task) end
 end
 
 function DeskClock:scheduleIdle(delay)
     if not self.idle_task then return end
     UIManager:unschedule(self.idle_task)
-    if not settings().idle_clock then return end
+    if not settings().idle_clock and not Idle.ran then return end
     -- Check at least every 30 s, so a changed sleep timeout is picked up.
     UIManager:scheduleIn(math.min(30, math.max(5, delay or idle_after())), self.idle_task)
 end
 
 function DeskClock:idleCheck()
-    if not settings().idle_clock then return end
+    local on, t = settings().idle_clock, G_reader_settings:readSetting("auto_suspend_timeout_seconds", 15 * 60)
+    -- Switched off: only if KOReader's auto-suspend is on, and until it wakes up again.
+    if not on and not (Idle.ran and type(t) == "number" and t > 0) then return end
     local after = idle_after()
     if Ctl.active then return self:scheduleIdle(after) end   -- rescheduled again on stop (input)
     if Device.screen_saver_mode then return end              -- asleep: onResume reschedules
     local idle = os.time() - Idle.last
-    if idle < after then return self:scheduleIdle(after - idle) end
+    if idle < after then
+        local ok, err = pcall(say_in_use)
+        if not ok then logger.warn("deskclock: couldn't tell the Kindle it's in use:", err) end
+        return self:scheduleIdle(after - idle)
+    end
+    if not on or Idle.failed then return self:scheduleIdle(after) end   -- KOReader's sleep comes next
     -- Something asked KOReader to stay awake (Keep-alive, USB tablet, ...): respect it.
-    if PluginShare.keepalive or PluginShare.pause_auto_suspend or busy_window() then
+    if PluginShare.keepalive or PluginShare.pause_auto_suspend or busy_window() or connect:busy() then
         return self:scheduleIdle(after)
     end
     logger.info("deskclock: idle for", idle, "s, starting the clock instead of sleeping")
@@ -728,6 +1400,14 @@ function DeskClock:init()
     -- An earlier run that crashed may have left Wi-Fi off / apps paused.
     if IS_KINDLE and not Ctl.active then
         local ok, left = pcall(sleeper.restore_leftovers)
+        if ok and left and left.level then
+            -- It crashed in a blink, and KOReader may have started with that level.
+            pcall(function()
+                local p = Device:getPowerDevice()
+                p.fl_intensity = left.level
+                p:_decideFrontlightState()
+            end)
+        end
         if ok and left and left.fl and left.fl > 0 then
             pcall(function()
                 local p = Device:getPowerDevice()
@@ -756,6 +1436,246 @@ local function toggle_item(text, key, help)
     }
 end
 
+-- An entry for hours of the day: from, to = { setting, hour to suggest }. The
+-- same hour twice means off.
+local function hours_item(title, help, from, to)
+    local function item(label, this, other, step)
+        return {
+            text_func = function()
+                local h = settings()[this[1]]
+                return label .. ": " .. (type(h) == "number" and hour_text(h) or _("not set"))
+            end,
+            keep_menu_open = true,
+            callback = function(touchmenu_instance)
+                local h = settings()[this[1]]
+                UIManager:show(require("ui/widget/spinwidget"):new{
+                    title_text = title .. ": " .. label,
+                    value = type(h) == "number" and h or this[2], value_min = 0, value_max = 23,
+                    ok_text = _("Set"), ok_always_enabled = type(h) ~= "number",   -- the suggestion may be right
+                    callback = function(spin)
+                        local s = settings()
+                        s[this[1]] = spin.value
+                        if type(s[other[1]]) ~= "number" then s[other[1]] = (spin.value + step) % 24 end   -- one hour
+                        save_settings(s)
+                        if touchmenu_instance then touchmenu_instance:updateItems() end
+                    end,
+                })
+            end,
+        }
+    end
+    return {
+        text_func = function() local s = settings(); return title .. ": " .. (hours_text(s[from[1]], s[to[1]]) or _("off")) end,
+        help_text = help,
+        sub_item_table = { item(_("From"), from, to, 1), item(_("To"), to, from, -1) },
+    }
+end
+
+-- The entry for the quiet hours.
+local function quiet_item()
+    return hours_item(_("Quiet at night"), _("Between these hours the clock leaves you alone: no line with what's next, no flashing or blinking, and it doesn't go online. A reminder's text still shows. The same hour twice turns this off."),
+        { "quiet_from", 0 }, { "quiet_to", 7 })
+end
+
+-- The menu's "What's next: ..." where there's no TRMNL.
+local function list_text()
+    local ok, pf = pcall(read_plan)
+    if ok and pf.err then return _("What's next: your list has a mistake") end
+    if not (ok and pf.plan) then return _("What's next: no list yet") end
+    local n = 0
+    for _ in pairs(pf.plan.items) do n = n + 1 end
+    return T(_("What's next: %1 items"), n)
+end
+
+-- Where the list goes, and what is wrong with it.
+local function list_info()
+    local ok, pf = pcall(read_plan)
+    if not ok then return tostring(pf) end
+    local text = T(_("Your list is this file. The clock reads it again when it changes.\n\n%1"), pf.path)
+    if pf.err then
+        text = text .. "\n\n" .. T(_("Mistake: %1"), pf.err)
+        if pf.plan then text = text .. "\n\n" .. _("Until it's fixed, the last good list is used.") end
+    elseif not pf.plan then
+        text = text .. "\n\n" .. _("There's no list there yet. The README shows an example.")
+    end
+    return text
+end
+
+-- The same, if there is something wrong with it, or nil.
+local function list_mistake()
+    local ok, pf = pcall(read_plan)
+    return ok and pf.err and list_info() or nil
+end
+
+-- The menu's "TRMNL: ..." line. What's wrong is explained by "Check now".
+local function trmnl_text()
+    local ok, pf = pcall(read_plan)
+    if ok and pf.err then return _("TRMNL: your list has a mistake") end
+    local account = read_account()
+    if account then return account.server and _("TRMNL: connected") or _("TRMNL: only what's next") end
+    return connect:mistake() and _("TRMNL: the account file has a mistake") or _("TRMNL: not connected")
+end
+
+local function say(text) UIManager:show(require("ui/widget/infomessage"):new{ text = text }) end
+
+-- Does the list say itself when the TRMNL screen shows today? Then the switch in
+-- the menu doesn't count.
+local function by_list()
+    local ok, pf = pcall(read_plan)
+    return ok and pf.plan and Plan.sets_grid(pf.plan, os.time()) or false
+end
+
+-- The menu's "Show TRMNL screen": a checkbox, or, while the list decides, a
+-- line without one that says where to change it.
+local function screen_item()
+    local function checked() return settings().trmnl_on == true end
+    return setmetatable({
+        text_func = function() return by_list() and _("Show TRMNL screen: when your list says") or _("Show TRMNL screen") end,
+        help_text = _("Shows your TRMNL screen all day, with the clock in it. A screen without a place for the clock is never shown. At night you see only the clock; Quiet at night says when night is."),
+        callback = function()
+            if by_list() then return say(_("Your list says when the TRMNL screen shows. Change it there.")) end
+            local s = settings()
+            s.trmnl_on = s.trmnl_on ~= true
+            save_settings(s)
+        end,
+    }, { __index = function(_, k)   -- KOReader draws a checkbox for an entry that has this
+        if k == "checked_func" and not by_list() then return checked end
+    end })
+end
+
+-- Why the clock doesn't go online by itself any more today, or nil.
+local function paused() return Checks.paused(settings().myday_checks, os.time(), { low = battery_low() }) end
+
+-- The menu's "Check now", with how the checks are going.
+local function check_text()
+    if not read_account() then return _("Check now") end
+    local why, st = paused(), settings().myday_checks
+    if why == "limit" then return T(_("Check now (%1 checks today, the limit)"), Checks.MAX_A_DAY) end
+    if why then return _("Check now (battery low: once a day)") end
+    local t = type(st) == "table" and tonumber(st.ok_at)
+    if not t then return _("Check now") end
+    return T(_("Check now (last: %1)"), (Plan.day_of(t) == Plan.day_of(os.time()) and "" or os.date("%d %b ", t))
+        .. Day.clock_hm(t, G_reader_settings:isTrue("twelve_hour_clock")))
+end
+
+local function paused_info()
+    local why = paused()
+    if why == "limit" then return T(_("The clock has gone online %1 times today. That's its limit, to protect the battery. It goes on tomorrow, with the day's first check."), Checks.MAX_A_DAY) end
+    return why and T(_("With less than %1 % battery the clock goes online only once a day. Charge the Kindle for more."), LOW_BATTERY) or nil
+end
+
+-- Runs go() once the Kindle is connected: at once, or after asking it to connect,
+-- as a check in the clock does. Never switches Wi-Fi on: off is the user's choice.
+-- also: what to say besides if that fails, or nil.
+with_wifi = function(go, also)
+    also = also and "\n\n" .. also or ""
+    if checking then return UIManager:show(checking.wait) end   -- tapped away, still running
+    if Location.online() then return go() end
+    if sleeper.wifi_enabled() ~= 1 then return say(_("Turn on Wi-Fi first.") .. also) end
+    local c = { wait = require("ui/widget/infomessage"):new{ text = _("Connecting to Wi-Fi…") } }
+    checking = c
+    UIManager:show(c.wait)
+    local waited, helped, due = 0, 0, 0
+    local function poll()
+        if checking ~= c then return end
+        if Location.online() then drop_check(); return go() end
+        if waited >= Online.CONNECT_MAX then
+            drop_check()
+            return say(_("Couldn't connect to Wi-Fi. Connect in KOReader's or the Kindle's Wi-Fi settings, then try again.") .. also)
+        end
+        helped, due = Online.help(Wifi, waited, helped, due)
+        waited = waited + 1
+        UIManager:scheduleIn(1, poll)
+    end
+    poll()
+end
+
+-- One download outside the clock, for c = checking. cb gets the answer (see
+-- deskclock_online), or is never called if the check was dropped.
+local function download(c, what, limit, cb)
+    local env, why = c.env, nil
+    c.child, why = env.spawn(what)
+    if not c.child then return cb{ ok = false, why = why } end
+    local till = env.now() + limit
+    local function poll()
+        if checking ~= c then return end
+        local ok, err = pcall(function()
+            local done, answer = env.poll(c.child)
+            if not done and env.now() < till then return UIManager:scheduleIn(0.5, poll) end
+            if not done then env.kill(c.child) end
+            c.child = nil
+            cb(done and answer or { ok = false, why = _("no answer") })
+        end)
+        if not ok then
+            logger.err("deskclock: check now:", err)
+            drop_check()
+        end
+    end
+    UIManager:scheduleIn(0.5, poll)
+end
+
+-- "Check now": the same downloads, with Wi-Fi as it is, and what came of them.
+local function check_online(account, touchmenu_instance)
+    local wait = require("ui/widget/infomessage"):new{ text = _("Checking…") }
+    UIManager:show(wait)
+    local c = { wait = wait, env = Net.env(account, { picture_path = PICTURE, account_path = account_path(),
+        have = function() return picture_is(settings()) end }) }
+    checking = c
+    local lines, refused = {}, false
+    local function finish()
+        drop_check()
+        if not refused then lines[#lines + 1] = list_mistake() end   -- no new list came: what's wrong with the old one
+        lines[#lines + 1] = paused_info()
+        say(table.concat(lines, "\n\n"))
+        if touchmenu_instance then touchmenu_instance:updateItems() end
+    end
+    local function got_picture(answer)
+        local s, pic, why, no_box = settings(), nil, nil, nil
+        local on, plan = s.trmnl_on == true, read_plan().plan
+        local grid = plan and Plan.sets_grid(plan, os.time())
+        if answer.ok then
+            local w, h = Device.screen:getWidth(), Device.screen:getHeight()
+            pic, why, no_box = Picture.load(PICTURE, math.max(w, h), math.min(w, h), account.turn)
+            local fine = pic ~= nil or no_box == true   -- the download itself worked
+            s.myday_picture_is = fine and { name = answer.body, bytes = answer.bytes } or nil
+            if fine then
+                s.myday_picture = Plan.day_of(os.time())
+                if not account.plan then s.myday_checks = Checks.ended(s.myday_checks, os.time(), true) end
+            end
+            save_settings(s)
+        end
+        lines[#lines + 1] = not pic and (no_box and _("TRMNL screen: it has no place for the clock, so it isn't shown.")
+                or not answer.ok and answer.no_screen and Connect.no_screen(account.server) or T(_("TRMNL screen: %1."), why or answer.why))
+            or not grid and not on and _("TRMNL screen: fine, with a place for the clock. To see it, tap Show TRMNL screen.")
+            or _("TRMNL screen: fine, with a place for the clock.") .. (upright() and " " .. _("It shows with the Kindle on its side.") or "")
+        if pic then Picture.free(pic) end
+        finish()
+    end
+    if not account.plan then return download(c, "picture", 60, got_picture) end
+    download(c, "plan", 30, function(answer)
+        local pf, text, why = read_plan(), nil, answer.why
+        local old, ok = pf.plan, false
+        if answer.ok then text, why = Net.plan_text(answer.body, decode_json) end
+        if text then ok, why = pf:offer(text); refused = not ok end
+        if ok then
+            local s = settings()
+            s.myday_checks = Checks.ended(s.myday_checks, os.time(), true)
+            save_settings(s)
+        end
+        lines[1] = not ok and T(_("What's next: %1."), why) or pf.plan == old and _("What's next: up to date.") or _("What's next: a new list is in use.")
+        if account.server then download(c, "picture", 60, got_picture) else finish() end
+    end)
+end
+
+local function check_now(touchmenu_instance)
+    local account = read_account()
+    if not account then
+        local lines, wrong = { list_mistake() }, connect:mistake()
+        if wrong then lines[#lines + 1] = T(_("The account file has a mistake: %1.\n\n%2"), wrong, account_path()) end
+        return say(lines[1] and table.concat(lines, "\n\n") or _("To see your TRMNL screen on the clock, tap Connect."))
+    end
+    with_wifi(function() check_online(account, touchmenu_instance) end, list_mistake())
+end
+
 function DeskClock:addToMainMenu(menu_items)
     menu_items.deskclock = {
         text = _("Desk clock"),
@@ -765,85 +1685,13 @@ function DeskClock:addToMainMenu(menu_items)
                 text = _("Start desk clock"),
                 callback = function(touchmenu_instance)
                     if touchmenu_instance then touchmenu_instance:closeMenu() end
-                    UIManager:nextTick(function() Ctl:guard(function() Ctl:start() end) end)
-                end,
-                separator = true,
-            },
-            {
-                text_func = function()
-                    local f = ClockScreen.FACE_BY_ID[settings().face] or ClockScreen.FACES[1]
-                    return _("Clock face") .. ": " .. f.name
-                end,
-                help_text = _("25 faces in four families. Each entry is shown in the face's own font. You can also switch faces on the clock itself with ‹ face ›."),
-                -- One submenu per family (Digits, Dials, Type, Ambient).
-                sub_item_table_func = function()
-                    local items, by_family = {}, {}
-                    for _, f in ipairs(ClockScreen.FACES) do
-                        local fam = f.family or "Digits"
-                        if not by_family[fam] then
-                            by_family[fam] = {}
-                            local list = by_family[fam]
-                            items[#items + 1] = {
-                                text_func = function()
-                                    local cur = ClockScreen.FACE_BY_ID[settings().face]
-                                    return fam .. ((cur and cur.family == fam) and "  ✓" or "")
-                                end,
-                                sub_item_table = list,
-                            }
-                        end
-                        local list = by_family[fam]
-                        list[#list + 1] = {
-                            text = f.name .. "   21:45",
-                            -- draw this entry in the face's own font
-                            font_func = function(size) return ClockScreen.menuFaceFor(f, size) end,
-                            radio = true,
-                            checked_func = function() return settings().face == f.id end,
-                            callback = function()
-                                local s = settings(); s.face = f.id; save_settings(s)
-                            end,
-                        }
-                    end
-                    return items
+                    UIManager:nextTick(function()
+                        Ctl:guard(function() Ctl:start() end)
+                        Idle.ran = true
+                        self:scheduleIdle()
+                    end)
                 end,
             },
-            {
-                text_func = function()
-                    local p = settings().font_path
-                    local f = p and io.open(p, "rb")
-                    if f then f:close() else p = nil end
-                    return _("Font") .. ": " .. (p and p:match("([^/]+)$") or _("face default"))
-                end,
-                help_text = _("Each face comes with its own font. Pick another font here to use it on every face instead (each entry is shown in its own font)."),
-                sub_item_table_func = function()
-                    local items = { {
-                        text = _("Face default"),
-                        radio = true,
-                        checked_func = function() return settings().font_path == nil end,
-                        callback = function() local s = settings(); s.font_path = nil; save_settings(s) end,
-                        separator = true,
-                    } }
-                    local ok, FontList = pcall(require, "fontlist")
-                    local list = ok and FontList:getFontList() or {}
-                    local seen = {}
-                    for _, path in ipairs(list) do
-                        local base = path:match("([^/]+)$") or path
-                        if not seen[base] and base:lower():match("%.[ot]t[fc]$") then
-                            seen[base] = true
-                            items[#items + 1] = {
-                                text = base:gsub("%.[^.]+$", "") .. "   21:45",
-                                -- draw this entry in the font itself
-                                font_func = function(size) return ClockScreen.menuFaceForPath(path, size) end,
-                                radio = true,
-                                checked_func = function() return settings().font_path == path end,
-                                callback = function() local s = settings(); s.font_path = path; save_settings(s) end,
-                            }
-                        end
-                    end
-                    return items
-                end,
-            },
-            toggle_item(_("Show the date"), "show_date",
-                _("Show the day and date with the time. (On the 12-hour clock, AM or PM is always shown.)")),
             {
                 text = _("Show the clock instead of sleeping"),
                 help_text = _("When KOReader would go to sleep because you stopped using it, the desk clock appears instead, like a lock screen that always shows the right time.\n\nPress the power button to go straight back to where you were. In the clock's first minute you can also tap it, e.g. to start a timer; it then stays open until you exit.\n\nThe power button and the cover still put the Kindle to sleep as usual. Skipped while Keep-alive is on."),
@@ -859,15 +1707,112 @@ function DeskClock:addToMainMenu(menu_items)
             },
             {
                 text_func = function()
-                    local s = settings()
-                    local l = s.location
-                    if s.auto_location and type(l) == "table" and l.city then
-                        return T(_("Sunrise and sunset: %1"), l.city)
-                    end
-                    return s.auto_location and _("Sunrise and sunset: location not found yet")
-                        or _("Sunrise and sunset: estimated")
+                    local f = ClockScreen.FACE_BY_ID[settings().face] or ClockScreen.FACES[1]
+                    return _("Look") .. ": " .. f.name
                 end,
-                help_text = _("The Horizon and Field Watch faces show the sun. With your location it uses real sunrise and sunset times; without it, an estimate marked ~."),
+                sub_item_table = {
+                    {
+                        text_func = function()
+                            local f = ClockScreen.FACE_BY_ID[settings().face] or ClockScreen.FACES[1]
+                            return _("Clock face") .. ": " .. f.name
+                        end,
+                        help_text = _("25 faces in four families. Each entry is shown in the face's own font. You can also switch faces on the clock itself with ‹ face ›."),
+                        -- One submenu per family (Digits, Dials, Type, Ambient).
+                        sub_item_table_func = function()
+                            local items, by_family = {}, {}
+                            for _, f in ipairs(ClockScreen.FACES) do
+                                local fam = f.family or "Digits"
+                                if not by_family[fam] then
+                                    by_family[fam] = {}
+                                    local list = by_family[fam]
+                                    items[#items + 1] = {
+                                        text_func = function()
+                                            local cur = ClockScreen.FACE_BY_ID[settings().face]
+                                            return fam .. ((cur and cur.family == fam) and "  ✓" or "")
+                                        end,
+                                        sub_item_table = list,
+                                    }
+                                end
+                                local list = by_family[fam]
+                                list[#list + 1] = {
+                                    text = f.name .. "   21:45",
+                                    -- draw this entry in the face's own font
+                                    font_func = function(size) return ClockScreen.menuFaceFor(f, size) end,
+                                    radio = true,
+                                    checked_func = function() return settings().face == f.id end,
+                                    callback = function()
+                                        local s = settings()
+                                        s.face = f.id
+                                        local ok, pf = pcall(read_plan)
+                                        s.face_hold = ok and pf.plan and "?" or nil
+                                        save_settings(s)
+                                    end,
+                                }
+                            end
+                            return items
+                        end,
+                    },
+                    {
+                        text_func = function()
+                            local p = settings().font_path
+                            local f = p and io.open(p, "rb")
+                            if f then f:close() else p = nil end
+                            return _("Font") .. ": " .. (p and p:match("([^/]+)$") or _("face default"))
+                        end,
+                        help_text = _("Each face comes with its own font. Pick another font here to use it on every face instead (each entry is shown in its own font)."),
+                        sub_item_table_func = function()
+                            local items = { {
+                                text = _("Face default"),
+                                radio = true,
+                                checked_func = function() return settings().font_path == nil end,
+                                callback = function() local s = settings(); s.font_path = nil; save_settings(s) end,
+                                separator = true,
+                            } }
+                            local ok, FontList = pcall(require, "fontlist")
+                            local list = ok and FontList:getFontList() or {}
+                            local seen = {}
+                            for _, path in ipairs(list) do
+                                local base = path:match("([^/]+)$") or path
+                                if not seen[base] and base:lower():match("%.[ot]t[fc]$") then
+                                    seen[base] = true
+                                    items[#items + 1] = {
+                                        text = base:gsub("%.[^.]+$", "") .. "   21:45",
+                                        -- draw this entry in the font itself
+                                        font_func = function(size) return ClockScreen.menuFaceForPath(path, size) end,
+                                        radio = true,
+                                        checked_func = function() return settings().font_path == path end,
+                                        callback = function() local s = settings(); s.font_path = path; save_settings(s) end,
+                                    }
+                                end
+                            end
+                            return items
+                        end,
+                    },
+                    toggle_item(_("Show the date"), "show_date",
+                        _("Show the day and date with the time. (On the 12-hour clock, AM or PM is always shown.)")),
+                },
+            },
+            IS_KINDLE and connect:menu{
+                title = trmnl_text,
+                screen = screen_item(),
+                more = { quiet_item(), {
+                    text_func = check_text,
+                    help_text = _("Gets your TRMNL screen and what's next from the server now, and says what came. While it runs, the clock does that by itself, if Wi-Fi was on when you started it."),
+                    keep_menu_open = true,
+                    callback = check_now,
+                } },
+            } or {
+                text_func = list_text,
+                help_text = _("The next thing in your day, in one line under the clock face, and reminders. They come from a small file."),
+                sub_item_table = { quiet_item(), {
+                    text = _("About your list"),
+                    keep_menu_open = true,
+                    callback = function() say(list_info()) end,
+                } },
+            },
+            {
+                text = _("Weather and sun"),
+                help_text = _("For the faces that show them: Horizon and Field Watch. With your location they use real sunrise and sunset times; without it, an estimate marked ~."),
                 sub_item_table = {
                     {
                         text = _("Find my location automatically"),
@@ -892,37 +1837,25 @@ function DeskClock:addToMainMenu(menu_items)
                         enabled_func = function() return settings().auto_location end,
                         keep_menu_open = true,
                         callback = function(touchmenu_instance)
-                            local InfoMessage = require("ui/widget/infomessage")
-                            if not Location.online() then
-                                UIManager:show(InfoMessage:new{ text = _("Connect to Wi-Fi first.") })
-                                return
-                            end
-                            local loc, why = Location.lookup()
-                            local s = settings()
-                            local msg
-                            if loc then
-                                loc.at = os.time()
-                                s.location, s.location_tried = loc, loc.at
-                                save_settings(s)
-                                msg = T(_("Found: %1 (%2, %3)"), loc.city or "?", ("%.2f"):format(loc.lat), ("%.2f"):format(loc.lon))
-                            else
+                            drop_check()
+                            with_wifi(function()
+                                local loc, why = Location.lookup()
+                                local s = settings()
                                 s.location_tried = os.time()
+                                if loc then
+                                    loc.at = s.location_tried
+                                    s.location = loc
+                                end
                                 save_settings(s)
-                                msg = T(_("Couldn't look it up: %1"), why or "?")
-                            end
-                            UIManager:show(InfoMessage:new{ text = msg })
-                            if touchmenu_instance then touchmenu_instance:updateItems() end
+                                say(loc and T(_("Found: %1 (%2, %3)"), loc.city or "?", ("%.2f"):format(loc.lat), ("%.2f"):format(loc.lon))
+                                    or T(_("Couldn't look it up: %1"), why or "?"))
+                                if touchmenu_instance then touchmenu_instance:updateItems() end
+                            end)
                         end,
                     },
-                },
-            },
-            {
-                text = _("Weather"),
-                help_text = _("The Field Watch face can show the temperature and the sky, like a watch. Without it, it shows the next sunset or sunrise instead."),
-                sub_item_table = {
                     {
                         text = _("Show the weather"),
-                        help_text = _("When the clock starts while Wi-Fi is connected, it fetches a four-day hourly forecast from open-meteo.com, at most every three hours. This sends your approximate location (to about 10 km) and your public IP address to open-meteo.com.\n\nThe clock then shows each hour's forecast with Wi-Fi off. When the forecast runs out (after three to four days without a new start), it shows sunset and sunrise again.\n\nNeeds Sunrise and sunset › Find my location automatically.\n\nWeather data by Open-Meteo.com (CC BY 4.0)."),
+                        help_text = _("When the clock starts while Wi-Fi is connected, it fetches a four-day hourly forecast from open-meteo.com, at most every three hours. This sends your approximate location (to about 10 km) and your public IP address to open-meteo.com.\n\nThe clock then shows each hour's forecast. When the forecast runs out (after three to four days without a new start), it shows sunset and sunrise again.\n\nNeeds Weather and sun › Find my location automatically.\n\nWeather data by Open-Meteo.com (CC BY 4.0)."),
                         enabled_func = function() return settings().auto_location end,
                         checked_func = function() local s = settings(); return s.auto_location and s.weather end,
                         callback = function()
@@ -936,17 +1869,11 @@ function DeskClock:addToMainMenu(menu_items)
                 },
             },
             {
-                text = _("Battery and power"),
+                text = _("Battery"),
                 help_text = _("How the clock saves battery while it runs. The defaults are the measured best; you rarely need to change them."),
                 sub_item_table = {
-                    toggle_item(_("Deep sleep between minutes"), "deep_sleep",
-                        _("Between minute updates the Kindle deep-sleeps and wakes itself on a timer. This is what makes the clock last weeks on one charge.\n\nWhile it sleeps, touch doesn't work: press the power button first. When off, the clock stays awake: touch always works, but it uses much more battery.")),
-                    toggle_item(_("Turn Wi-Fi off while running"), "wifi_off",
-                        _("Wi-Fi is switched off while the clock runs and back on when you exit. Saves battery; leave it on unless something needs Wi-Fi meanwhile.")),
                     toggle_item(_("Turn the frontlight off while running"), "frontlight_off",
                         _("The frontlight is switched off while the clock runs and restored when you exit. The light uses a lot of battery.")),
-                    toggle_item(_("Update every 10 minutes at night"), "thin_night",
-                        _("Between 1 and 6 am, redraw only every 10 minutes instead of every minute, to save a little battery while you sleep.")),
                     {
                         -- The limit itself is in the Smart charge limit plugin.
                         text_func = function()
@@ -969,33 +1896,30 @@ function DeskClock:addToMainMenu(menu_items)
                             UIManager:show(InfoMessage:new{ text = text })
                         end,
                     },
-                    toggle_item(_("Pause background apps (experimental)"), "pause_apps",
-                        _("Pauses Amazon's background apps while the clock runs and resumes them on exit. Measured on a Paperwhite 5: no battery gain, so leave it off.")),
-                },
-            },
-            {
-                text_func = function()
-                    return settings().battery_log and _("Battery log: on") or _("Battery log: off")
-                end,
-                help_text = _("A record of the battery level while the clock runs, for checking how long a charge lasts."),
-                sub_item_table = {
-                    toggle_item(_("Keep a battery log"), "battery_log",
-                        _("While the clock runs, every 10 minutes add a line with the battery level and how often the clock slept and woke to /mnt/us/deskclock-battery.csv. Rows older than 30 days are removed when the clock starts.")),
                     {
-                        text = _("Clear battery log"),
-                        enabled_func = function() return lfs.attributes(BATTERY_LOG, "mode") == "file" end,
-                        keep_menu_open = true,
-                        callback = function(touchmenu_instance)
-                            local ConfirmBox = require("ui/widget/confirmbox")
-                            UIManager:show(ConfirmBox:new{
-                                text = _("Delete the battery log?\n\n/mnt/us/deskclock-battery.csv\n\nThis can't be undone."),
-                                ok_text = _("Delete"),
-                                ok_callback = function()
-                                    os.remove(BATTERY_LOG)
-                                    if touchmenu_instance then touchmenu_instance:updateItems() end
+                        text = _("Advanced"),
+                        sub_item_table = {
+                            toggle_item(_("Deep sleep between minutes"), "deep_sleep",
+                                _("Between minute updates the Kindle deep-sleeps and wakes itself on a timer. This is what makes the clock last weeks on one charge.\n\nWhile it sleeps, touch doesn't work: press the power button first. When off, the clock stays awake: touch always works, but it uses much more battery. Only turn it off if something misbehaves.")),
+                            toggle_item(_("Keep a battery log"), "battery_log",
+                                _("While the clock runs, every 10 minutes add a line with the battery level and how often the clock slept and woke to /mnt/us/deskclock-battery.csv. Rows older than 30 days are removed when the clock starts.")),
+                            {
+                                text = _("Clear battery log"),
+                                enabled_func = function() return lfs.attributes(BATTERY_LOG, "mode") == "file" end,
+                                keep_menu_open = true,
+                                callback = function(touchmenu_instance)
+                                    local ConfirmBox = require("ui/widget/confirmbox")
+                                    UIManager:show(ConfirmBox:new{
+                                        text = _("Delete the battery log?\n\n/mnt/us/deskclock-battery.csv\n\nThis can't be undone."),
+                                        ok_text = _("Delete"),
+                                        ok_callback = function()
+                                            os.remove(BATTERY_LOG)
+                                            if touchmenu_instance then touchmenu_instance:updateItems() end
+                                        end,
+                                    })
                                 end,
-                            })
-                        end,
+                            },
+                        },
                     },
                 },
             },
@@ -1005,7 +1929,7 @@ end
 
 -- KOReader exiting / restarting: these are broadcast before UIManager:quit()
 -- empties the window stack, so restore everything here.
-function DeskClock:onExit() Ctl:stop() end
-function DeskClock:onRestart() Ctl:stop() end
+function DeskClock:onExit() connect:drop(); Ctl:quit() end
+function DeskClock:onRestart() connect:drop(); Ctl:quit() end
 
 return DeskClock

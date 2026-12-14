@@ -17,8 +17,6 @@ local function at(h, m, s) return os.time{ year = 2026, month = 12, day = 9, hou
 -- clock maths
 eq(L.next_minute_target(at(10, 0, 0)), at(10, 1, 1), "next minute from :00")
 eq(L.next_minute_target(at(10, 0, 59)), at(10, 1, 1), "next minute from :59")
-eq(L.next_step_target(at(2, 3, 20), 10), at(2, 10, 1), "10-min step")
-eq(L.next_step_target(at(2, 10, 0), 10), at(2, 20, 1), "10-min step on boundary")
 eq(L.in_hours(at(2, 0, 0), 1, 6), true, "in 1-6")
 eq(L.in_hours(at(6, 0, 0), 1, 6), false, "6 not in 1-6")
 eq(L.in_hours(at(23, 0, 0), 22, 6), true, "cross midnight")
@@ -26,13 +24,10 @@ eq(L.sleep_seconds(at(10, 1, 1), at(10, 0, 30)), 31, "sleep secs")
 eq(L.sleep_seconds(at(10, 0, 0), at(10, 0, 5)), 1, "sleep secs floor 1")
 
 -- wake target
-local thin = { enabled = true, from_h = 1, to_h = 6, step_min = 10 }
-eq(L.wake_target(at(10, 0, 10), nil, { thin = thin }), at(10, 1, 1), "day: minute")
-eq(L.wake_target(at(2, 0, 10), nil, { thin = thin }), at(2, 10, 1), "night: 10 min")
 local p = L.new_pomo(); L.start(p, at(10, 0, 0) - 25 * 60 + 20) -- ends at 10:00:20
-eq(L.wake_target(at(10, 0, 5), p, {}), at(10, 0, 21), "pomo end before minute")
+eq(L.wake_target(at(10, 0, 5), p), at(10, 0, 21), "pomo end before minute")
 L.pause(p, at(10, 0, 5))
-eq(L.wake_target(at(10, 0, 5), p, {}), at(10, 1, 1), "paused pomo ignored")
+eq(L.wake_target(at(10, 0, 5), p), at(10, 1, 1), "paused pomo ignored")
 
 -- classify
 eq(L.classify_wake(100, 160, 160), "normal", "on time")
@@ -189,7 +184,7 @@ eq(F.ends_at, nil, "focus: paused has no alarm")
 eq(L.timer_running(F), true, "focus: paused still shown")
 eq(L.timer_minutes_left(F, 1000 + 40 * 60), 3, "focus: paused minutes frozen")
 eq(L.timer_next_change(F, 1000 + 40 * 60), nil, "focus: paused no minute wakes")
-eq(L.wake_target(at(10, 0, 10), F, {}), at(10, 1, 1), "focus: paused wakes each minute")
+eq(L.wake_target(at(10, 0, 10), F), at(10, 1, 1), "focus: paused wakes each minute")
 L.focus_toggle_pause(F, 2000)
 eq(F.ends_at, 2000 + 3 * 60, "focus: resumed")
 eq(L.timer_check(F, 2000 + 3 * 60 + 600), "late", "focus: slept past a phase -> stop, no flash")
@@ -290,6 +285,25 @@ do
     eq(#keep, 4, "log: newer rows and non-rows kept")
     local k2, d2 = L.log_trim({ "time,event" }, now)
     eq(d2, 0, "log: header-only file untouched"); eq(#k2, 1, "log: header-only keeps header")
+end
+
+-- blink_level(was, min, max, percent): how bright an alert's blink gets
+eq(L.blink_level(0, 0, 24, 50), 12, "blink: light off, half")
+eq(L.blink_level(5, 0, 24, 100), 24, "blink: full")
+eq(L.blink_level(12, 0, 24, 20), 18, "blink: always clearly brighter than it was")
+eq(L.blink_level(22, 0, 24, 50), 24, "blink: near the top")
+eq(L.blink_level(24, 0, 24, 100), nil, "blink: already at the top, nothing to raise")
+eq(L.blink_level(nil, 0, 24, 100), nil, "blink: level unknown, leave the light alone")
+
+-- wrap(text, max_w, width): lines for the half beside the clock
+do
+    local function w(s) return #s end   -- every character is 1 wide
+    local function wr(text, max) local t = L.wrap(text, max, w); return t and table.concat(t, "|") end
+    eq(wr("Run", 10), "Run", "wrap: one word"); eq(wr("Free time", 10), "Free time", "wrap: fits")
+    eq(wr("Pack up. Run in 20 min", 10), "Pack up.|Run in|20 min", "wrap: a sentence starts a line, and lines are even")
+    eq(wr("Pack up. Run in 20 min", 22), "Pack up.|Run in 20 min", "wrap: sentences stay apart")
+    eq(wr("a 6.30 call", 20), "a 6.30 call", "wrap: a dot inside a word"); eq(wr("  two   words ", 20), "two words", "wrap: spare spaces")
+    eq(wr("Antidisestablishment", 10), nil, "wrap: a word too wide"); eq(wr("", 10), "", "wrap: nothing")
 end
 
 print(("%d passed, %d failed"):format(pass, fail))
