@@ -197,7 +197,7 @@ The exact rules for the whole file are in [docs/my-day.schema.json](docs/my-day.
 The screen shows only if it has [a place for the clock](#the-clock-in-the-picture): then it is up all day, with the clock in it, and at night you see only the clock. **Quiet at night** says when night is; with Quiet at night off, the screen shows all the time. A screen without that place is never shown, so the clock can't be hidden, also not by a server's welcome page. Connect ticks **Show TRMNL screen** the first time; after that, the checkbox is yours.
 
 - **If you have your device's API key,** you can enter it with **Advanced › Type the API key**.
-- **The picture is downloaded** every hour while the screen shows, about 17 times a day with the usual quiet hours (every half hour if it shows for less than about 11 hours). Never more than 24 checks a day. It is scaled to fit. Screens are made for a Kindle on its side: standing upright, you see the clock, and no screen is downloaded.
+- **The picture is downloaded** every hour while the screen shows, about 17 times a day with the usual quiet hours (every half hour if it shows for less than about 11 hours). Never more than 24 checks a day. It is scaled to fit. Screens are made for a Kindle on its side: standing upright, you see only the clock, and it downloads no screen on its own.
 - **To see your live clock in it,** give it [a place in the picture](#the-clock-in-the-picture).
 - **If the server gives your device a new key,** a clock connected with the button asks for it by itself.
 - **Disconnect** makes the clock forget the key. What's next stays.
@@ -228,7 +228,7 @@ The screen shows only if it has [a place for the clock](#the-clock-in-the-pictur
 
 With a file of your own, your list's `grid`, if it has one, says when the TRMNL screen shows.
 
-**What the Kindle sends:** to connect, its Wi-Fi address. With each picture it asks for, your device's key and address, the screen size and which way it's turned, the battery level, whether it's charging and the Wi-Fi signal: what TRMNL's own KOReader plugin sends, plus which way the screen is turned. Your server shows these on its device page. With `"log": true` it also sends a line like "plan ok, battery 72%, Wi-Fi took 13 s" after every check, with the clock's version and the last error if earlier checks failed. Never your books or your place.
+**What the Kindle sends:** to connect, its Wi-Fi address. With each picture it asks for, your device's key and address, the screen size, the battery level, whether it's charging and the Wi-Fi signal: the same as TRMNL's own KOReader plugin. Your server shows these on its device page. With `"log": true` it also sends a line like "plan ok, battery 72%, Wi-Fi took 13 s" after every check, with the clock's version and the last error if earlier checks failed. Never your books or your place.
 
 **When it goes online** can be part of the list:
 
@@ -409,7 +409,7 @@ Portrait and landscape both work: the clock opens in whichever way KOReader is t
 The pure logic has no KOReader dependencies, so you can unit-test it with plain LuaJIT:
 
 ```sh
-cd tests && TZ=UTC luajit test_logic.lua   # 203 tests
+cd tests && TZ=UTC luajit test_logic.lua   # the logic tests
 for t in test_*.lua; do TZ=UTC luajit $t; done   # all of them
 ```
 

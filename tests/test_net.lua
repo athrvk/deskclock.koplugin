@@ -214,18 +214,6 @@ do
     -- a picture, and the same one again
     local SHOW = '{ status = 0, image_url = "/p.png", filename = "p-1.png" }'
     x, seen = go{ ["/api/display"] = SHOW, ["/p.png"] = PNG }; eq(x.ok, true, "a picture: " .. tostring(x.why)); eq(x.body, "p-1.png", "with its name"); eq(x.bytes, #PNG, "and size"); eq(seen, "/api/display OLD, /p.png", "the key goes to the server only")
-    -- with each picture: the panel's own size however it stands, and TRMNL's word for how it stands
-    do local Screen = modules.device.screen
-        local function says(w, h, mode, want, msg)
-            Screen.getWidth, Screen.getHeight = function() return w end, function() return h end
-            Screen.getRotationMode = mode and function() return mode end or nil
-            go{ ["/api/display"] = SHOW, ["/p.png"] = PNG }; local q = asked[1].h
-            eq(q.Orientation, want, msg); eq(q.Width .. "x" .. q.Height, "1236x1648", msg .. ": the panel size"); eq(q["png-width"] .. "x" .. q["png-height"], "1236x1648", msg .. ": and the second pair")
-        end
-        says(1648, 1236, 1, "landscape_right", "turned clockwise"); says(1648, 1236, 3, "landscape_left", "turned the other way")
-        says(1236, 1648, 0, "portrait_upright", "upright"); says(1236, 1648, 2, "portrait_upside_down", "upside down")
-        says(1648, 1236, 0, "landscape_right", "a panel that is sideways by nature"); says(1648, 1236, nil, "landscape_right", "no rotation to ask"); says(1236, 1648, nil, "portrait_upright", "no rotation, upright")
-    end
     local have = { name = "p-1.png", bytes = #PNG }
     x, seen = go({ ["/api/display"] = SHOW, ["/p.png"] = PNG }, nil, { have = function() return have end }); eq(x.ok and x.same, true, "the same name: it's the one we have"); eq(x.bytes, #PNG, "same: its size"); eq(seen, "/api/display OLD", "not downloaded again")
     local function again(msg, h) local y, z = go({ ["/api/display"] = SHOW, ["/p.png"] = PNG }, nil, { have = function() return h end }); eq(y.ok and not y.same and z, "/api/display OLD, /p.png", msg) end

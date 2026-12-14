@@ -130,6 +130,15 @@ D = run{ name = "not a Kindle", not_kindle = true, plan = plan() }
 eq(find(D.menu(), "TRMNL"), nil, "not a Kindle: no TRMNL"); eq(text(D.menu()[3]):find("What's next", 1, true), 1, "not a Kindle: the list in the first section"); eq(D.menu()[3].separator, true, "not a Kindle: the section ends there"); t = find(D.menu(), "What's next"); eq(text(t), "What's next: 6 items", "not a Kindle: the list"); eq(table.concat(tree(t.sub_item_table), "|"), "Quiet at night: 0:00 to 7:00|  From: 0:00|  To: 7:00|About your list", "not a Kindle: its entries")
 t.sub_item_table[2].callback(); eq(D.message:find(D.dir .. "/deskclock-plan.json", 1, true) ~= nil, true, "not a Kindle: says where the file is")
 
+-- a clock started by hand: only a Kindle keeps a timer for it (to say it is in use)
+for _, c in ipairs({ { "a Kindle", false, 1 }, { "not a Kindle", true, 0 } }) do
+    D = run{ name = "by hand, " .. c[1], not_kindle = c[2], idle = true, plan = false, hours = 0.01 }
+    D.store.deskclock.idle_clock = false   -- "idle" only so that the plugin is set up; the setting itself is off
+    D.start(); table.remove(D.q).f()
+    local n = 0; for _, t in ipairs(D.q) do if t.f == D.plugin.idle_task then n = n + 1 end end
+    eq(n, c[3], c[1] .. ": timers after starting by hand")
+end
+
 -- settings that are gone: an old one changes nothing
 D = run{ name = "old settings", plan = plan(function(p) p.look = { face = "words" }; p.items.run.remind.alert = { flash = 2 } end), start = at("17:45:20"), hours = 0.2,
     settings = { my_day = false, myday_look = false, myday_flash = false, myday_blink = false, wifi_off = true, thin_night = true, pause_apps = true, pause_list = { "x" }, airplane = true } }

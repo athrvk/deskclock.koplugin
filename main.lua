@@ -1745,7 +1745,7 @@ function DeskClock:addToMainMenu(menu_items)
                     if touchmenu_instance then touchmenu_instance:closeMenu() end
                     UIManager:nextTick(function()
                         Ctl:guard(function() Ctl:start() end)
-                        Idle.ran = true
+                        Idle.ran = IS_KINDLE   -- only a Kindle needs telling that it is in use
                         self:scheduleIdle()
                     end)
                 end,
