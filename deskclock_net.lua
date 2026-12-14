@@ -377,14 +377,24 @@ local function send_status(account, opts, result)
     return { ok = reply ~= nil, body = "", why = why }
 end
 
+-- TRMNL's word for how a screen stands, from its shape and KOReader's rotation.
+-- Which way round each landscape is, TRMNL doesn't say.
+local function orientation(w, h, mode)
+    local flipped = mode == 2 or mode == 3
+    if w > h then return flipped and "landscape_left" or "landscape_right" end
+    return flipped and "portrait_upside_down" or "portrait_upright"
+end
+
 -- What to show now? See display_reply.
 local function ask_display(account, key)
     local headers, why = device_headers(account)
     if not headers then return { ok = false, why = why } end
     headers["access-token"] = key
-    -- The Kindle's own size, however it's turned right now.
+    -- Which way it stands, and the panel's own size however it's turned: TRMNL's firmware sends
+    -- the two the same way.
     local Screen = require("device").screen
     local w, h = Screen:getWidth(), Screen:getHeight()
+    headers["Orientation"] = orientation(w, h, Screen.getRotationMode and Screen:getRotationMode())
     w, h = tostring(math.min(w, h)), tostring(math.max(w, h))
     headers["Width"], headers["Height"], headers["png-width"], headers["png-height"] = w, h, w, h   -- LaraPaper reads the second pair
     local ok, sent = pcall(function() return Status.headers(readings()) end)   -- never in the way of the picture

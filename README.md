@@ -228,7 +228,7 @@ The screen shows only if it has [a place for the clock](#the-clock-in-the-pictur
 
 With a file of your own, your list's `grid`, if it has one, says when the TRMNL screen shows.
 
-**What the Kindle sends:** to connect, its Wi-Fi address. With each picture it asks for, your device's key and address, the screen size, the battery level, whether it's charging and the Wi-Fi signal: the same as TRMNL's own KOReader plugin. Your server shows these on its device page. With `"log": true` it also sends a line like "plan ok, battery 72%, Wi-Fi took 13 s" after every check, with the clock's version and the last error if earlier checks failed. Never your books or your place.
+**What the Kindle sends:** to connect, its Wi-Fi address. With each picture it asks for, your device's key and address, the screen size and which way it's turned, the battery level, whether it's charging and the Wi-Fi signal: what TRMNL's own KOReader plugin sends, plus which way the screen is turned. Your server shows these on its device page. With `"log": true` it also sends a line like "plan ok, battery 72%, Wi-Fi took 13 s" after every check, with the clock's version and the last error if earlier checks failed. Never your books or your place.
 
 **When it goes online** can be part of the list:
 
