@@ -5,6 +5,7 @@ Desk clock faces, family F: "Ambient". Time read through shapes and patterns.
   f4_horizon  Horizon    the sun crosses the sky by day, the moon by night
   f5_tally    Tally Wall a scratched bar per finished hour, 60 minute dots
   f6_chalk    Chalkboard hatched chalk numerals, the month up the side
+  f7_field    Field Watch stacked digits, the weather and your reading
 
 Layout is authored in device pixels (1236 x 1648) and scaled by W and H.
 Everything that varies (birds, stars, the lean of tally bars) comes from a
@@ -609,9 +610,255 @@ local function paint_chalk(bb, ctx)
     end
 end
 
+-- ---------------------------------------------------------------- F7 Field Watch
+-- A field watch's data screen: hours over minutes (black over grey), the date
+-- climbing a rule beside them with the weather below it, and a strip with the
+-- book you are reading and the reading streak. In landscape the digits take the
+-- full height and everything else stacks on the right. The date is part of the
+-- design: always shown. Without weather the next sunset or sunrise takes its
+-- place; without reading statistics, the week and the day of the year.
+
+-- The next sunrise or sunset as label, "17:52". Without a usable location it
+-- is the rough estimate, so it is rounded to 15 minutes and marked "~".
+local function next_sun(ctx)
+    local tt = ctx.t.hour + ctx.t.min / 60
+    local function at(now, month)
+        local loc = ctx.loc
+        local rise, set
+        if loc then rise, set = ctx.logic.sun_times(now, loc.lat, loc.lon) end
+        if rise then return rise, set, true end
+        rise, set = sun_times(month)
+        return floor(rise * 4 + 0.5) / 4, floor(set * 4 + 0.5) / 4, false
+    end
+    local rise, set, real = at(ctx.now, ctx.t.month)
+    local day = tt >= rise and tt < set
+    local h = day and set or rise
+    if tt >= set then                                  -- tonight: tomorrow's sunrise
+        local tm = ctx.now + 86400
+        h, set, real = at(tm, os.date("*t", tm).month)
+    end
+    local m = floor(h * 60 + 0.5) % 1440
+    local hh = floor(m / 60)
+    if ctx.twelve then hh = (hh + 11) % 12 + 1 end
+    return day, day and "SUNSET" or "SUNRISE",
+        (real and "" or "~") .. string.format(ctx.twelve and "%d:%02d" or "%02d:%02d", hh, m % 60)
+end
+
+-- What each kind of weather (deskclock_weather) is called, by day and by night.
+local SKY = { clear = "SUNNY", partly = "CLOUDY", overcast = "OVERCAST", fog = "FOG",
+    drizzle = "DRIZZLE", rain = "RAIN", snow = "SNOW", storm = "STORM" }
+local SKY_NIGHT = { clear = "CLEAR" }
+
+-- A line-drawn weather symbol that fits in a circle of radius R around (x, y).
+local function sky_icon(D, bb, kind, day, x, y, R)
+    local BLACK, WHITE = D.BLACK, D.WHITE
+    local w = max(3, R * 0.095)                        -- pen width
+    local function sun(cx, cy, r)
+        for k = 0, 11 do
+            local x0, y0 = D.polar(cx, cy, r * 1.42, k * pi / 6)
+            local xe, ye = D.polar(cx, cy, r * 1.80, k * pi / 6)
+            capsule(D, bb, x0, y0, xe, ye, w, BLACK)
+        end
+        disc(D, bb, cx, cy, r, BLACK)
+        disc(D, bb, cx, cy, r - w, WHITE)
+    end
+    local function moon(cx, cy, r)
+        disc(D, bb, cx, cy, r, BLACK)
+        disc(D, bb, cx + r * 0.44, cy - r * 0.29, r * 0.83, WHITE)
+    end
+    -- a cloud `cw` wide whose flat base is at `cy`: black, then white inside
+    local function cloud(cx, cy, cw)
+        for pass = 0, 1 do
+            local in_, c = pass * w, pass == 0 and BLACK or WHITE
+            disc(D, bb, cx - cw * 0.30, cy - cw * 0.20, cw * 0.20 - in_, c)
+            disc(D, bb, cx - cw * 0.04, cy - cw * 0.34, cw * 0.27 - in_, c)
+            disc(D, bb, cx + cw * 0.28, cy - cw * 0.22, cw * 0.22 - in_, c)
+            D.rect(bb, cx - cw * 0.30, cy - cw * 0.30 + in_, cw * 0.58, cw * 0.30 - 2 * in_, c)
+        end
+    end
+    if kind == "clear" then
+        if day then sun(x, y, R * 0.55) else moon(x, y, R * 0.78) end
+    elseif kind == "partly" then
+        if day then sun(x + R * 0.34, y - R * 0.30, R * 0.36) else moon(x + R * 0.40, y - R * 0.40, R * 0.46) end
+        cloud(x - R * 0.12, y + R * 0.72, R * 1.55)
+    elseif kind == "fog" then
+        for i = 0, 3 do
+            local dx = (i % 2 == 0 and -1 or 1) * R * 0.14
+            capsule(D, bb, x - R * 0.70 + dx, y - R * 0.60 + i * R * 0.40, x + R * 0.70 + dx, y - R * 0.60 + i * R * 0.40, w, BLACK)
+        end
+    elseif kind == "overcast" then
+        cloud(x, y + R * 0.50, R * 1.85)
+    else
+        cloud(x, y + R * 0.22, R * 1.65)
+        local top = y + R * 0.44
+        if kind == "storm" then
+            capsule(D, bb, x + R * 0.12, top - R * 0.06, x - R * 0.14, top + R * 0.26, w, BLACK)
+            capsule(D, bb, x - R * 0.14, top + R * 0.26, x + R * 0.12, top + R * 0.26, w, BLACK)
+            capsule(D, bb, x + R * 0.12, top + R * 0.26, x - R * 0.12, top + R * 0.56, w, BLACK)
+        else
+            for i = -1, 1 do
+                local dx = x + i * R * 0.46
+                if kind == "snow" then
+                    disc(D, bb, dx, top + R * (i == 0 and 0.42 or 0.14), R * 0.105, BLACK)
+                elseif kind == "drizzle" then
+                    capsule(D, bb, dx + R * 0.04, top + R * 0.06, dx - R * 0.04, top + R * 0.22, w, BLACK)
+                else
+                    capsule(D, bb, dx + R * 0.10, top, dx - R * 0.10, top + R * 0.48, w, BLACK)
+                end
+            end
+        end
+    end
+end
+
+local function field_layout(ctx)
+    local D, W, H, st = ctx.D, ctx.W, ctx.H, ctx.store
+    local key = W .. "x" .. H .. "|" .. tostring(ctx.font)
+    local L = st.f7
+    if L and L.key == key then return L end
+    if st.f7_src then D.free_glyphs(st.f7_src) end
+    if st.f7_digits then D.free_glyphs(st.f7_digits) end
+    if st.f7_date then D.free_glyphs(st.f7_date) end
+    st.f7_date = nil
+    local wide = W > H
+    local s = min(W, H) / 1236
+    L = { key = key, s = s, wide = wide, line = max(3, floor(6 * s)) }
+    local M = floor(84 * s)
+    L.M = M
+    if wide then
+        L.vx, L.v0, L.v1 = floor(W * 0.52), M, H - M           -- the rule by the date
+        L.dw, L.top, L.bot = L.vx - M - floor(52 * s), M, H - M
+        L.px0, L.px1 = L.vx + floor(214 * s), W - M            -- the stacked panels
+    else
+        L.hy = H - floor(318 * s)                               -- the rule under the digits
+        L.vx, L.v0, L.v1 = floor(W * 0.685), M, L.hy - floor(56 * s)
+        L.dw, L.top, L.bot = L.vx - M - floor(48 * s), M, L.hy - floor(56 * s)
+    end
+    local gap = floor(54 * s)
+    L.rh = floor((L.bot - L.top - gap) / 2)
+    local name = D.font_name(INTER_B, SANS_B, ctx.font)
+    local m = D.fit_digits(name, SANS_B, 2, false, L.dw, L.rh)
+    L.m, L.tall = m, max(1, min(1.3, L.rh / max(1, m.top + m.bottom)))
+    L.step = L.dw - m.cell                             -- second digit flush with the rule's gap
+    st.f7_src = m
+    st.f7_digits = { glyphs = {}, owned = {} }
+    st.f7 = L
+    return L
+end
+
+local function paint_field(bb, ctx)
+    local D, t, st = ctx.D, ctx.t, ctx.store
+    local BLACK, GREY = D.BLACK, D.grey(0.47)
+    local L = field_layout(ctx)
+    local s, m = L.s, L.m
+
+    -- the digits, stretched to fill their row
+    local set = st.f7_digits
+    local ih = (m.top + m.bottom) * L.tall
+    local function row(text, y0, color)
+        local base = y0 + (L.rh - ih) / 2 + m.top * L.tall
+        for i = 1, 2 do
+            local ch = text:sub(i, i)
+            local g = D.own_glyph(m, ch)
+            if g then
+                local b = set.glyphs[ch]
+                if not b then
+                    b = D.stretch_bb(g.bb, g.bb:getWidth(), g.bb:getHeight() * L.tall)
+                    set.glyphs[ch] = b
+                    set.owned[#set.owned + 1] = b
+                end
+                local w, h = b:getWidth(), b:getHeight()
+                bb:colorblitFrom(b, floor(L.M + (i - 1) * L.step + (m.cell - w) / 2),
+                    floor(base - g.t * L.tall), 0, 0, w, h, color)
+            end
+        end
+    end
+    local hh, mm = ctx.logic.clock_parts(ctx.now, ctx.twelve)
+    if #hh == 1 then hh = "0" .. hh end                -- a watch always fills both places
+    row(hh, L.top, BLACK)
+    row(mm, L.bot - L.rh, GREY)
+
+    -- the rule, and the date (with AM/PM) climbing it: drawn once a day
+    D.rect(bb, L.vx, L.v0, L.line, L.v1 - L.v0, BLACK)
+    local text = DAYS[t.wday]:sub(1, 3):upper() .. " " .. t.day .. " " .. MONTHS[t.month]:sub(1, 3)
+    if ctx.twelve then text = text .. "  " .. ampm(t) end
+    local words = st.f7_date
+    if not words or words.text ~= text then
+        if words then D.free_glyphs(words) end
+        local f = face(ctx, INTER_B, SANS_B, (L.wide and 120 or 84) * s)
+        local mask = require("deskclock_chalk").text(f, text, { rotate = true, plain = true, track = 5 * s })
+        words = { text = text, bb = mask, owned = { mask }, glyphs = {} }
+        st.f7_date = words
+    end
+    local dw, dh = words.bb:getWidth(), words.bb:getHeight()
+    local dx = L.vx + L.line + floor(52 * s)
+    bb:colorblitFrom(words.bb, dx, L.wide and floor((L.v0 + L.v1 - dh) / 2) or L.v0, 0, 0, dw, dh, BLACK)
+
+    local fl = face(ctx, INTER_M, SANS, 54 * s)
+    local function value(text, px, x, base, align)
+        D.text_baseline(bb, face(ctx, INTER_B, SANS_B, px * s), text, x, base, align, BLACK)
+    end
+    local function name(text, x, base, align)
+        spaced(D, bb, fl, text, x, base, align, BLACK, floor(3 * s))
+    end
+
+    -- the sky: the weather now, or else the next sunset or sunrise
+    local day, sun_label, sun_time = next_sun(ctx)
+    local big, word, icon, px = sun_time, sun_label, "clear", L.wide and 124 or 80
+    if ctx.weather then
+        local temp, kind = ctx.weather(ctx.now)
+        if temp then
+            big, icon, px = temp .. "\194\176", kind, L.wide and 176 or 152
+            if #tostring(temp) > 2 and not L.wide then px = 120 end   -- "-12", "104"
+            word = not day and SKY_NIGHT[kind] or SKY[kind] or ""
+        end
+    end
+
+    -- the strip: book and streak; calendar facts stand in for gaps
+    local read = ctx.reading and ctx.reading(ctx.now) or {}
+    local cells, spare = {}, {
+        { "WEEK", tostring(tonumber(os.date("%V", ctx.now)) or "-") },
+        { "DAY", tostring(t.yday) },
+    }
+    local function cell(have, label_text, text)
+        cells[#cells + 1] = have and { label_text, text } or table.remove(spare, 1)
+    end
+    cell(read.percent, "BOOK", (read.percent or 0) .. "%")
+    cell(read.streak, "STREAK", (read.streak or 0) .. "d")
+
+    if L.wide then
+        local cx, rh = floor((L.px0 + L.px1) / 2), floor(236 * s)
+        sky_icon(D, bb, icon, day, cx, L.v0 + 124 * s, 124 * s)
+        value(big, px, cx, L.v0 + floor(412 * s), "center")
+        name(word, cx, L.v0 + floor(490 * s), "center")
+        for i, c in ipairs(cells) do
+            local y = L.v1 - (3 - i) * rh
+            D.rect(bb, L.px0, y, L.px1 - L.px0, L.line, BLACK)
+            local base = y + floor(rh / 2 + 40 * s)
+            name(c[1], L.px0, base, "left")
+            value(c[2], 124, L.px1, base, "right")
+        end
+    else
+        local x1 = ctx.W - L.M
+        local cx = floor((L.vx + L.line + x1) / 2) + floor(8 * s)
+        sky_icon(D, bb, icon, day, cx, L.v1 - 84 * s, 84 * s)
+        name(word, cx, L.v1 - floor(206 * s), "center")
+        value(big, px, cx, L.v1 - floor(276 * s), "center")
+        D.rect(bb, L.M, L.hy, x1 - L.M, L.line, BLACK)
+        local b0, b1 = L.hy + floor(48 * s), ctx.H - L.M
+        local cw, base = (x1 - L.M) / 2, floor((b0 + b1) / 2 + 72 * s)
+        for i, c in ipairs(cells) do
+            local x = L.M + (i - 0.5) * cw
+            if i > 1 then D.rect(bb, x - cw / 2 - L.line / 2, b0, L.line, b1 - b0, BLACK) end
+            name(c[1], x, base - floor(102 * s), "center")
+            value(c[2], 116, x, base, "center")
+        end
+    end
+end
+
 return {
     { id = "f1_daygrid", name = "Day Grid", file = INTER_M, fallback = SANS, paint = paint_daygrid },
     { id = "f4_horizon", name = "Horizon", file = INTER_M, fallback = SANS, paint = paint_horizon },
     { id = "f5_tally", name = "Tally Wall", file = INTER_M, fallback = SANS, paint = paint_tally },
     { id = "f6_chalk", name = "Chalkboard", file = COURIER, fallback = SERIF_B, paint = paint_chalk },
+    { id = "f7_field", name = "Field Watch", file = INTER_B, fallback = SANS_B, paint = paint_field },
 }

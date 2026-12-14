@@ -21,6 +21,8 @@ local T = require("ffi/util").template
 local logic = require("deskclock_logic")
 local sleeper = require("deskclock_sleeper")
 local Location = require("deskclock_location")
+local Reading = require("deskclock_reading")
+local Weather = require("deskclock_weather")
 local ClockScreen = require("deskclock_screen")
 
 local IS_KINDLE = Device:isKindle()
@@ -49,8 +51,11 @@ local DEFAULTS = {
     -- longer used here (no default written), but kept in saved settings: the
     -- Smart charge limit plugin takes them over on its first start.
     auto_location = false,    -- weekly IP-based location lookup for real sun times
+    weather = false,          -- fetch a forecast at clock start (needs auto_location)
+    fahrenheit = false,       -- show the temperature in F instead of C
     idle_clock = false,       -- show the clock instead of KOReader's idle sleep
     -- location = { lat, lon, city, at } once found; location_tried = last attempt
+    -- forecast = { from, temp, code, at, lat, lon } once fetched
 }
 
 local function settings()
@@ -176,6 +181,26 @@ function Ctl:twelveHour() return G_reader_settings:isTrue("twelve_hour_clock") e
 
 function Ctl:controlsVisible() return self:now() < self.controls_until end
 
+-- Book progress and reading streak (see deskclock_reading), read when a face
+-- first asks and again after midnight.
+function Ctl.reading(now)
+    local day = os.date("%Y-%m-%d", now)
+    if Ctl.reading_day ~= day then
+        Ctl.reading_day, Ctl.reading_data = day, Reading.load(now)
+    end
+    return Ctl.reading_data
+end
+
+-- Temperature in the user's unit and the kind of weather; nil when it is
+-- switched off or the last forecast has run out.
+function Ctl.weather(now)
+    local s = Ctl.s
+    if not (s and s.auto_location and s.weather) then return nil end
+    local c, kind = Weather.at(s.forecast, now)
+    if not c then return nil end
+    return math.floor((s.fahrenheit and c * 1.8 + 32 or c) + 0.5), kind
+end
+
 function Ctl:batteryText()
     if not IS_KINDLE then return nil end
     local p = sleeper.battery_percent()
@@ -220,6 +245,18 @@ function Ctl:start()
         if loc then loc.at = now; s.location = loc end
         save_settings(s)
     end
+    -- Optional forecast, on the same terms: only while Wi-Fi is already on.
+    if s.auto_location and s.weather and type(s.location) == "table"
+        and Weather.stale(s.forecast, s.location, now) and Location.online() then
+        local InfoMessage = require("ui/widget/infomessage")
+        local msg = InfoMessage:new{ text = _("Getting the weather…") }
+        UIManager:show(msg)
+        UIManager:forceRePaint()
+        local w = Weather.fetch(s.location, now)
+        UIManager:close(msg)
+        if w then s.forecast = w; save_settings(s) end   -- else keep the old one
+    end
+    self.reading_day, self.reading_data = nil, nil
 
     -- Build the widget first: if that fails, nothing on the device has changed.
     self.s = s
@@ -737,7 +774,7 @@ function DeskClock:addToMainMenu(menu_items)
                     local f = ClockScreen.FACE_BY_ID[settings().face] or ClockScreen.FACES[1]
                     return _("Clock face") .. ": " .. f.name
                 end,
-                help_text = _("24 faces in four families. Each entry is shown in the face's own font. You can also switch faces on the clock itself with ‹ face ›."),
+                help_text = _("25 faces in four families. Each entry is shown in the face's own font. You can also switch faces on the clock itself with ‹ face ›."),
                 -- One submenu per family (Digits, Dials, Type, Ambient).
                 sub_item_table_func = function()
                     local items, by_family = {}, {}
@@ -830,7 +867,7 @@ function DeskClock:addToMainMenu(menu_items)
                     return s.auto_location and _("Sunrise and sunset: location not found yet")
                         or _("Sunrise and sunset: estimated")
                 end,
-                help_text = _("The Horizon face shows the sun. With your location it uses real sunrise and sunset times; without it, an estimate marked ~."),
+                help_text = _("The Horizon and Field Watch faces show the sun. With your location it uses real sunrise and sunset times; without it, an estimate marked ~."),
                 sub_item_table = {
                     {
                         text = _("Find my location automatically"),
@@ -839,7 +876,7 @@ function DeskClock:addToMainMenu(menu_items)
                         callback = function()
                             local s = settings()
                             s.auto_location = not s.auto_location
-                            if not s.auto_location then s.location, s.location_tried = nil, nil end
+                            if not s.auto_location then s.location, s.location_tried, s.forecast = nil, nil, nil end
                             save_settings(s)
                         end,
                     },
@@ -877,6 +914,25 @@ function DeskClock:addToMainMenu(menu_items)
                             if touchmenu_instance then touchmenu_instance:updateItems() end
                         end,
                     },
+                },
+            },
+            {
+                text = _("Weather"),
+                help_text = _("The Field Watch face can show the temperature and the sky, like a watch. Without it, it shows the next sunset or sunrise instead."),
+                sub_item_table = {
+                    {
+                        text = _("Show the weather"),
+                        help_text = _("When the clock starts while Wi-Fi is connected, it fetches a four-day hourly forecast from open-meteo.com, at most every three hours. This sends your approximate location (to about 10 km) and your public IP address to open-meteo.com.\n\nThe clock then shows each hour's forecast with Wi-Fi off. When the forecast runs out (after three to four days without a new start), it shows sunset and sunrise again.\n\nNeeds Sunrise and sunset › Find my location automatically.\n\nWeather data by Open-Meteo.com (CC BY 4.0)."),
+                        enabled_func = function() return settings().auto_location end,
+                        checked_func = function() local s = settings(); return s.auto_location and s.weather end,
+                        callback = function()
+                            local s = settings()
+                            s.weather = not s.weather
+                            if not s.weather then s.forecast = nil end
+                            save_settings(s)
+                        end,
+                    },
+                    toggle_item(_("Temperature in °F"), "fahrenheit"),
                 },
             },
             {

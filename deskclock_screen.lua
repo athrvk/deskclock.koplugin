@@ -454,6 +454,9 @@ function ClockScreen:paintClock(bb, L, face_def, now)
             now = now, t = os.date("*t", now),
             twelve = c:twelveHour(), show_date = c:showDate(),
             font = L.override, store = L.store, loc = c:location(),
+            -- functions a face may call; nil results mean "unknown"
+            reading = c.reading,   -- (now) -> { percent, streak }
+            weather = c.weather,   -- (now) -> temperature, kind
         }
         local ok, err = pcall(face_def.paint, bb, ctx)
         if not ok then

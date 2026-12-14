@@ -244,6 +244,40 @@ eq(Loc.stale(nil, 100), true, "loc: missing is stale")
 eq(Loc.stale({ lat = 1, lon = 2, at = 100 }, 200), false, "loc: fresh")
 eq(Loc.stale({ lat = 1, lon = 2, at = 100 }, 100 + Loc.MAX_AGE + 1), true, "loc: week old")
 
+-- weather (deskclock_weather: parse and lookup are pure)
+do
+    local W = require("deskclock_weather")
+    local w = W.parse('{"hourly_units":{"time":"unixtime","temperature_2m":"C"},"hourly":{"time":[3600,7200,10800,14400],'
+        .. '"temperature_2m":[7.4,-0.6,null,31.0],"weather_code":[0,61,3,95]}}')
+    eq(w and w.from, 3600, "weather: first hour")
+    local t, k = W.at(w, 3600); eq(t, 7.4, "weather: temperature"); eq(k, "clear", "weather: clear")
+    t, k = W.at(w, 3600 + 1801); eq(t, -0.6, "weather: nearest hour, below zero"); eq(k, "rain", "weather: rain")
+    eq(W.at(w, 10800), nil, "weather: missing value")
+    eq(select(2, W.at(w, 14400)), "storm", "weather: storm")
+    eq(W.at(w, 14400 + 3600), nil, "weather: forecast has run out")
+    eq(W.at(w, 0), nil, "weather: before the forecast")
+    eq(W.at(nil, 0), nil, "weather: none")
+    eq(W.parse('{"error":true,"reason":"x"}'), nil, "weather: error answer")
+    local loc = { lat = 51.5, lon = 0 }
+    eq(W.stale(nil, loc, 100), true, "weather: missing is stale")
+    w.at, w.lat, w.lon = 100, 51.5, 0
+    eq(W.stale(w, loc, 200), false, "weather: fresh")
+    eq(W.stale(w, loc, 101 + W.MAX_AGE), true, "weather: old")
+    eq(W.stale(w, { lat = 13, lon = 77.6 }, 200), true, "weather: moved")
+end
+
+-- reading streak
+do
+    local S = require("deskclock_reading").streak
+    eq(S({}, "2026-12-13"), 0, "streak: nothing read")
+    eq(S({ "2026-12-13", "2026-12-12", "2026-12-10" }, "2026-12-13"), 2, "streak: stops at a gap")
+    eq(S({ "2026-12-12", "2026-12-11" }, "2026-12-13"), 2, "streak: today not read yet")
+    eq(S({ "2026-12-11", "2026-12-10" }, "2026-12-13"), 0, "streak: broken")
+    eq(S({ "2027-01-01", "2026-12-31", "2026-12-30" }, "2027-01-01"), 3, "streak: over new year")
+    eq(S({ "2028-03-01", "2028-02-29", "2028-02-28" }, "2028-03-01"), 3, "streak: leap day")
+    eq(S({ "2026-12-20", "2026-12-13", "2026-12-12" }, "2026-12-13"), 2, "streak: a date in the future")
+end
+
 -- battery log trim (30 days)
 do
     local now = at(12, 0, 0)  -- 2026-12-09 12:00

@@ -216,10 +216,11 @@ end
 -- ---------------------------------------------------------------- words
 
 -- o: rotate (true: reads bottom to top), track (extra px between letters),
---    pressure (0 .. 1), seed. ASCII only. Returns the mask, cropped to the
--- ink, and the baseline's distance from its top (from its left if rotated).
+--    pressure (0 .. 1), seed, plain (true: solid letters, no chalk).
+-- ASCII only. Returns the mask, cropped to the ink, and the baseline's
+-- distance from its top (from its left if rotated).
 function Chalk.text(face, text, o)
-    make_grain()
+    if not o.plain then make_grain() end
     local glyphs, pen, x0, x1, top, bottom = {}, 0, math.huge, 0, 0, 0
     for i = 1, #text do
         local ok, g = pcall(face.ftsize.renderGlyph, face.ftsize, text:byte(i), false)
@@ -248,9 +249,12 @@ function Chalk.text(face, text, o)
                 if a > 0 then
                     local px, py = gx + x, gy + y
                     if o.rotate then px, py = py, w - 1 - px end
-                    local n = band(py + seed * 37, M) * N + band(px + seed * 91, M)
                     local at = py * ost + px
-                    op[at] = max(op[at], floor(deposit(n, p0) * a / 255))
+                    if not o.plain then
+                        local n = band(py + seed * 37, M) * N + band(px + seed * 91, M)
+                        a = floor(deposit(n, p0) * a / 255)
+                    end
+                    op[at] = max(op[at], a)
                 end
             end
         end
