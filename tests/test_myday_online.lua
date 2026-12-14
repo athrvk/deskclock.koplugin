@@ -25,7 +25,6 @@ local function plan(change) local t = F.base(); if change then change(t) end; re
 local function run(o)
     if o.plan == nil then o.plan = plan() end
     o.settings = o.settings or {}
-    o.airplane = o.settings.wifi_off ~= false
     -- Opened after the morning's check, unless the test says otherwise (missed).
     if not o.store and not o.missed and o.start >= at("12:00") then
         o.settings.myday_checks = { day = MON, checks = 1, last = at("07:50"), fails = 0, ok_at = at("07:50") }
@@ -33,7 +32,8 @@ local function run(o)
     local D = Sim.run(o)
     local n = (o.name or "run") .. ": "
     if not o.errors then eq(#D.errors, 0, n .. "no errors " .. tostring(D.errors[1])) end
-    eq(D.slept_online, nil, n .. "never asleep with Wi-Fi on"); eq(D.child, nil, n .. "no download left")
+    eq(D.slept_busy, nil, n .. "never asleep with a download running"); eq(D.child, nil, n .. "no download left")
+    eq(D.switched, nil, n .. "no Wi-Fi switch turned")
     return D
 end
 local function hm(t) return t and os.date("%H:%M", t) end
@@ -48,11 +48,11 @@ local function same() return plan() end   -- a server whose plan never changes
 
 -- a day with the usual times
 local D = run{ name = "day", start = at("07:40"), hours = 15, net = { plan = same } }
-eq(asked(D), "07:50 12:30 16:50 20:30", "four checks"); eq(D.wifi, 0, "Wi-Fi off after them"); eq(D.active, true, "still running")
+eq(asked(D), "07:50 12:30 16:50 20:30", "four checks"); eq(D.active, true, "still running")
 eq(#D.wakes > 800, true, "deep sleep between the checks: " .. #D.wakes); eq(D.store.deskclock.myday_checks.fails, 0, "all worked")
 eq(line(D, at("12:30:30")), "Lunch", "the clock goes on during a check")
 
-eq(D.online[1].on_disk, at("07:50"), "remembered on disk before Wi-Fi goes on: a crash in a check doesn't repeat it"); eq(D.flushes, 4, "once for each check")
+eq(D.online[1].on_disk, at("07:50"), "remembered on disk before anything goes out: a crash in a check doesn't repeat it"); eq(D.flushes, 4, "once for each check")
 
 -- a new plan
 D = run{ name = "new plan", start = at("12:20"), hours = 1, net = { plan = function() return plan(function(t) t.items.lunch.at = "13:10"; t.items.lunch.text = "Late lunch" end) end } }
@@ -70,41 +70,29 @@ D = run{ name = "first plan", plan = false, start = at("12:29"), hours = 0.1, ne
 -- failures
 D = run{ name = "server down", start = at("12:20"), hours = 5, net = {} }
 eq(asked(D), "12:30 12:30 12:30 12:35 12:35 12:35 16:50 16:50 16:50 16:55 16:55 16:55", "3 downloads, 5 minutes later again, then the next time"); eq(D.store.deskclock.myday_checks.fails, 4, "counted")
-eq(D.wifi, 0, "server down: Wi-Fi off")
-D = run{ name = "no network", start = at("12:20"), hours = 1, net = { plan = same, connect = 1e9 } }; eq(asked(D), "", "no connection: no download"); eq(D.wifi, 0, "no connection: Wi-Fi off"); eq(#D.wakes > 50, true, "and it sleeps")
+D = run{ name = "no network", start = at("12:20"), hours = 1, net = { plan = same, connect = 1e9 } }; eq(asked(D), "", "no connection: no download"); eq(#D.wakes > 50, true, "and it sleeps")
 local wrong = plan(function(t) t.items.lunch.at = "1 pm" end)
 D = run{ name = "bad plan", start = at("12:20"), hours = 1, net = { plan = function() return wrong end } }
 eq(line(D, at("12:31")), "New list has a mistake", "says so"); eq(asked(D), "12:30 12:35", "a refused plan isn't downloaded 3 times"); eq(line(D, at("12:42")), "Lunch", "for 10 minutes; the last good plan stays")
-D = run{ name = "radio stuck", start = at("12:20"), hours = 5, net = { plan = same, sticks = true } }
-eq(asked(D), "12:30", "Wi-Fi won't go off: no more checks"); eq(D.active, true, "the clock goes on"); eq(#D.wakes > 100, true, "and sleeps")
-eq(D.offs >= 25 and D.offs <= 40, true, "Wi-Fi is told again every 10 minutes: " .. D.offs); eq(D.ctl:onlineText(D.wall), "Wi-Fi stuck on", "the strip says what's wrong")
--- On the Kindle 2026-12-13: after one such check the clock never went online again.
-D = run{ name = "stuck for a while", start = at("12:20"), hours = 5, net = { plan = same, sticks = at("12:50") } }
-eq(asked(D), "12:30 16:50", "goes online again once Wi-Fi went off after all"); eq(D.ctl:onlineText(D.wall) ~= "Wi-Fi stuck on", true, "and the strip says so"); eq(D.store.deskclock.myday_checks.checks, 3, "waiting for that isn't a check (the third is the morning's)"); eq(D.slept_early, nil, "and the chip gets its time then, too")
-D = run{ name = "chip gets its time", start = at("12:20"), hours = 5, settings = { touch_window = 5 }, net = { plan = same } }
-eq(asked(D), "12:30 16:50", "both checks"); eq(D.slept_early, nil, "never asleep within 20 s of switching Wi-Fi off, also right after the start")
-
--- Wi-Fi as it was
+-- Wi-Fi as it was: the clock never switches it
 D = run{ name = "wifi was off", start = at("12:20"), hours = 1, wifi = 0, net = { plan = same }, at = { { at("13:00"), function(x) x.ctl:stop() end } } }
 eq(asked(D), "", "Wi-Fi was off: never goes online"); eq(D.wifi, 0, "and stays off")
-D = run{ name = "wifi left on", start = at("12:20"), hours = 1, settings = { wifi_off = false }, net = { plan = same }, at = { { at("12:25:30"), function(x) x.state_wifi = x.state.wifi end }, { at("13:00"), function(x) x.ctl:stop() end } } }
-eq(asked(D), "12:30", "Wi-Fi left on: checks all the same"); eq(D.switched, nil, "the clock never switches it, not at the end either"); eq(D.state_wifi, nil, "nothing for a crash to put back"); eq(#D.wakes > 30, true, "and it sleeps between the minutes")
-D = run{ name = "left on, but off", start = at("12:20"), hours = 1, wifi = 0, settings = { wifi_off = false }, net = { plan = same } }; eq(asked(D), "", "Wi-Fi left as it is, and it was off: no checks"); eq(D.switched, nil, "and not switched on")
-D = run{ name = "not set up", start = at("12:20"), hours = 1, settings = { wifi_off = false } }; eq(D.wifi, 1, "not set up: Wi-Fi is left alone"); eq(asked(D), "", "not set up: no checks")
--- Wi-Fi left on, and the Kindle gives its network up while the clock sleeps (2026-12-14)
-local LEFT = { wifi_off = false }
+D = run{ name = "wifi on", start = at("12:20"), hours = 1, net = { plan = same }, at = { { at("12:25:30"), function(x) x.state_wifi = x.state.wifi end }, { at("13:00"), function(x) x.ctl:stop() end } } }
+eq(asked(D), "12:30", "Wi-Fi on: checks"); eq(D.state_wifi, nil, "nothing for a crash to put back"); eq(#D.wakes > 30, true, "and it sleeps between the minutes")
+D = run{ name = "not set up", start = at("12:20"), hours = 1 }; eq(D.wifi, 1, "not set up: Wi-Fi is left alone"); eq(asked(D), "", "not set up: no checks")
+-- The Kindle gives its network up while the clock sleeps (2026-12-14)
 local function asks(D) local t = {}; for _, x in ipairs(D.asks) do t[#t + 1] = hm(x) end return table.concat(t, " ") end
-D = run{ name = "Kindle gives up", gives_up = true, start = at("12:20"), hours = 5, settings = LEFT, net = { plan = same } }
+D = run{ name = "Kindle gives up", gives_up = true, start = at("12:20"), hours = 5, net = { plan = same } }
 eq(asked(D), "12:30 16:50", "asks the Kindle to connect, and every check works"); eq(asks(D), "12:30 16:50", "once per check, and never in between"); eq(D.switched, nil, "without switching Wi-Fi"); eq(#D.wakes > 200, true, "and it sleeps between the minutes")
-D = run{ name = "gives up, no network", gives_up = true, no_network = true, start = at("12:20"), hours = 1, settings = LEFT, net = { plan = same } }
+D = run{ name = "gives up, no network", gives_up = true, no_network = true, start = at("12:20"), hours = 1, net = { plan = same } }
 eq(asked(D), "", "no network: no download"); eq(asks(D), "12:30 12:30 12:35 12:35", "no network: two requests in each of two checks, no more"); eq(#D.wakes > 50, true, "no network: and it sleeps")
 -- closing the clock: connected again, as before it started
 local function closed(name, o, when)
     o.name, o.gives_up, o.start, o.hours = name, true, at("12:20"), 1
-    o.settings, o.at = o.settings or LEFT, { { at("12:24:30"), "press" }, { at("12:24:40"), function(x) x.was = x.linked(); x.ctl:stop() end }, { at("12:24:41"), function(x) if when then when(x) end end } }
+    o.at = { { at("12:24:30"), "press" }, { at("12:24:40"), function(x) x.was = x.linked(); x.ctl:stop() end }, { at("12:24:41"), function(x) if when then when(x) end end } }
     return run(o)
 end
-D = closed("closed, gave up", { net = { plan = same } }); eq(D.was, false, "(it had lost the connection)"); eq(D.linked(), true, "closed: connected again"); eq(#D.asks, 1, "closed: asked once"); eq(D.switched, nil, "closed: Wi-Fi not switched")
+D = closed("closed, gave up", { net = { plan = same } }); eq(D.was, false, "(it had lost the connection)"); eq(D.linked(), true, "closed: connected again"); eq(#D.asks, 1, "closed: asked once")
 D = closed("closed, not set up", {}); eq(D.linked(), true, "closed: also without going online itself"); eq(#D.asks, 1, "closed, not set up: asked once")
 D = closed("closed, no network", { no_network = true, net = { plan = same } }); eq(#D.asks, 2, "closed, no network: twice, then it's left alone"); eq(D.asks[2] - D.asks[1] >= 10, true, "closed, no network: 10 s apart")
 D = closed("closed, Wi-Fi was off", { wifi = 0, net = { plan = same } }); eq(#D.asks, 0, "closed: Wi-Fi that was off isn't asked for"); eq(D.wifi, 0, "closed: and stays off")
@@ -113,30 +101,25 @@ D = closed("opened again at once", { no_network = true, net = { plan = same } },
 D = closed("opened again, closed before", { net = { plan = same } }, function(x) x.start(); x.at_start = #x.asks end); eq(D.at_start, 0, "(opened before the first request)"); eq(asks(D), "12:30", "opened again: the old request doesn't come")
 D = closed("still says connected", { stale = 13, net = { plan = same } }); eq(#D.asks, 1, "closed while it still says connected: asked a little later")
 -- KOReader itself is closed: no time for later
-local function quit(name, o, how) o.name, o.gives_up, o.start, o.hours, o.settings = name, true, at("12:20"), 0.2, o.settings or LEFT; o.net = { plan = same }; o.at = how; return run(o) end
+local function quit(name, o, how) o.name, o.gives_up, o.start, o.hours = name, true, at("12:20"), 0.2; o.net = { plan = same }; o.at = how; return run(o) end
 D = quit("KOReader quits", {}, { { at("12:24:30"), "press" }, { at("12:24:40"), function(x) x.plugin:onExit(); x.now = #x.asks end } }); eq(D.now, 1, "KOReader quits: asked at once")
 D = quit("KOReader restarts", {}, { { at("12:24:30"), "press" }, { at("12:24:40"), function(x) x.plugin:onRestart(); x.now = #x.asks end } }); eq(D.now, 1, "KOReader restarts: the same")
 D = quit("quits after closing", {}, { { at("12:24:30"), "press" }, { at("12:24:40"), function(x) x.ctl:stop() end }, { at("12:24:41"), function(x) x.plugin:onExit(); x.now = #x.asks end } }); eq(D.now, 1, "KOReader quits just after the clock: asked at once")
 D = quit("quits, Wi-Fi was off", { wifi = 0 }, { { at("12:24:30"), "press" }, { at("12:24:40"), function(x) x.plugin:onExit() end } }); eq(#D.asks, 0, "quits, Wi-Fi was off: not asked for")
-D = quit("quits, airplane mode", { settings = {} }, { { at("12:24:30"), "press" }, { at("12:24:40"), function(x) x.plugin:onExit() end } }); eq(#D.asks, 0, "quits, the clock switches Wi-Fi: not asked for")
 -- closed in the middle of a check that has just asked: not again right away
-D = run{ name = "closed while connecting", gives_up = true, no_network = true, start = at("12:20"), hours = 1, settings = LEFT, net = { plan = same }, at = { { at("12:30:05"), function(x) x.ctl:stop() end } } }
+D = run{ name = "closed while connecting", gives_up = true, no_network = true, start = at("12:20"), hours = 1, net = { plan = same }, at = { { at("12:30:05"), function(x) x.ctl:stop() end } } }
 eq(D.asks[1] and D.asks[2] and D.asks[2] - D.asks[1] >= 10, true, "closed while connecting: the next request keeps its distance")
-D = closed("airplane mode", { settings = {}, net = { plan = same } }); eq(#D.asks, 0, "the clock switches Wi-Fi itself: nothing to ask for"); eq(D.wifi, 1, "and switches it back on")
-
-
-
--- interrupted
-D = run{ name = "closed in a check", start = at("12:20"), hours = 1, net = { plan = same }, at = { { at("12:30:08"), function(x) x.ctl:stop() end } } }
-eq(D.active, false, "closed"); eq(D.wifi, 1, "Wi-Fi back on"); eq(asked(D), "", "closed before the download")
+-- interrupted (connect = 10: the Kindle needs a moment to connect again)
+D = run{ name = "closed in a check", start = at("12:20"), hours = 1, net = { plan = same, connect = 10 }, at = { { at("12:30:08"), function(x) x.ctl:stop() end } } }
+eq(D.active, false, "closed"); eq(asked(D), "", "closed before the download")
 D = run{ name = "opened after that", store = D.store, files = D.files, plan = false, start = at("12:40"), hours = 0.5, net = { plan = same } }; eq(asked(D), "12:40", "its second try")
-D = run{ name = "closed after the plan came", start = at("12:20"), hours = 1, net = { plan = same }, at = { { at("12:30:17"), function(x) x.seen = #x.online; x.ctl:stop() end } } }
-eq(D.seen, 1, "(after the download)"); eq(D.store.deskclock.myday_checks.again, nil, "the plan came before closing: no second try"); eq(hm(D.store.deskclock.myday_checks.ok_at), "12:30", "and that's when it last worked")
-D = run{ name = "sleeps after the plan came", start = at("12:20"), hours = 1, net = { plan = same }, at = { { at("12:30:17"), function(x) x.screen:onSuspend() end }, { at("12:45"), function(x) x.screen:onResume() end } } }
-eq(asked(D), "12:30", "the same when the Kindle goes to sleep")
-D = run{ name = "Kindle sleeps in a check", start = at("12:20"), hours = 1, net = { plan = same }, at = {
-    { at("12:30:12"), function(x) x.screen:onSuspend(); x.before = x.wifi .. tostring(x.child) end }, { at("12:45"), function(x) x.screen:onResume() end } } }
-eq(D.before, "0nil", "stopped, Wi-Fi off"); eq(D.active, true, "goes on after it"); eq(asked(D), "12:30 12:45", "and tries again"); eq(D.wifi, 0, "Wi-Fi off")
+D = run{ name = "closed after the plan came", start = at("12:20"), hours = 1, net = { plan = same, connect = 10, log = true, status = function() return "" end }, at = { { at("12:30:17"), function(x) x.seen, x.had = #x.online, x.child; x.ctl:stop() end } } }
+eq(D.seen, 2, "(after the download)"); eq(D.had, "status", "(and before the check is over)"); eq(D.store.deskclock.myday_checks.again, nil, "the plan came before closing: no second try"); eq(hm(D.store.deskclock.myday_checks.ok_at), "12:30", "and that's when it last worked")
+D = run{ name = "sleeps after the plan came", start = at("12:20"), hours = 1, net = { plan = same, connect = 10, log = true, status = function() return "" end }, at = { { at("12:30:17"), function(x) x.had = x.child; x.screen:onSuspend() end }, { at("12:45"), function(x) x.screen:onResume() end } } }
+eq(asked(D), "12:30", "the same when the Kindle goes to sleep"); eq(D.had, "status", "(it was still busy)")
+D = run{ name = "Kindle sleeps in a check", start = at("12:20"), hours = 1, net = { plan = same, connect = 10 }, at = {
+    { at("12:30:14"), function(x) x.had = x.child; x.screen:onSuspend(); x.before = tostring(x.child) end }, { at("12:45"), function(x) x.screen:onResume() end } } }
+eq(D.had, "plan", "(in the middle of the download)"); eq(D.before, "nil", "the download is stopped"); eq(D.active, true, "goes on after it"); eq(asked(D), "12:30 12:45", "and tries again")
 
 -- telling the server how the Kindle is
 local function told(D) local t = {}; for _, x in ipairs(D.online) do if x.what == "status" then t[#t + 1] = x end end return t end
@@ -247,7 +230,7 @@ local function not_connected(name, takes, more)
             m.deskclock_location = { online = function() return up ~= nil and os.time() >= up end, stale = function() return false end }
             m.deskclock_wifi.ask = function() asks = asks + 1; up = up or takes and os.time() + takes; return true end
         end,
-        at = { { at("12:21:30"), function(x) x.ctl:stop(); asks = 0 end }, { at("12:22"), function(x) x.message = nil; item(x, "Check now").callback(); x.first = x.message end }, more } }
+        at = { { at("12:21:30"), function(x) x.ctl:stop(); x.ctl.rejoin, asks = nil, 0 end }, { at("12:22"), function(x) x.message = nil; item(x, "Check now").callback(); x.first = x.message end }, more } }
     d.asked_wifi = asks
     return d
 end

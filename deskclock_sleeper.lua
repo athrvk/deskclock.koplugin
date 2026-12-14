@@ -112,8 +112,8 @@ end
 -- ---------------------------------------------------------------- watchdog
 -- A small shell in /tmp that waits for KOReader's process to end. If KOReader
 -- dies without the clock's own exit (crash, kill, out of memory) it undoes
--- what the state file lists, so the stock UI isn't left with Wi-Fi off,
--- the screensaver blocked or apps frozen. stop() kills it. (Charging is the
+-- what the state file lists, so the stock UI isn't left with the screensaver
+-- blocked, the light blinking or apps frozen. stop() kills it. (Charging is the
 -- Smart charge limit plugin's job, with its own watchdog.)
 M.WATCHDOG = "/tmp/deskclock-watchdog.sh"
 M.WATCHDOG_PID = "/tmp/deskclock-watchdog.pid"
@@ -128,10 +128,6 @@ rm -f /tmp/deskclock-watchdog.pid
 v() { sed -n "s/^$1=//p" "$STATE" | head -n 1; }
 { echo 0 > /sys/class/rtc/rtc0/wakealarm; } 2>/dev/null
 P=$(v pss); [ -n "$P" ] && lipc-set-prop com.lab126.powerd preventScreenSaver "$P" >/dev/null 2>&1
-if [ "$(v wifi)" = 1 ]; then
-    lipc-set-prop com.lab126.cmd wirelessEnable 1 >/dev/null 2>&1
-    lipc-set-prop com.lab126.wifid enable 1 >/dev/null 2>&1
-fi
 L=$(v blink); [ -n "$L" ] && lipc-set-prop com.lab126.powerd flIntensity "$L" >/dev/null 2>&1
 [ -f "$PAUSED" ] && kill -CONT $(cat "$PAUSED") 2>/dev/null
 rm -f "$PAUSED" "$STATE"
@@ -164,8 +160,7 @@ local function lipc_set_int(publisher, prop, value)
 end
 
 -- There are two switches: wifid's own, and cmd's wirelessEnable (flight mode).
--- With only wifid's off, the system puts it back on within 0.4 s (6 of 6 times,
--- 2026-12-12). Same calls and order as KOReader's kindleEnableWifi().
+-- The clock turns neither: it only reads them.
 
 -- 1 on, 0 off (either switch), nil if wifid doesn't answer.
 function M.wifi_enabled()
@@ -174,14 +169,12 @@ function M.wifi_enabled()
     return wifid
 end
 
-function M.set_wifi(on)
-    if on then
-        lipc_set_int("com.lab126.cmd", "wirelessEnable", 1)
-        lipc_set_int("com.lab126.wifid", "enable", 1)
-    else
-        lipc_set_int("com.lab126.wifid", "enable", 0)
-        lipc_set_int("com.lab126.cmd", "wirelessEnable", 0)
-    end
+-- Versions up to 1.8.0 switched Wi-Fi off while the clock ran, and builds after
+-- it used flight mode too. This undoes both, for one of those that never did
+-- (see restore_leftovers). Same calls and order as KOReader's kindleEnableWifi().
+function M.wifi_back_on()
+    lipc_set_int("com.lab126.cmd", "wirelessEnable", 1)
+    lipc_set_int("com.lab126.wifid", "enable", 1)
 end
 
 function M.prevent_screensaver()
@@ -205,12 +198,12 @@ end
 local ok_ds, DataStorage = pcall(require, "datastorage")
 M.STATE_FILE = (ok_ds and DataStorage and DataStorage:getSettingsDir() or "/tmp") .. "/deskclock.state"
 
--- Persist what must be restored (wifi, pss; blink = the light's level while an
+-- Persist what must be restored (pss; blink = the light's level while an
 -- alert blinks it, in powerd's own steps, level = KOReader's own setting) so a KOReader crash can be undone
 -- at the next plugin init. Values are small integers.
 function M.save_state(t)
     local lines = {}
-    for _, k in ipairs({ "wifi", "pss", "fl", "blink", "level" }) do
+    for _, k in ipairs({ "pss", "fl", "blink", "level" }) do
         if tonumber(t[k]) then table.insert(lines, k .. "=" .. math.floor(t[k])) end
     end
     write_file(M.STATE_FILE, table.concat(lines, "\n") .. "\n")
@@ -269,7 +262,7 @@ function M.restore_leftovers()
     local t = M.load_state()
     if t then
         logger.warn("deskclock: restoring state left by an earlier run")
-        if t.wifi == 1 then pcall(M.set_wifi, true) end
+        if t.wifi == 1 then pcall(M.wifi_back_on) end   -- an earlier version's
         if t.pss then pcall(M.set_prevent_screensaver, t.pss) end
         if t.blink then pcall(lipc_set_int, "com.lab126.powerd", "flIntensity", t.blink) end
         if t.chg == 1 or t.wpc == 1 then pcall(legacy_resume_charging, t) end

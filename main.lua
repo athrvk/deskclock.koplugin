@@ -70,8 +70,6 @@ local DEFAULTS = {
     idle_clock = false,       -- show the clock instead of KOReader's idle sleep
     quiet_from = 0,           -- no line and no alert between these hours
     quiet_to = 7,             -- (the same hour twice: no quiet hours)
-    -- airplane = the clock switches Wi-Fi itself, with airplane mode. Not in the menu,
-    --   never set: on its way out once the clock has run well without it
     -- myday_state = today's dismissed reminders and given alerts (see deskclock_day)
     -- face_hold = set while a face picked by hand beats the plan's: the plan's
     --   face at that moment ("" = none, "?" = not looked up yet)
@@ -89,7 +87,7 @@ local DEFAULTS = {
 }
 
 -- Settings of older versions that nothing reads any more.
-local GONE = { "my_day", "myday_flash", "myday_blink", "myday_look", "wifi_off", "thin_night", "pause_apps", "pause_list",
+local GONE = { "my_day", "myday_flash", "myday_blink", "myday_look", "wifi_off", "thin_night", "pause_apps", "pause_list", "airplane",
     "trmnl_from", "trmnl_to" }   -- the TRMNL screen's hours, only in builds that were never released
 
 local function settings()
@@ -590,8 +588,7 @@ function Ctl:onlineStart(wifi)
         have = function() return picture_is(self.s) end,
         schedule = function(s) UIManager:scheduleIn(s, self.online_fn) end,
         unschedule = function() UIManager:unschedule(self.online_fn) end,
-        unsent = function() return self.s.myday_unsent end,
-        leave_on = function() return not self.s.airplane end })
+        unsent = function() return self.s.myday_unsent end })
     self.online = Online.new(env, {
         want_plan = function() return self.account.plan ~= nil end,
         plan = function(body)
@@ -620,7 +617,7 @@ end
 
 -- nil while one runs, and if there are none.
 function Ctl:nextCheck(now)
-    if not self.online or self.online.stuck or self.online:busy() then return nil end
+    if not self.online or self.online:busy() then return nil end
     return Checks.next(self.grid_plan, self.s.myday_checks, now, self:checkOpts())
 end
 
@@ -633,13 +630,6 @@ end
 
 -- Once per tick, after drawing.
 function Ctl:onlineTick(now)
-    if self.online and self.online.stuck then   -- it didn't go off
-        if self.online:recover() then return end
-        if math.abs(now - self.off_again) >= LOG_EVERY then
-            self.off_again = now
-            sleeper.set_wifi(false)   -- keep asking
-        end
-    end
     self:daySafe(function()
         local t = self:nextCheck(now)
         if not t or t > now then return end
@@ -654,16 +644,11 @@ end
 
 function Ctl:onlineDone(r)
     local now = self:now()
-    if r.recovered then
-        logger.info("deskclock: Wi-Fi went off after all:", r.stuck and "and is stuck again" or "checks go on")
-        UIManager:nextTick(self.tick_fn)
-        return
-    end
     local ok = r.ok
     if r.interrupted and not ok then ok = nil end
     logger.info("deskclock: online check:", r.ok and (r.pictures_only and "no plan to get" or "plan ok") or r.why or "cut short",
         r.picture ~= nil and (r.picture and (r.got.same and "same picture" or "picture ok") or r.picture_why) or "",
-        r.connect_s and ("connected after %d s"):format(r.connect_s) or "", r.stuck and "Wi-Fi stuck on" or "")
+        r.connect_s and ("connected after %d s"):format(r.connect_s) or "")
     self:daySafe(function()
         self.s.myday_checks = Checks.ended(self.s.myday_checks, now, ok, r.no_screen and r.pictures_only)
         self.s.myday_unsent = self.account.log and Status.remember(self.s.myday_unsent, r, now) or nil
@@ -686,7 +671,6 @@ end
 function Ctl:onlineText(now)
     if not self.account then return nil end
     if not self.online then return "no updates: Wi-Fi was off" end
-    if self.online.stuck then return "Wi-Fi stuck on" end
     local st = self.s.myday_checks
     if Checks.paused(st, now, {}) then return "no checks left today" end
     if type(st) ~= "table" or (tonumber(st.fails) or 0) < 3 then return nil end
@@ -771,8 +755,8 @@ function Ctl:start()
     local s = settings()
     local now = self:now()
 
-    -- Optional location lookup (weekly; at most one try a day), while Wi-Fi
-    -- is still on: the clock turns it off below and never turns it on for this.
+    -- Optional location lookup (weekly; at most one try a day), if Wi-Fi is
+    -- connected: the clock never turns it on for this.
     if s.auto_location and Location.stale(s.location, now)
         and not (s.location_tried and now >= s.location_tried and now - s.location_tried < 24 * 3600)
         and Location.online() then
@@ -804,7 +788,7 @@ function Ctl:start()
     self.timer = logic.timer_sanitize(s.timer_state, now)
     self.grid_plan, self.pic_for = nil, nil
     self.day_plan, self.day_broken, self.look_broken, self.notice_until, self.lit_key = nil, false, false, 0, nil
-    self.grid_broken, self.online, self.account, self.off_again = false, nil, nil, 0
+    self.grid_broken, self.online, self.account = false, nil, nil
     self.cover_broken = false
     drop_check()
     connect:drop()
@@ -842,8 +826,7 @@ function Ctl:start()
         -- or the Kindle would never sleep and ignore the power button.
         saved.pss = sleeper.prevent_screensaver() or sleeper.prevent_screensaver() or 0
         local wifi = sleeper.wifi_enabled()
-        if s.airplane then saved.wifi = wifi end   -- otherwise it is never switched, so nothing to put back
-        self.rejoin = not s.airplane and wifi == 1
+        self.rejoin = wifi == 1
         if self.rejoin then pcall(Wifi.connected) end   -- learns which network to ask for later
         sleeper.save_state(saved)     -- before changing anything
         local okp, pid = pcall(function()
@@ -856,7 +839,6 @@ function Ctl:start()
         -- tell AutoSuspend not to reset powerd's t1 timer (crashes otherwise).
         sleeper.set_prevent_screensaver(1)
         PluginShare.keepalive = true
-        if saved.wifi == 1 then sleeper.set_wifi(false) end
         self:onlineStart(wifi)
     end
     local powerd = Device:getPowerDevice()
@@ -873,8 +855,7 @@ function Ctl:start()
 
     UIManager:show(screen, "full")
     self.last_draw, self.last_flash, self.traces = now, now, false   -- show() already does the full refresh
-    -- With Wi-Fi just switched off, its chip needs the first 20 s awake (see deskclock_online).
-    self.touch_until = now + math.max(s.touch_window, saved.wifi == 1 and Online.OFF_POLLS or 0)
+    self.touch_until = now + s.touch_window
     self.stats = new_stats(now)
     self:trimBatteryLog(now)
     self:logBattery("start", now)
@@ -924,7 +905,6 @@ function Ctl:stop(failed)
             end
         end)
         try("wifi", function()
-            if saved.wifi == 1 then sleeper.set_wifi(true) end
             -- Deep sleep cut the connection, and the Kindle may have given it up.
             -- A check that was running may have asked just now: keep the distance.
             if self.rejoin then self.rejoin = 2; UIManager:scheduleIn(was_busy and 10 or 2, self.rejoin_fn) end
@@ -1397,7 +1377,8 @@ function DeskClock:idleCheck()
 end
 
 function DeskClock:init()
-    -- An earlier run that crashed may have left Wi-Fi off / apps paused.
+    -- An earlier run that crashed may have left the light blinking or apps paused,
+    -- and one of an earlier version Wi-Fi off.
     if IS_KINDLE and not Ctl.active then
         local ok, left = pcall(sleeper.restore_leftovers)
         if ok and left and left.level then

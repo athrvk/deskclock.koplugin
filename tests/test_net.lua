@@ -186,7 +186,7 @@ do
         end },
         socketutil = { set_timeout = function(_, s) assert(s, "no time limit") end, reset_timeout = function() end }, json = { decode = function(s) return (s:find('":', 1, true) and json or decode)(s) end },
         device = { screen = { getWidth = function() return 1648 end, getHeight = function() return 1236 end } },
-        deskclock_sleeper = { BATT = dir .. "/none", set_wifi = function() end }, logger = { info = function() end }, ["ui/time"] = { monotonic = function() return 1 end, to_number = function(t) return t end },
+        deskclock_sleeper = { BATT = dir .. "/none" }, logger = { info = function() end }, ["ui/time"] = { monotonic = function() return 1 end, to_number = function(t) return t end },
         ["ffi/util"] = { runInSubProcess = function(fn) written = nil; fn(0, 7); return 99, 7 end, writeToFD = function(_, s) written = s end, isSubProcessDone = function() return true end,
             getNonBlockingReadSize = function() return #(written or "") end, readAllFromFD = function() return written or "" end },
     }

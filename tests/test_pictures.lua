@@ -42,7 +42,7 @@ local function clock(name, o)
     o.settings = o.settings or hours(8, 9)
     local D = Sim.run(o)
     if not o.errors then eq(#D.errors, 0, name .. ": no errors " .. tostring(D.errors[1])) end
-    eq(D.slept_online, nil, name .. ": never asleep with Wi-Fi on"); eq(D.child, nil, name .. ": no download left")
+    eq(D.slept_busy, nil, name .. ": never asleep with a download running"); eq(D.child, nil, name .. ": no download left")
     return D
 end
 
@@ -107,7 +107,7 @@ D = clock("Wi-Fi was off", { wifi = 0, start = at("07:30"), hours = 2, net = { p
 D = clock("server away", { settings = hours(8, 12), start = at("07:30"), hours = 2, net = {} }); eq(D.store.deskclock.myday_checks.fails >= 4, true, "server away: counted"); eq(D.ctl:onlineText(D.wall), "screen not updated", "server away: the strip says so"); eq(shows(D, at("08:30")), "-", "server away: the clock")
 local n = 0; D = clock("server away later", { settings = hours(8, 12), start = at("07:30"), hours = 2, net = { picture = function() n = n + 1; if n == 1 then return PICTURE() end end } }); eq(D.ctl:onlineText(D.wall), "screen from 08:00", "away later: since when"); eq(shows(D, at("09:10")), "box", "away later: the one it has stays")
 D = clock("log", { start = at("07:30"), hours = 0.6, net = { log = true, picture = PICTURE, status = function() return "" end } }); eq(asked(D, "status"), "08:00", "log: told"); for _, x in ipairs(D.online) do if x.what == "status" then eq(x.result.pictures_only and x.result.ok, true, "log: about the picture") end end
-D = clock("closed in a check", { start = at("07:30"), hours = 0.6, net = { picture = PICTURE }, at = { { at("08:00:12"), function(x) x.ctl:stop() end } } }); eq(D.wifi, 1, "closed in a check: Wi-Fi back on"); eq(D.store.deskclock.myday_checks.fails, 0, "closed in a check: not a failure")
+D = clock("closed in a check", { start = at("07:30"), hours = 0.6, net = { picture = PICTURE, connect = 10 }, at = { { at("08:00:12"), function(x) x.ctl:stop() end } } }); eq(D.switched, nil, "closed in a check: Wi-Fi left alone"); eq(D.store.deskclock.myday_checks.fails, 0, "closed in a check: not a failure")
 D = clock("closed after the picture", { start = at("07:30"), hours = 0.6, net = { picture = PICTURE }, at = { { at("08:00:20"), function(x) x.ctl:stop() end } } }); eq(hm(D.store.deskclock.myday_checks.ok_at), "08:00", "closed after the picture: it worked")
 
 -- the same picture again isn't downloaded, and counts for today

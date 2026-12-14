@@ -1,29 +1,23 @@
 --[[
-My day: one online check from start to finish. Wi-Fi on, download the plan,
-then a picture if one is wanted, tell the server how the Kindle is if it wants to
-know, Wi-Fi off, and wait until it really is. Without an address for a plan it's
-the picture alone.
+My day: one online check from start to finish. Wait for the connection, or ask
+the Kindle for one (see HELP), download the plan, then a picture if one is
+wanted, and tell the server how the Kindle is if it wants to know. Without an
+address for a plan it's the picture alone. Wi-Fi's switches are never touched.
 
 Pure (no KOReader, no device access), so it runs in the PC tests: everything
 outside comes in through `env` (the real one is in deskclock_net). Whatever
-goes wrong, also a Lua error in env or in a handler, a check ends with Wi-Fi
-switched off, no download left, and one done().
+goes wrong, also a Lua error in env or in a handler, a check ends with no
+download left, and one done().
 
     local o = Online.new(env, handlers)
     o:busy()      true from begin() until done(): the clock must not deep-sleep
-    o:begin()     start a check; false if one is running or o.stuck
+    o:begin()     start a check; false if one is running
     o:step()      one poll; asks for the next one with env.schedule(seconds)
-    o:suspend()   the Kindle itself goes to sleep: stop, Wi-Fi off, no more polls
-    o:resume()    after that sleep: Wi-Fi off again, wait until it is, then done()
-    o:abort()     the clock closes: stop, Wi-Fi off, no more polls, no done()
-    o.stuck       Wi-Fi didn't go off: no more checks until recover()
-    o:recover()   if it is off by now: wait until the chip is down, too, then done()
-                  with recovered = true. False if it isn't stuck or still on.
+    o:suspend()   the Kindle itself goes to sleep: stop, no more polls
+    o:resume()    after that sleep: done() at the next poll
+    o:abort()     the clock closes: stop, no more polls, no done()
 
-If env.leave_on() says so, Wi-Fi isn't ours to switch: a check uses the connection
-that is there, or asks the Kindle for one (see HELP), downloads, and is done.
-
-    env: now() (seconds, never jumps), set_wifi(on), leave_on(), connected(), ask(), scan(), radio_off(),
+    env: now() (seconds, never jumps), connected(), ask(), scan(),
         spawn(what, result) -> child | nil, reason   (what = "plan", "picture" or "status";
             result = what done() would get so far)
         poll(child) -> false | true, answer; kill(child); schedule(seconds); unschedule()
@@ -32,7 +26,7 @@ that is there, or asks the Kindle for one (see HELP), downloads, and is done.
     handlers: want_plan() -> false: pictures only (optional); plan(body) -> true | false, reason;
         want_picture() -> bool; want_status() -> bool (optional);
         done{ ok =, why =, picture = nil|true|false, picture_why =, got = { name, bytes, same } (the picture),
-        pictures_only = nil|true, interrupted =, stuck =, status = nil|true (the server was told),
+        pictures_only = nil|true, interrupted =, status = nil|true (the server was told),
         connect_s = (seconds until connected) }
         (ok is about the plan alone, or about the picture if that's all there is; interrupted: the Kindle went to sleep before the
         downloads were finished)
@@ -43,21 +37,13 @@ M.__index = M
 
 -- Numbers proven on the device, 2026-12-12.
 M.CONNECT_MAX = 35                      -- give up connecting after this long
--- With Wi-Fi left on, the Kindle may have given its network up (see deskclock_wifi).
+-- Deep sleep may have made the Kindle give its network up (see deskclock_wifi).
 -- { step, pause after it }: requests close together disturb each other.
 M.HELP = { { "ask", 10 }, { "scan", 7 }, { "ask", 0 } }
 M.ASK_AGAIN = 3                         -- the last one found no network to ask for: a slow scan
 M.MAX = { plan = 25, picture = 45, status = 10 }   -- all tries together; a server may need 10 s to draw
 M.TRIES = 3                             -- downloads of each, on the same connection
 M.RETRY_AFTER = 2
--- "Off" must hold this many polls, about 25 s. After 20 s awake the Kindle's Wi-Fi
--- service powers the chip down. If the Kindle deep-sleeps sooner, that lands in a
--- later wake-up, where the chip is just starting, and the next "on" can hang until
--- a reboot (2026-12-13: 2 of 3 times; with the 20 s awake, never in 9).
-M.OFF_POLLS = 25
-M.OFF_AGAIN = 10                        -- ask a second time
-M.OFF_MAX = 45                          -- still on (or on again) after this: it's stuck
-
 function M.new(env, handlers)
     return setmetatable({ env = env, on = handlers, phase = "idle", clock = 0 }, M)
 end
@@ -77,11 +63,10 @@ function M:now()
     return self.clock
 end
 
--- Ask for "off" and wait for it. Can't fail: each step on its own.
-function M:disable()
+-- The check is over: done() at the next poll. Can't fail.
+function M:wrap_up()
     if self.child then pcall(self.env.kill, self.child); self.child = nil end
-    if not self.leave then pcall(self.env.set_wifi, false) end
-    self.phase, self.since, self.off_polls, self.asked_again = "disabling", self:now(), 0, false
+    self.phase = "closing"
 end
 
 -- No picture, with a reason.
@@ -94,50 +79,35 @@ end
 -- The downloads end here, with a reason. Once the plan was handled, it's the
 -- picture that failed, and after that nothing is left that could.
 function M:cut(why)
-    if self.phase ~= "disabling" and self.phase ~= "status" then
+    if self.phase ~= "closing" and self.phase ~= "status" then
         if self.planned or self.result.pictures_only then self:missed(why) else self.result.why = why end
     end
-    self:disable()
+    self:wrap_up()
 end
 
--- The next poll, and never two of them. Without polls nobody could see Wi-Fi
--- go off, so if this fails the check ends as stuck.
+-- The next poll, and never two of them. Without polls the check would never
+-- end, so if this fails it ends at once.
 function M:again()
     pcall(self.env.unschedule)
     if pcall(self.env.schedule, 1) then return end
     self:cut("no more polls")
-    self:finish(true)
+    self:finish()
 end
 
-function M:finish(stuck)
-    self.phase, self.stuck = "idle", stuck
-    self.result.stuck = stuck
+function M:finish()
+    self.phase = "idle"
     self.on.done(self.result)   -- last: it may begin the next check
 end
 
 function M:begin()
-    if self:busy() or self.stuck then return false end
-    self.result = { ok = false, interrupted = false, stuck = false }
-    self.phase, self.since, self.suspended = "connecting", self:now(), false
+    if self:busy() then return false end
+    self.result = { ok = false, interrupted = false }
+    self.phase, self.since = "connecting", self:now()
+    self.suspended = false
     self.planned = false   -- is it known what result.ok has to be?
     local ok, err = pcall(self.on.want_plan or function() end)
     if ok and err == false then self.result.pictures_only = true end
-    ok, err = pcall(self.env.leave_on)
-    self.leave = ok and err or false   -- for this whole check
     self.helped, self.help_at = 0, self.clock
-    if not self.leave then ok, err = pcall(self.env.set_wifi, true) end
-    if not ok then self:cut(where(err)) end
-    self:again()
-    return true
-end
-
-function M:recover()
-    if not self.stuck or self:busy() then return false end
-    local ok, off = pcall(self.env.radio_off)
-    if not (ok and off) then return false end
-    self.result = { ok = false, interrupted = false, stuck = false, recovered = true }
-    self.stuck, self.suspended, self.planned, self.leave = false, false, false, false
-    self:disable()
     self:again()
     return true
 end
@@ -157,7 +127,7 @@ end
 -- The downloads are over: one try to tell the server.
 function M:downloaded()
     local ok, want = pcall(self.on.want_status or function() end)
-    if ok and want then self:fetch("status") else self:disable() end
+    if ok and want then self:fetch("status") else self:wrap_up() end
 end
 
 function M:give_up(why)
@@ -187,7 +157,7 @@ function M:downloading()
                 return self:downloaded()
             elseif a.ok and what == "status" then
                 self.result.status = true
-                return self:disable()
+                return self:wrap_up()
             elseif a.ok and type(a.body) == "string" then
                 return self:got_plan(a.body)
             end
@@ -212,24 +182,6 @@ function M:got_plan(body)
     if want then self:fetch("picture") else self:downloaded() end
 end
 
--- Returns "off", "stuck" or nil (keep waiting).
-function M:switching_off()
-    if self.leave then return "off" end
-    local spent = self.clock - self.since
-    local ok, off = pcall(self.env.radio_off)
-    if ok and off then
-        self.off_polls = self.off_polls + 1
-        return self.off_polls >= M.OFF_POLLS and "off" or nil
-    end
-    if spent >= M.OFF_MAX then return "stuck" end
-    -- It came back on, or it takes long.
-    if self.off_polls > 0 or (spent >= M.OFF_AGAIN and not self.asked_again) then
-        self.asked_again = self.asked_again or spent >= M.OFF_AGAIN
-        pcall(self.env.set_wifi, false)
-    end
-    self.off_polls = 0
-end
-
 -- No connection yet: the next step that is due, if any. One that fails changes nothing.
 -- env: ask() -> false if there was no network to ask for; scan(). done = steps
 -- so far, at = when the next one is due. Returns the new done and at.
@@ -242,14 +194,14 @@ function M.help(env, now, done, at)
 end
 
 function M:work()
-    if self.phase == "disabling" then return self:switching_off() end
+    if self.phase == "closing" then return true end
     if self.phase ~= "connecting" then return self:downloading() end
     if self.env.connected() then
         self.result.connect_s = self.clock - self.since
         return self:fetch(self.result.pictures_only and "picture" or "plan")
     end
     if self.clock - self.since >= M.CONNECT_MAX then return self:cut("no Wi-Fi connection") end
-    if self.leave then self.helped, self.help_at = M.help(self.env, self.clock, self.helped, self.help_at) end
+    self.helped, self.help_at = M.help(self.env, self.clock, self.helped, self.help_at)
 end
 
 function M:step()
@@ -258,7 +210,7 @@ function M:step()
     local ok, res = pcall(self.work, self)
     if not self:busy() or self.suspended then return end   -- a handler did that
     if not ok then self:cut(where(res)) end
-    if ok and res then return self:finish(res == "stuck") end
+    if ok and res then return self:finish() end
     self:again()
 end
 
@@ -266,21 +218,21 @@ function M:suspend()
     if not self:busy() or self.suspended then return end
     self.suspended = true
     pcall(self.env.unschedule)
-    if self.phase ~= "disabling" and self.phase ~= "status" then self.result.interrupted = true end
+    if self.phase ~= "closing" and self.phase ~= "status" then self.result.interrupted = true end
     self:cut("the Kindle went to sleep")
 end
 
 function M:resume()
     if not self:busy() or not self.suspended then return end
     self.suspended = false
-    self:disable()
+    self:wrap_up()
     self:again()
 end
 
 function M:abort()
     if not self:busy() then return end
     pcall(self.env.unschedule)
-    self:disable()
+    self:wrap_up()
     self.phase = "idle"
 end
 

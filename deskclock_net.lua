@@ -524,34 +524,6 @@ local function kill(child, opts)
     if opts.picture_path then os.remove(opts.picture_path .. ".tmp") end
 end
 
--- ---------------------------------------------------------------- Wi-Fi
-
-local function lipc(prop)
-    local p = io.popen("lipc-get-prop com.lab126.wifid " .. prop .. " 2>/dev/null")
-    if not p then return "" end
-    local out = (p:read("*a") or ""):gsub("%s+", "")
-    p:close()
-    return out
-end
-
--- Is the radio really off? The switch, the connection, the network device, and
--- no wakeup source of the driver (one refuses the next deep sleep).
-local function radio_off()
-    reap()
-    if lipc("enable") ~= "0" or lipc("cmState") == "CONNECTED" then return false end
-    if (read_file("/sys/class/net/wlan0/operstate") or ""):find("^up") then return false end
-    for l in (read_file("/sys/kernel/debug/wakeup_sources") or ""):gmatch("[^\n]+") do
-        local name, rest = l:match("^(.-)%s%s+(%d.*)$")
-        local low = name and name:lower() or ""
-        if low:find("wlan") or low:find("wifi") then
-            -- columns: active events wakeups expires active_since ...
-            local since = rest:match("^%d+%s+%d+%s+%d+%s+%d+%s+(%-?%d+)")
-            if (tonumber(since) or 0) > 0 then return false end
-        end
-    end
-    return true
-end
-
 -- ---------------------------------------------------------------- writing the account file
 
 function M.change_account(path, decode, change)
@@ -598,15 +570,12 @@ local function renew(account, key, opts)
 end
 
 function M.env(account, opts)
-    local sleeper, time, wifi = require("deskclock_sleeper"), require("ui/time"), require("deskclock_wifi")
+    local time, wifi = require("ui/time"), require("deskclock_wifi")
     return {
         now = function() return time.to_number(time.monotonic()) end,
-        set_wifi = sleeper.set_wifi,   -- both switches
-        leave_on = opts.leave_on,
         connected = wifi.connected,
         ask = wifi.ask,
         scan = wifi.scan,
-        radio_off = radio_off,
         spawn = function(what, result) return spawn(account, what, opts, result) end,
         poll = function(child)
             local done, a = poll(child)

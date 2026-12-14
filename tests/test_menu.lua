@@ -127,9 +127,9 @@ t.sub_item_table[2].callback(); eq(D.message:find(D.dir .. "/deskclock-plan.json
 
 -- settings that are gone: an old one changes nothing
 D = run{ name = "old settings", plan = plan(function(p) p.look = { face = "words" }; p.items.run.remind.alert = { flash = 2 } end), start = at("17:45:20"), hours = 0.2,
-    settings = { my_day = false, myday_look = false, myday_flash = false, myday_blink = false, wifi_off = true, thin_night = true, pause_apps = true, pause_list = { "x" } } }
+    settings = { my_day = false, myday_look = false, myday_flash = false, myday_blink = false, wifi_off = true, thin_night = true, pause_apps = true, pause_list = { "x" }, airplane = true } }
 eq(D.frames[#D.frames].face, "words", "old settings: the list chooses the face"); eq(D.inverted, 2, "old settings: a reminder flashes"); eq(D.switched, nil, "old settings: Wi-Fi is never switched")
-for _, k in ipairs({ "my_day", "myday_look", "myday_flash", "myday_blink", "wifi_off", "thin_night", "pause_apps", "pause_list" }) do eq(D.store.deskclock[k], nil, "old settings: forgotten: " .. k) end
+for _, k in ipairs({ "my_day", "myday_look", "myday_flash", "myday_blink", "wifi_off", "thin_night", "pause_apps", "pause_list", "airplane" }) do eq(D.store.deskclock[k], nil, "old settings: forgotten: " .. k) end
 D = run{ name = "night", plan = false, start = at("02:00:20"), hours = 1, settings = { thin_night = true } }; eq(#D.wakes > 55, true, "night: every minute: " .. #D.wakes)
 
 Sim.clean()

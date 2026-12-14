@@ -1,7 +1,6 @@
 --[[
-Asks the Kindle to connect to its Wi-Fi network again. For when the clock leaves
-the Wi-Fi switch alone; it never switches Wi-Fi on or off here, and never touches
-airplane mode.
+Asks the Kindle to connect to its Wi-Fi network again. The clock never switches
+Wi-Fi on or off.
 
 Needed because the first deep sleep cuts the connection. The Kindle's Wi-Fi
 service then tries again only in the clock's one-second wake-ups, fails, and after

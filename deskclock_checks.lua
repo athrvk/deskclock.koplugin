@@ -120,7 +120,7 @@ function M.paused(st, now, opts)
     return checks >= M.MAX_A_DAY and "limit" or opts.low and checks >= 1 and "low" or nil
 end
 
--- A check starts. Saved before Wi-Fi goes on, so a crash in the middle can't
+-- A check starts. Saved before anything goes out, so a crash in the middle can't
 -- make the clock try again and again. Returns the new memory.
 function M.began(st, now)
     st = memory(st, now)

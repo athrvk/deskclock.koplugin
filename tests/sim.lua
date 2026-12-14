@@ -24,7 +24,7 @@ Sim.run{
     plan = function(D) end,      -- the server's answer: the plan's text, or nil and why
     picture = function(D) end,   -- true, or nil and why; a box is found unless no_box
                                  -- (any of these can also return a whole answer, a table)
-    connect = 10, sticks = bool, -- seconds until connected; the radio never goes off
+    connect = 10,              -- seconds a check waits for its connection (unset: there at once)
     no_plan = true,              -- the account file has a server and its key only
   },
   connect = { setup = , picture = }, -- it isn't set up yet, but this server answers "Connect"
@@ -35,7 +35,8 @@ returns D: frames { t, view, mode, inverted }, flashes, wakes, errors, warnings,
 active, ctl, store, put(text) (write the plan file), online = { { t, what, key } }
 (downloads), account (what the account file holds), message, confirm, dialog and
 boxes (what was shown last, and is open now), pictures and covers (held in memory now), covers_loaded (for the
-clock on which side), slept_online (deep sleep with Wi-Fi on), asks (when the
+clock on which side), slept_busy (deep sleep with a download running), switched
+(the clock turned a Wi-Fi switch, which it must not), asks (when the
 Kindle was asked to connect), linked() (is it connected).
 ]]
 local Sim = {}
@@ -114,8 +115,6 @@ function Sim.run(o)
     local store = o.store or {}
     store.deskclock = store.deskclock or {}
     for k, v in pairs(o.settings or {}) do store.deskclock[k] = v end
-    -- The old way, on its way out: the clock switches Wi-Fi itself. Only where a test asks for it.
-    store.deskclock.airplane = o.airplane or nil
     if o.idle then store.deskclock.idle_clock = true; store.auto_suspend_timeout_seconds = o.suspend_after or 75 end   -- takes over 15 s before
     D.store = store
     _G.G_reader_settings = {
@@ -155,7 +154,7 @@ function Sim.run(o)
         deskclock_sleeper = {
             BATT = "x", save_state = function(t) D.state = {}; for k, v in pairs(t) do D.state[k] = v end end, clear_state = function() D.state = nil end,
             wifi_enabled = function() return D.wifi end,
-            set_wifi = function(on) on = on and 1 or 0; D.switched = (D.switched or 0) + 1; if on == 0 then D.offs = (D.offs or 0) + 1 end; if on ~= D.wifi then D.wifi, D.wifi_at = on, D.mono end end,
+            wifi_back_on = function() D.switched = true end,   -- only for what a crashed run of an earlier version left
             prevent_screensaver = function() return D.pss or 0 end, set_prevent_screensaver = function(v) D.pss = v end,
             powerd_state = function() return "active" end, restore_leftovers = function() return o.left end,
             start_watchdog = function() end, stop_watchdog = function() end, clear_alarm = function() end,
@@ -165,8 +164,7 @@ function Sim.run(o)
             battery_snapshot = function() return {} end, append_line = function() return true end,
             rtc_sleep = function(s)
                 if o.gives_up then D.stale, D.link = o.stale and D.mono + o.stale, false end
-                if D.wifi == 1 and store.deskclock.airplane then D.slept_online = true end
-                if D.wifi == 0 and D.wifi_at > 0 and D.mono - D.wifi_at < 21 then D.slept_early = math.floor(D.wall) end
+                if D.child then D.slept_busy = math.floor(D.wall) end
                 local e = events[1]
                 local wake = D.wall + s
                 if e and e[1] < wake then                   -- something happens while it sleeps
@@ -195,7 +193,7 @@ function Sim.run(o)
     }
 
     -- the internet
-    D.wifi, D.wifi_at, D.online, D.pictures = o.wifi or 1, 0, {}, 0
+    D.wifi, D.online, D.pictures = o.wifi or 1, {}, 0
     if o.net then D.account = { server = "http://old.example", key = "OLD", plan = not o.net.no_plan and "http://old.example/plan" or nil, log = o.net.log, id = o.net.id, paired = o.net.paired } end
     if o.files and o.files.account then D.account = o.files.account end
     package.loaded.deskclock_net = setmetatable({
@@ -215,15 +213,14 @@ function Sim.run(o)
         own_address = function() return not o.no_address and "AA:BB:CC:00:11:22" or nil end,
         plan_text = function(body) return body end,
         env = function(account, opts)
-            local net, sl = o.net, package.loaded.deskclock_sleeper
+            local net = o.net
             if o.connect and not (net and account.key == "OLD") then net = o.connect end
+            local began   -- when this check started to wait for its connection
             return {
-                now = function() return D.mono end, set_wifi = function(on) sl.set_wifi(on) end,
-                leave_on = opts.leave_on,
+                now = function() return D.mono end,
                 ask = package.loaded.deskclock_wifi.ask, scan = package.loaded.deskclock_wifi.scan,
-                connected = function() if o.gives_up then return package.loaded.deskclock_wifi.connected() end return D.wifi == 1 and D.mono - D.wifi_at >= (net.connect or 10) end,
-                radio_off = function() return D.wifi == 0 and not (net.sticks == true or net.sticks and D.wall < net.sticks) and D.mono - D.wifi_at >= 1 end,
-                spawn = function(what, result) D.online[#D.online + 1] = { t = math.floor(D.wall), what = what, on_disk = D.on_disk, key = account.key, id = account.id, server = account.server, have = opts.have and opts.have(), result = result, unsent = opts.unsent and opts.unsent() }; D.twice = D.twice or D.child ~= nil; D.child = what; return { what = what, at = D.mono + 4 } end,
+                connected = function() if o.gives_up then return package.loaded.deskclock_wifi.connected() end if net.connect then began = began or D.mono end; return D.wifi == 1 and D.mono - (net.connect and began or 0) >= (net.connect or 10) end,
+                spawn = function(what, result) began = nil; D.online[#D.online + 1] = { t = math.floor(D.wall), what = what, on_disk = D.on_disk, key = account.key, id = account.id, server = account.server, have = opts.have and opts.have(), result = result, unsent = opts.unsent and opts.unsent() }; D.twice = D.twice or D.child ~= nil; D.child = what; return { what = what, at = D.mono + 4 } end,
                 poll = function(c)
                     if D.mono < c.at then return false end
                     D.child = nil
