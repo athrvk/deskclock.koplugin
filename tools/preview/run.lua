@@ -90,6 +90,30 @@ do
                 function ctl.controlsVisible() return false end
                 function ctl.twelveHour() return ctx.twelve end
                 function ctl.location() return nil end
+                function ctl.dayView() return nil end
+                local scr = setmetatable({ controller = ctl }, { __index = CS })
+                scr:init()
+                scr:paintUnsafe(bb, 0, 0)
+            end }
+        end
+        -- My day screens, drawn with the face in DC_FACE (not part of "all"):
+        -- ids myday_calm, myday_reminder, myday_long (40 characters).
+        local views = {
+            calm = function(now) return { line = { label = "Supper", time = now + 2 * 3600 } } end,
+            reminder = function() return { reminder = { key = "x", text = "Pack up. Run in 20 min" } } end,
+            long = function(now) return { line = { label = "Water the plants and the long tall hedge", time = now + 2 * 3600 } } end,
+        }
+        for _, name in ipairs({ "calm", "reminder", "long" }) do
+            faces[#faces + 1] = { id = "myday_" .. name, name = "My day " .. name, extra = true, paint = function(bb, ctx)
+                local ctl = { timer = logic.new_timer() }
+                function ctl.now() return ctx.now end
+                function ctl.faceId() return os.getenv("DC_FACE") or "classic" end
+                function ctl.showDate() return ctx.show_date end
+                function ctl.fontOverride() return nil end
+                function ctl.controlsVisible() return false end
+                function ctl.twelveHour() return ctx.twelve end
+                function ctl.location() return nil end
+                function ctl.dayView() return views[name](ctx.now) end
                 local scr = setmetatable({ controller = ctl }, { __index = CS })
                 scr:init()
                 scr:paintUnsafe(bb, 0, 0)
@@ -106,7 +130,7 @@ for id in ids:gmatch("[^,]+") do want[id] = true end
 if times ~= "sweep" then mock.mask_dir = outdir end
 local failures = 0
 for _, f in ipairs(faces) do
-    if want.all or want[f.id] then
+    if (want.all and not f.extra) or want[f.id] then
         local store = {}
         if times == "sweep" then
             -- every minute of a day (and a leap-day / year-end date): errors + timing only

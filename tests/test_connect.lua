@@ -1,0 +1,168 @@
+-- My day: the TRMNL menu (Connect, a typed key, server, plan, hours,
+-- Disconnect): the real main.lua on a pretend Kindle with a pretend server
+-- (sim.lua). What the clock then does: test_pictures.lua.
+-- Run: cd tests && TZ=UTC luajit test_connect.lua
+package.path = "./?.lua;../?.lua;" .. package.path
+local F = require("myday_fixture")
+local Sim = require("sim")
+local MON, TUE = "2026-12-14", "2026-12-15"
+local function at(hm, date) return F.at(date or MON, hm) end
+
+local pass, fail = 0, 0
+local function eq(a, b, msg)
+    if a == b then pass = pass + 1 else
+        fail = fail + 1
+        print(("FAIL %s: got %s, want %s"):format(msg, tostring(a), tostring(b)))
+    end
+end
+local function has(s, part, msg) eq(tostring(s):find(part, 1, true) ~= nil, true, msg .. ": " .. tostring(s)) end
+local function dump(v)   -- a table as Lua text: what the pretend plan file holds
+    if type(v) ~= "table" then return type(v) == "string" and ("%q"):format(v) or tostring(v) end
+    local t = {}
+    for k, x in pairs(v) do t[#t + 1] = ("[%s]=%s"):format(type(k) == "string" and ("%q"):format(k) or k, dump(x)) end
+    return "{" .. table.concat(t, ",") .. "}"
+end
+local function plan(change) local t = F.base(); if change then change(t) end; return dump(t) end
+local KEY = "SECRETkey1"
+
+local function item(D, name, list)
+    for _, it in ipairs(list or D.menu()) do
+        local t = it.text or it.text_func and it.text_func()
+        if t and t:find(name, 1, true) == 1 then return it end
+        if it.sub_item_table then local x = item(D, name, it.sub_item_table); if x then return x end end
+    end
+end
+local function label(D, name) local it = item(D, name); return it and (it.text or it.text_func()) end
+local function tap(name) return function(D) D.message = nil; item(D, name).callback() end end
+local function hm(t) return t and os.date("%H:%M", t) end
+local function count(D, what) local n = 0; for _, x in ipairs(D.online) do if x.what == what then n = n + 1 end end return n end
+
+-- The pretend Kindle starts with the clock running: close it, then use the menu.
+local function menu(name, o, ...)
+    o.name, o.start, o.hours = name, o.start or at("12:20"), o.hours or 0.3
+    o.at = { { o.start + 30, function(D) D.ctl:stop() end }, ... }
+    o.before = function(m) m.deskclock_location = { online = function() return not o.offline end, stale = function() return false end } end
+    local D = Sim.run(o)
+    local n = name .. ": "
+    eq(#D.errors, 0, n .. "no errors " .. tostring(D.errors[1])); eq(D.child, nil, n .. "no request left"); eq(not D.twice, true, n .. "never two at once")
+    eq(D.pictures, 0, n .. "memory given back"); eq(D.test_left, false, n .. "no test picture left"); eq(D.switched, nil, n .. "Wi-Fi as it was")
+    -- the key and the plan's address are nowhere but in the account file
+    for _, text in ipairs({ dump(D.errors), dump(D.warnings), tostring(D.message), D.dialog and D.dialog.title .. " " .. (D.dialog.description or "") or "", dump(D.store) }) do
+        eq(text:find("SECRET"), nil, n .. "gives nothing away: " .. text:sub(1, 200))
+    end
+    return D
+end
+local GOOD = function() return { ok = true, body = KEY } end
+local UNKNOWN = function() return { ok = false, unknown = true, why = "the server doesn't know this Kindle yet" } end
+local PICTURE = function() return { ok = true, bytes = 9, body = "p-1.png" } end
+local function from_try(n, first) local i = 0; return function(D) i = i + 1; return (i < n and first or GOOD)(D) end end
+local CONNECT = { at("12:21"), tap("Connect") }
+
+-- ---- Connect
+local D = menu("connect", { connect = { setup = GOOD, picture = PICTURE } }, CONNECT, { at("12:25"), function(x)
+    x.labels = {}; for i, name in ipairs({ "TRMNL", "Sync with TRMNL", "Show TRMNL screen", "Server:", "Plugin ID:" }) do x.labels[i] = label(x, name) end; x.ticked = item(x, "Show TRMNL screen").checked_func() end })
+eq(count(D, "setup"), 1, "connect: one question"); eq(D.online[1].server, "https://trmnl.com", "connect: the official server"); eq(D.online[1].key, nil, "connect: no key sent with it"); eq(D.online[2].key, KEY, "connect: a picture with the new key")
+eq(D.account and D.account.key, KEY, "connect: saved"); eq(D.account and D.account.server, "https://trmnl.com", "connect: with its server"); eq(D.account and D.account.paired, true, "connect: paired"); eq(D.account and D.account.plan, nil, "connect: no plan")
+local s = D.store.deskclock; eq(s.trmnl_on, true, "connect: a place for the clock, so the screen is on"); eq(D.ticked, true, "connect: ticked in the menu"); eq(s.trmnl_from, nil, "connect: no hours"); eq(s.myday_picture, MON, "connect: the test picture counts as today's")
+eq(D.message, "Connected to trmnl.com.\n\nYour TRMNL screen shows all day, with the clock in it. At night you see only the clock.", "connect: says so"); eq(D.open(D.dialog), false, "connect: the box is gone")
+eq(table.concat(D.labels, " | "), "TRMNL: connected | Sync with TRMNL (last: 12:21) | Show TRMNL screen | Server: trmnl.com | Plugin ID: none", "connect: the menu knows")
+
+local function look(x) x.title, x.box = x.dialog.title, x.open(x.dialog) end
+D = menu("not registered yet", { connect = { setup = from_try(3, UNKNOWN), picture = PICTURE } }, CONNECT, { at("12:21:10"), look })
+eq(count(D, "setup"), 3, "not yet: asks until it is"); eq(D.account and D.account.key, KEY, "not yet: then connected"); eq(D.box, true, "not yet: a box meanwhile"); has(D.title, "AA:BB:CC:00:11:22", "not yet: with the address"); has(D.title, "Developer Perks", "not yet: and what to do with it"); eq(D.titles, 1, "not yet: the box changes once, not for each question")
+D = menu("own server", { settings = { trmnl_server = "http://10.0.0.9:4567" }, connect = { setup = UNKNOWN } }, CONNECT, { at("12:21:10"), look }); eq(D.online[1].server, "http://10.0.0.9:4567", "own server: asked"); has(D.title, "Auto-Join", "own server: says what to do there"); eq(D.title:find("Developer"), nil, "own server: not the official way")
+has(D.message, "the server doesn't know this Kindle yet", "never: says so after 5 minutes"); eq(D.account, nil, "never: nothing saved"); eq(D.store.deskclock.trmnl_on, nil, "never: the screen not set"); eq(D.open(D.dialog), false, "never: the box is gone"); eq(count(D, "setup") > 15 and count(D, "setup") < 31, true, "never: about every 10 s for 5 minutes: " .. count(D, "setup"))
+D = menu("server away in the middle", { connect = { setup = from_try(4, function(x) if x.wall > at("12:21:10") then return nil, "the server can't be reached" end return UNKNOWN() end), picture = PICTURE } }, CONNECT, { at("12:21:25"), look }); has(D.title, "the server can't be reached", "away: the box says so"); eq(D.account and D.account.key, KEY, "away: and goes on")
+D = menu("redirect", { connect = { setup = function() return { ok = false, final = true, why = "a redirect" } end } }, CONNECT); eq(D.message, "Couldn't connect to trmnl.com: a redirect.\n\nNothing was changed.", "redirect: says why"); eq(count(D, "setup"), 1, "redirect: asked once")
+D = menu("no screen yet", { settings = { myday_picture = MON }, connect = { setup = GOOD, picture = function() return { ok = false, accepted = true, no_screen = true, why = "the server sent no picture link" } end } }, CONNECT); eq(D.account and D.account.key, KEY, "no screen yet: connected"); eq(D.message, "Connected to trmnl.com.\n\ntrmnl.com has no screen for this Kindle yet. Add one to its playlist there, then tap Sync with TRMNL.", "no screen yet: says what to do")
+D = menu("no picture, another reason", { connect = { setup = GOOD, picture = function() return { ok = false, accepted = true, why = "the picture is not a PNG" } end } }, CONNECT); eq(D.message, "Connected to trmnl.com.\n\nIt has no screen for you yet: the picture is not a PNG.", "another reason: its own"); eq(D.store.deskclock.myday_picture, nil, "no screen yet: no picture for today"); eq(D.store.deskclock.trmnl_on, true, "no screen yet: on, and shows once there is one")
+D = menu("key not accepted", { connect = { setup = GOOD, picture = UNKNOWN } }, CONNECT); eq(D.account, nil, "key not accepted: nothing saved")
+D = menu("can't save", { cant_save = true, connect = { setup = GOOD, picture = PICTURE } }, CONNECT); has(D.message, "can't be saved", "can't save: says so"); eq(D.store.deskclock.trmnl_on, nil, "can't save: nothing changed")
+D = menu("no Wi-Fi", { offline = true, connect = { setup = GOOD } }, CONNECT); has(D.message, "Couldn't connect to Wi-Fi", "no Wi-Fi: says so"); eq(#D.online, 0, "no Wi-Fi: nothing sent")
+D = menu("no address", { no_address = true, connect = { setup = GOOD } }, CONNECT); eq(D.message, "The Kindle's Wi-Fi address can't be read.", "no address: says so"); eq(#D.online, 0, "no address: nothing sent")
+D = menu("no place for the clock", { connect = { setup = GOOD, picture = PICTURE, no_box = true } }, CONNECT); eq(D.store.deskclock.trmnl_on, true, "no box: on, never shown without one"); eq(D.message, "Connected to trmnl.com.\n\nYour TRMNL screen has no place for the clock yet, so you see only the clock. It shows by itself once it has one.", "no box: says so")
+D = menu("upright", { upright = true, connect = { setup = GOOD, picture = PICTURE } }, CONNECT); eq(D.store.deskclock.trmnl_on, true, "upright: the box is looked for on the clock's sideways screen"); has(D.message, "It shows with the Kindle on its side.", "upright: says which way")
+D = menu("switched on before", { settings = { trmnl_on = true }, connect = { setup = GOOD, picture = PICTURE, no_box = true } }, CONNECT); eq(D.store.deskclock.trmnl_on, true, "on before: stays on"); eq(D.message, "Connected to trmnl.com.\n\nYour TRMNL screen has no place for the clock yet, so you see only the clock. It shows by itself once it has one.", "on before: says so")
+D = menu("switched off before", { settings = { trmnl_on = false }, connect = { setup = GOOD, picture = PICTURE } }, CONNECT); eq(D.store.deskclock.trmnl_on, false, "off before: stays off"); eq(D.message, "Connected to trmnl.com.\n\nYour TRMNL screen has a place for the clock. To see it, tap Show TRMNL screen.", "off before: says so")
+D = menu("old hours", { settings = { trmnl_from = 8, trmnl_to = 9 }, connect = { setup = GOOD, picture = PICTURE } }, CONNECT); eq(D.store.deskclock.trmnl_from, nil, "old hours: gone"); eq(D.store.deskclock.trmnl_to, nil, "old hours: both"); eq(D.store.deskclock.trmnl_on, true, "old hours: Connect decides")
+D = menu("a plan with a grid", { plan = plan(function(t) t.grid = { { from = "10:00", to = "11:00" } } end), connect = { setup = GOOD, picture = PICTURE } }, CONNECT); eq(D.message, "Connected to trmnl.com.\n\nYour list says when the TRMNL screen shows.", "a plan with a grid decides")
+
+-- a list that names screen hours for today only decides, too
+local TODAY = plan(function(t) t.dates = { [MON] = { grid = { { from = "10:00", to = "11:00" } } } } end)
+D = menu("a plan with today's grid", { plan = TODAY, connect = { setup = GOOD, picture = PICTURE } }, CONNECT); eq(D.message, "Connected to trmnl.com.\n\nYour list says when the TRMNL screen shows.", "today's grid decides")
+D = menu("check now, today's grid", { plan = TODAY, net = { picture = PICTURE, no_plan = true } }, { at("12:21"), tap("Sync with TRMNL") }, { at("12:23"), function() end }); eq(D.message, "Up to date.", "check now: today's grid counts")
+
+
+-- stopped in every way
+local function over(name, x, when) eq(x.account, nil, name .. ": nothing saved"); eq(x.open(x.dialog), false, name .. ": no box left"); eq(x.message, nil, name .. ": no message"); for _, q in ipairs(x.online) do eq(q.t <= at(when), true, name .. ": no request after it") end end
+local function stops(name, connect, when, how, o) o = o or {}; o.connect = connect; local x = menu(name, o, CONNECT, { at(when), function(d) d.seen = d.child; how(d) end }); over(name, x, when); return x end
+local function plugin(event) return function(x) x.plugin[event](x.plugin) end end
+stops("box closed", { setup = UNKNOWN }, "12:21:08", function(x) package.loaded["ui/uimanager"]:close(x.dialog) end)
+stops("cancelled", { setup = UNKNOWN }, "12:21:01", function(x) x.tap("Cancel") end)
+stops("power button", { setup = from_try(3, UNKNOWN), picture = PICTURE }, "12:21:08", plugin("onSuspend"))
+eq(stops("power button while the key is tried", { setup = GOOD, picture = PICTURE }, "12:21:07", plugin("onSuspend")).seen, "picture", "(the key was being tried)")
+stops("KOReader closes", { setup = UNKNOWN }, "12:21:08", plugin("onCloseWidget"))
+eq(stops("the clock starts", { setup = from_try(3, UNKNOWN), picture = PICTURE }, "12:21:08", function(x) x.ctl:start() end, { hours = 0.2 }).active, true, "the clock starts: and runs")
+D = menu("connect twice", { connect = { setup = from_try(2, UNKNOWN), picture = PICTURE } }, CONNECT, { at("12:21:02"), tap("Connect") }); eq(D.account and D.account.key, KEY, "tapped twice: still connects")
+
+-- something is set up already
+local OLD = { plan = function() return plan() end, id = "AA:BB:CC:99:99:99", log = true }
+local function ok(x) x.before_ok, x.asked_first, x.text = x.account and x.account.key, #x.online, x.message; x.confirm.ok_callback() end
+D = menu("replace", { net = OLD, settings = { trmnl_server = "http://new.example", myday_checks = { day = MON, checks = 1, last = at("07:50"), ok_at = at("07:50"), fails = 0 } }, connect = { setup = GOOD, picture = PICTURE } }, CONNECT, { at("12:21:30"), ok })
+eq(D.asked_first, 0, "replace: asks first"); has(D.text, "old.example", "replace: names what is there"); has(D.text, "new.example", "replace: and what comes instead"); eq(D.online[1].server, "http://new.example", "replace: the server that was typed"); eq(D.online[1].id, nil, "replace: with this Kindle's own address"); eq(D.account.key, KEY, "replace: the new key"); eq(D.account.id, nil, "replace: the other address is gone"); eq(D.account.plan, "http://old.example/plan", "replace: the plan stays"); eq(D.account.log, true, "replace: log stays")
+D = menu("replace, but it fails", { net = OLD, settings = { trmnl_server = "http://new.example", myday_picture = MON }, connect = { setup = GOOD, picture = UNKNOWN } }, CONNECT, { at("12:21:30"), ok }); eq(D.account.key, "OLD", "replace fails: the old key stays"); eq(D.writes, nil, "replace fails: the file wasn't touched"); eq(D.store.deskclock.myday_picture, MON, "replace fails: so does today's picture")
+D = menu("only a plan so far", { connect = { setup = GOOD, picture = PICTURE } }, { at("12:21"), function(x) x.account = { plan = "http://old.example/plan" }; tap("Connect")(x) end }); eq(D.account.key, KEY, "only a plan so far: nothing to replace, so no question"); eq(D.account.plan, "http://old.example/plan", "only a plan so far: kept")
+D = menu("a file that can't be read", { connect = { setup = GOOD, picture = PICTURE } }, { at("12:21"), function(x) local f = assert(io.open(x.dir .. "/deskclock-account.json", "wb")); f:write("{"); f:close(); x.unreadable = "unreadable"; tap("Connect")(x) end }, { at("12:21:30"), ok }); eq(D.asked_first, 0, "a file that can't be read: asks first"); has(D.text, "can't be read", "a file that can't be read: says so"); has(D.text, "plugin", "and what that costs"); eq(D.text:find("stays", 1, true), nil, "and promises nothing"); eq(D.account and D.account.key, KEY, "a file that can't be read: replaced")
+D = menu("a file with a wrong value", { connect = { setup = GOOD, picture = PICTURE } }, { at("12:21"), function(x) local f = assert(io.open(x.dir .. "/deskclock-account.json", "wb")); f:write("{}"); f:close(); tap("Connect")(x) end }, { at("12:21:30"), ok }); eq(D.asked_first, 0, "a file with a wrong value: asks first"); has(D.text, "mistake", "a file with a wrong value: says so"); has(D.text, "What is right in it stays", "and what is kept")
+
+-- ---- a typed key
+local TYPE = { at("12:21"), tap("Type the API key") }
+local function typed(text, button) return function(x) x.n, x.prefilled, x.hidden = #x.online, x.dialog.input, x.dialog.text_type; x.type(text, button); x.still = x.open(x.dialog) end end
+D = menu("type a key", { connect = { setup = GOOD, picture = PICTURE } }, TYPE, { at("12:21:30"), typed(" TYPEDkey ", "Connect") })
+eq(D.hidden, "password", "typed: not shown while typing"); eq(D.prefilled, nil, "typed: nothing filled in"); eq(count(D, "setup"), 0, "typed: the server isn't asked for one"); eq(D.online[1].key, "TYPEDkey", "typed: tried"); eq(D.account and D.account.key, "TYPEDkey", "typed: saved"); eq(D.account and D.account.paired, nil, "typed: not paired"); eq(D.store.deskclock.trmnl_on, true, "typed: the screen, too")
+D = menu("type a wrong key", { net = OLD, connect = { picture = UNKNOWN } }, TYPE, { at("12:21:10"), ok }, { at("12:21:30"), typed("WRONG", "Connect") }); eq(D.message, "Couldn't connect to old.example: the server doesn't accept the key.\n\nNothing was changed.", "wrong key: says so"); eq(D.account.key, "OLD", "wrong key: the old one stays"); eq(D.online[1].id, "AA:BB:CC:99:99:99", "typed: the address written by hand stays")
+D = menu("type nonsense", { connect = { picture = PICTURE } }, TYPE, { at("12:21:30"), typed("two words SECRET", "Connect") }); eq(D.message, "That isn't a key: it's one word, without spaces.", "nonsense: says so"); eq(D.still, true, "nonsense: the keyboard stays"); eq(#D.online, 0, "nonsense: nothing sent")
+D = menu("type instead", { connect = { setup = UNKNOWN, picture = PICTURE } }, CONNECT, { at("12:21:08"), function(x) x.tap("Type the key instead") end }, { at("12:21:40"), typed("TYPEDkey", "Connect") }); eq(D.n, 1, "type instead: the questions stop"); eq(D.account and D.account.key, "TYPEDkey", "type instead: works")
+
+D = menu("type instead of connecting again", { net = OLD, settings = { trmnl_server = "http://new.example" }, connect = { setup = UNKNOWN, picture = PICTURE } }, CONNECT, { at("12:21:10"), ok }, { at("12:21:18"), function(x) x.confirm = nil; x.tap("Type the key instead") end }, { at("12:21:40"), function(x) x.again = x.confirm; if not x.again then x.type("TYPEDkey", "Connect") end end }); eq(D.again, nil, "type instead: not asked a second time"); eq(D.account.key, "TYPEDkey", "type instead: replaces it")
+
+-- ---- server, plan, hours, disconnect
+D = menu("server", {}, { at("12:21"), tap("Server:") }, { at("12:21:10"), function(x) x.was = x.dialog.input; x.type("10.0.0.9:4567", "Save"); x.why = x.message; x.type("http://10.0.0.9:4567/", "Save"); x.now = label(x, "Server:") end })
+eq(D.was, "https://trmnl.com", "server: the official one to start with"); eq(D.why, "The server must be an address that starts with http:// or https://", "server: says what's wrong"); eq(D.now, "Server: 10.0.0.9:4567", "server: kept"); eq(D.open(D.dialog), false, "server: closed")
+D = menu("server while connected", { net = OLD }, { at("12:21"), tap("Server:") }, { at("12:21:10"), typed("https://trmnl.example", "Save") }); eq(D.account.server, "http://old.example", "server while connected: the old connection stays until Connect"); eq(D.writes, nil, "its key never goes to another server"); has(D.message, "Tap Connect", "and it says so")
+D = menu("damaged settings", { settings = { trmnl_server = {}, trmnl_on = "yes", myday_picture_is = 5 }, connect = { setup = GOOD, picture = PICTURE } }, { at("12:21"), function(x) x.labels = label(x, "Server:") .. " " .. label(x, "Show TRMNL screen") .. " " .. tostring(item(x, "Show TRMNL screen").checked_func()); tap("Connect")(x) end }); eq(D.labels, "Server: trmnl.com Show TRMNL screen false", "damaged settings: the usual server, the screen off"); eq(D.account and D.account.server, "https://trmnl.com", "damaged settings: connects")
+local PLAN = { at("12:21"), tap("Plugin ID:") }
+local function plan_typed(text) return function(x) typed(text, "Save")(x); x.label = label(x, "Plugin ID:") end end
+D = menu("plan by ID", { net = { no_plan = true } }, PLAN, { at("12:21:10"), plan_typed("SECRET-id") }); eq(D.account.plan, "http://old.example/api/custom_plugins/SECRET-id", "plan: from the plugin's ID"); eq(D.account.key, "OLD", "plan: the rest stays"); eq(D.label, "Plugin ID: set", "plan: not shown")
+D = menu("plan removed", { net = OLD }, PLAN, { at("12:21:10"), plan_typed("") }); eq(D.prefilled, nil, "plan: the old one isn't shown"); eq(D.account.plan, nil, "plan: empty removes it"); eq(D.account.key, "OLD", "plan removed: still connected"); eq(D.label, "Plugin ID: none", "plan: none")
+D = menu("plan, nonsense", { net = OLD }, PLAN, { at("12:21:10"), plan_typed("SECRET/x") }); eq(D.writes, nil, "plan, nonsense: nothing changed"); has(D.message, "http://", "plan, nonsense: says what it should be"); eq(D.still, true, "plan, nonsense: the keyboard stays")
+D = menu("show the screen", {}, { at("12:21"), function(x)
+    local it = item(x, "Show TRMNL screen"); x.l = { tostring(it.checked_func()) }
+    it.callback(); x.l[2] = tostring(it.checked_func()) .. " " .. tostring(x.store.deskclock.trmnl_on)
+    it.callback(); x.l[3] = tostring(it.checked_func()) .. " " .. tostring(x.store.deskclock.trmnl_on); x.help = it.help_text end })
+eq(table.concat(D.l, " | "), "false | true true | false false", "show the screen: one tap on, one off"); eq(D.help, "Shows your TRMNL screen all day, with the clock in it. A screen without a place for the clock is never shown. At night you see only the clock; Quiet at night says when night is.", "show the screen: help")
+D = menu("disconnect", { net = OLD, settings = { myday_picture = MON, trmnl_on = true } }, { at("12:21"), function(x) x.can = item(x, "Disconnect") ~= nil; tap("Disconnect")(x) end }, { at("12:21:10"), function(x) ok(x); x.l = label(x, "TRMNL") .. " " .. label(x, "Server:"); x.can_again = item(x, "Disconnect") ~= nil end })
+eq(D.text, "Disconnect from old.example?\n\nThe clock forgets its key and today's screen. What's next stays.", "disconnect: in words"); eq(D.can, true, "disconnect: possible"); eq(D.before_ok, "OLD", "disconnect: asks first"); eq(D.account.key, nil, "disconnect: no key"); eq(D.account.server, nil, "disconnect: no server"); eq(D.account.plan, "http://old.example/plan", "disconnect: the plan stays"); eq(D.l, "TRMNL: only what's next Server: old.example", "disconnect: the server is kept for next time"); eq(D.store.deskclock.myday_picture, nil, "disconnect: no picture left"); eq(D.can_again, false, "disconnect: once")
+
+-- ---- "Sync with TRMNL" without a plan's address
+local function check(name, net, o) o = o or {}; o.net = net; net.no_plan = true; return menu(name, o, { at("12:21"), tap("Sync with TRMNL") }, { at("12:23"), function(x) x.l = label(x, "Sync with TRMNL") end }) end
+D = check("check now", { picture = PICTURE, no_box = true }, { settings = { trmnl_on = true } }); eq(D.message, "Up to date. Your TRMNL screen has no space for the clock, so it isn't shown. The README shows how to add it.", "check now: no box"); eq(count(D, "plan"), 0, "check now: no plan asked for"); eq(D.l, "Sync with TRMNL (last: 12:21)", "check now: that it worked"); eq(D.store.deskclock.myday_picture, MON, "check now: it's today's")
+D = check("check now, with a box", { picture = PICTURE }, { settings = { trmnl_on = true } }); eq(D.message, "Up to date.", "check now: a box")
+D = menu("check now, 12-hour", { start = at("13:20"), store = { twelve_hour_clock = true }, net = { picture = PICTURE, no_plan = true } }, { at("13:21"), tap("Sync with TRMNL") }, { at("13:23"), function(x) x.l = label(x, "Sync with TRMNL") end }); eq(D.l, "Sync with TRMNL (last: 1:21)", "check now: in 12 hours, too")
+D = check("check now, off, a box", { picture = PICTURE }); eq(D.message, "Up to date. To see your TRMNL screen, tap Show TRMNL screen.", "check now, off: a box"); eq(D.store.deskclock.trmnl_on, nil, "check now, off: never switches it on by itself")
+D = check("check now, off, no box", { picture = PICTURE, no_box = true }, { settings = { trmnl_on = false } }); eq(D.message, "Up to date. Your TRMNL screen has no space for the clock, so it isn't shown. The README shows how to add it.", "check now, off: no box"); eq(D.store.deskclock.trmnl_on, false, "check now, off: stays off")
+D = check("check now, no screen", { picture = function() return { ok = false, accepted = true, no_screen = true, why = "the server sent no picture link" } end }); eq(D.message, "old.example has no screen for this Kindle yet. Add one to its playlist there.", "check now: no screen yet")
+D = check("check now, fails", {}); eq(D.message, "Couldn't get your TRMNL screen: no answer.", "check now: failed"); eq(D.l, "Sync with TRMNL", "check now: never worked")
+D = check("check now, damaged", { picture = PICTURE, damaged = true }, { settings = { trmnl_on = true, myday_picture_is = { name = "p-0.png", bytes = 9 } } }); eq(D.message, "Couldn't get your TRMNL screen: the picture is damaged.", "check now: damaged"); eq(D.store.deskclock.myday_picture_is, nil, "check now, damaged: downloaded again next time")
+D = check("check now, upright", { picture = PICTURE }, { upright = true, settings = { trmnl_on = true } }); eq(D.message, "Up to date. Turn the Kindle on its side to see your TRMNL screen.", "check now, upright: says which way")
+D = menu("the checkbox, with a list's hours", { plan = TODAY }, { at("12:21"), tap("Show TRMNL screen: when your list says") }); eq(D.message, "Your list says when the TRMNL screen shows. Change it there.", "by the list: says where to change it")
+
+-- ---- connected, and then the clock: the whole way
+D = menu("all the way", { hours = 12.5, connect = { setup = from_try(2, UNKNOWN), picture = PICTURE } }, CONNECT, { at("12:30"), function(x) x.ctl:start() end })
+local times, shown = {}, nil
+for _, x in ipairs(D.online) do if x.what == "picture" then times[#times + 1] = hm(x.t) end end
+for _, f in ipairs(D.frames) do if f.t <= at("18:10") then shown = f end end
+eq(table.concat(times, " "), "12:21 12:30 13:00 14:00 15:00 16:00 17:00 18:00 19:00 20:00 21:00 22:00 23:00", "all the way: the test picture, then hourly until the quiet hours"); eq(shown.view and shown.view.picture ~= nil, true, "all the way: shown"); eq(D.shown_of, KEY, "all the way: it's the new device's")
+
+Sim.clean()
+print(("%d passed, %d failed"):format(pass, fail)); os.exit(fail == 0 and 0 or 1)

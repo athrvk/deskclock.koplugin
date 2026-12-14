@@ -1,0 +1,561 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://raw.githubusercontent.com/athrvk/deskclock.koplugin/main/docs/my-day.schema.json",
+  "title": "Desk clock: My day plan",
+  "description": "deskclock-plan.json, at most 5 kB. It is data only: nothing in it is ever run.",
+  "type": "object",
+  "required": [
+    "v",
+    "items"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "v": {
+      "const": 1,
+      "description": "Version of this format."
+    },
+    "items": {
+      "type": "object",
+      "maxProperties": 30,
+      "additionalProperties": {
+        "$ref": "#/definitions/item"
+      },
+      "description": "Your normal days. Each item has a name of your choice."
+    },
+    "look": {
+      "$ref": "#/definitions/look"
+    },
+    "looks": {
+      "$ref": "#/definitions/looks"
+    },
+    "dates": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Changes for single dates, such as \"2026-12-16\".",
+      "patternProperties": {
+        "^[0-9]{4}-[0-9]{2}-[0-9]{2}$": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "items": {
+              "type": "object",
+              "additionalProperties": {
+                "$ref": "#/definitions/change"
+              }
+            },
+            "look": {
+              "$ref": "#/definitions/look"
+            },
+            "looks": {
+              "$ref": "#/definitions/looks"
+            },
+            "fetch": {
+              "$ref": "#/definitions/fetch"
+            },
+            "grid": {
+              "$ref": "#/definitions/grid"
+            }
+          }
+        }
+      }
+    },
+    "fetch": {
+      "$ref": "#/definitions/fetch"
+    },
+    "grid": {
+      "$ref": "#/definitions/grid"
+    },
+    "layout": {
+      "description": "Reserved for a later version."
+    }
+  },
+  "definitions": {
+    "item": {
+      "type": "object",
+      "required": [
+        "at",
+        "text"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "at": {
+          "type": "string",
+          "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+          "description": "Start, 24-hour time. 00:00 to 03:59 belong to the evening before."
+        },
+        "until": {
+          "type": "string",
+          "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+          "description": "End, later than at. A day ends at 04:00."
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "pattern": "^[^\\u0000-\\u001f\\u007f]*$",
+          "description": "The words on screen."
+        },
+        "days": {
+          "type": "string",
+          "pattern": "^ *(sun|mon|tue|wed|thu|fri|sat)( *- *(sun|mon|tue|wed|thu|fri|sat))? *(, *(sun|mon|tue|wed|thu|fri|sat)( *- *(sun|mon|tue|wed|thu|fri|sat))? *)*$",
+          "description": "Weekdays, such as \"mon-fri\" or \"sat,sun\". Without it: every day."
+        },
+        "remind": {
+          "$ref": "#/definitions/remind"
+        }
+      }
+    },
+    "change": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Only what changes for this date. A new name adds an item (it then needs at and text).",
+      "properties": {
+        "at": {
+          "type": "string",
+          "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+          "description": "Start, 24-hour time. 00:00 to 03:59 belong to the evening before."
+        },
+        "until": {
+          "type": "string",
+          "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+          "description": "End, later than at. A day ends at 04:00."
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "pattern": "^[^\\u0000-\\u001f\\u007f]*$",
+          "description": "The words on screen."
+        },
+        "days": {
+          "type": "string",
+          "pattern": "^ *(sun|mon|tue|wed|thu|fri|sat)( *- *(sun|mon|tue|wed|thu|fri|sat))? *(, *(sun|mon|tue|wed|thu|fri|sat)( *- *(sun|mon|tue|wed|thu|fri|sat))? *)*$",
+          "description": "Weekdays, such as \"mon-fri\" or \"sat,sun\". Without it: every day."
+        },
+        "remind": {
+          "$ref": "#/definitions/remind"
+        },
+        "off": {
+          "type": "boolean",
+          "description": "true skips the item on this date."
+        }
+      }
+    },
+    "remind": {
+      "type": "object",
+      "required": [
+        "before",
+        "text"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "before": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 120,
+          "description": "Minutes before the item. The reminder goes after 30 minutes, or when the item starts."
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "pattern": "^[^\\u0000-\\u001f\\u007f]*$",
+          "description": "The reminder's words. {min} becomes the minutes left."
+        },
+        "alert": {
+          "$ref": "#/definitions/alert"
+        }
+      }
+    },
+    "alert": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "What happens once, when the reminder appears. Without it: nothing but the reminder.",
+      "dependencies": {
+        "brightness": [
+          "blink"
+        ]
+      },
+      "properties": {
+        "flash": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 5,
+          "description": "How many times the screen swaps black and white."
+        },
+        "blink": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 5,
+          "description": "How many times the front light gets brighter. It goes back to your level every time."
+        },
+        "brightness": {
+          "type": "integer",
+          "minimum": 10,
+          "maximum": 100,
+          "default": 100,
+          "description": "How bright a blink gets, in % of the light's range. Always at least a quarter of the range brighter than your level."
+        }
+      }
+    },
+    "look": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "How the clock looks.",
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "line"
+            ],
+            "properties": {
+              "line": {
+                "const": "left"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "clock"
+            ],
+            "properties": {
+              "clock": {
+                "const": "right"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "line"
+            ],
+            "properties": {
+              "line": {
+                "const": "right"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "clock"
+            ],
+            "properties": {
+              "clock": {
+                "const": "left"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "cover",
+              "clock"
+            ],
+            "properties": {
+              "cover": {
+                "const": true
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "clock": {
+                "enum": [
+                  "left",
+                  "right"
+                ]
+              }
+            }
+          }
+        }
+      ],
+      "properties": {
+        "face": {
+          "enum": [
+            "classic",
+            "classic-stacked",
+            "serif",
+            "bold",
+            "handwritten",
+            "calligraphy",
+            "serif-left",
+            "calligraphy-right",
+            "handwritten-staggered",
+            "bold-corners",
+            "words",
+            "quiet",
+            "sixty",
+            "funhouse",
+            "letter-grid",
+            "fuzzy-time",
+            "poster",
+            "desk-gazette",
+            "typewriter",
+            "lanky",
+            "day-grid",
+            "horizon",
+            "tally-wall",
+            "chalkboard",
+            "field-watch"
+          ],
+          "description": "The clock face. Without it: the one picked on the device."
+        },
+        "clock": {
+          "enum": [
+            "full",
+            "left",
+            "right"
+          ],
+          "description": "Where the clock goes: the whole screen, or one half. An upright screen always uses \"full\"."
+        },
+        "line": {
+          "enum": [
+            "bottom",
+            "top",
+            "left",
+            "right",
+            "off"
+          ],
+          "description": "Where the line goes. Without it: bottom, or the half beside the clock. off hides the line; reminders still show."
+        },
+        "cover": {
+          "type": "boolean",
+          "description": "true shows the cover of the book being read beside the clock, with a thin bar for how far it is read; the line goes under the clock. Good for reading time and for a calm wait. Without a clock place, the clock goes to the left. If there is no cover to show, the look is as if it wasn't asked for. On an upright screen it is not shown."
+        }
+      }
+    },
+    "looks": {
+      "type": "array",
+      "maxItems": 10,
+      "description": "Times with their own look. It goes on top of \"look\". If two overlap, the first one in the list counts.",
+      "items": {
+        "type": "object",
+        "required": [
+          "from",
+          "to"
+        ],
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "if": {
+              "required": [
+                "line"
+              ],
+              "properties": {
+                "line": {
+                  "const": "left"
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "clock"
+              ],
+              "properties": {
+                "clock": {
+                  "const": "right"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "required": [
+                "line"
+              ],
+              "properties": {
+                "line": {
+                  "const": "right"
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "clock"
+              ],
+              "properties": {
+                "clock": {
+                  "const": "left"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "required": [
+                "cover",
+                "clock"
+              ],
+              "properties": {
+                "cover": {
+                  "const": true
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "clock": {
+                  "enum": [
+                    "left",
+                    "right"
+                  ]
+                }
+              }
+            }
+          }
+        ],
+        "properties": {
+          "from": {
+            "type": "string",
+            "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+            "description": "Start, 24-hour time."
+          },
+          "to": {
+            "type": "string",
+            "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+            "description": "End, not the same as from. Earlier than from: it runs on into the next day."
+          },
+          "days": {
+            "type": "string",
+            "pattern": "^ *(sun|mon|tue|wed|thu|fri|sat)( *- *(sun|mon|tue|wed|thu|fri|sat))? *(, *(sun|mon|tue|wed|thu|fri|sat)( *- *(sun|mon|tue|wed|thu|fri|sat))? *)*$",
+            "description": "Weekdays on which it starts, such as \"mon-fri\". Without it: every day."
+          },
+          "face": {
+            "enum": [
+              "classic",
+              "classic-stacked",
+              "serif",
+              "bold",
+              "handwritten",
+              "calligraphy",
+              "serif-left",
+              "calligraphy-right",
+              "handwritten-staggered",
+              "bold-corners",
+              "words",
+              "quiet",
+              "sixty",
+              "funhouse",
+              "letter-grid",
+              "fuzzy-time",
+              "poster",
+              "desk-gazette",
+              "typewriter",
+              "lanky",
+              "day-grid",
+              "horizon",
+              "tally-wall",
+              "chalkboard",
+              "field-watch"
+            ],
+            "description": "The clock face. Without it: the one picked on the device."
+          },
+          "clock": {
+            "enum": [
+              "full",
+              "left",
+              "right"
+            ],
+            "description": "Where the clock goes: the whole screen, or one half. An upright screen always uses \"full\"."
+          },
+          "line": {
+            "enum": [
+              "bottom",
+              "top",
+              "left",
+              "right",
+              "off"
+            ],
+            "description": "Where the line goes. Without it: bottom, or the half beside the clock. off hides the line; reminders still show."
+          },
+          "cover": {
+            "type": "boolean",
+            "description": "true shows the cover of the book being read beside the clock, with a thin bar for how far it is read; the line goes under the clock. Good for reading time and for a calm wait. Without a clock place, the clock goes to the left. If there is no cover to show, the look is as if it wasn't asked for. On an upright screen it is not shown."
+          }
+        }
+      }
+    },
+    "fetch": {
+      "type": "array",
+      "maxItems": 24,
+      "description": "When the clock goes online to look for a new plan (Kindle only, and only if it is set up). Without it: 07:50, 12:30, 16:50 and 20:30. The clock's own limits win: at least 15 minutes apart, at most 24 a day, none in quiet hours, at least one a day.",
+      "items": {
+        "oneOf": [
+          {
+            "type": "string",
+            "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+            "description": "One check, 24-hour time."
+          },
+          {
+            "type": "object",
+            "required": [
+              "from",
+              "to",
+              "every"
+            ],
+            "additionalProperties": false,
+            "description": "A check every so many minutes.",
+            "properties": {
+              "from": {
+                "type": "string",
+                "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                "description": "The first one."
+              },
+              "to": {
+                "type": "string",
+                "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                "description": "The last one at the latest, later than from."
+              },
+              "every": {
+                "type": "integer",
+                "minimum": 15,
+                "maximum": 720,
+                "description": "Minutes."
+              },
+              "days": {
+                "type": "string",
+                "pattern": "^ *(sun|mon|tue|wed|thu|fri|sat)( *- *(sun|mon|tue|wed|thu|fri|sat))? *(, *(sun|mon|tue|wed|thu|fri|sat)( *- *(sun|mon|tue|wed|thu|fri|sat))? *)*$",
+                "description": "Weekdays, such as \"mon-fri\". Without it: every day."
+              }
+            }
+          }
+        ]
+      }
+    },
+    "grid": {
+      "type": "array",
+      "maxItems": 10,
+      "description": "When a TRMNL picture shows, with the clock in its box. Only with a Kindle that stands sideways.",
+      "items": {
+        "type": "object",
+        "required": [
+          "from",
+          "to"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "from": {
+            "type": "string",
+            "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+            "description": "Start, 24-hour time."
+          },
+          "to": {
+            "type": "string",
+            "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+            "description": "End, not the same as from. Earlier than from: it runs on into the next day."
+          },
+          "days": {
+            "type": "string",
+            "pattern": "^ *(sun|mon|tue|wed|thu|fri|sat)( *- *(sun|mon|tue|wed|thu|fri|sat))? *(, *(sun|mon|tue|wed|thu|fri|sat)( *- *(sun|mon|tue|wed|thu|fri|sat))? *)*$",
+            "description": "Weekdays on which it starts, such as \"mon-fri\". Without it: every day."
+          }
+        }
+      }
+    }
+  }
+}

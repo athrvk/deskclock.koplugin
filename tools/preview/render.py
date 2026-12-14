@@ -217,8 +217,11 @@ def main():
     files = font_files()
     metrics = os.path.join(outdir, "metrics.lua")
     write_metrics(metrics, files)
-    cmd = "cd %s && TZ=UTC DC_METRICS=%s luajit tools/preview/run.lua %s %s %s %s" % (
-        wsl_path(ROOT), wsl_path(metrics), wsl_path(outdir), ids, times, " ".join(opts))
+    # DC_FACE: the face under the countdown_* and myday_* screens.
+    face = os.environ.get("DC_FACE", "")
+    face = "DC_FACE=%s " % face if face.replace("_", "").isalnum() else ""
+    cmd = "cd %s && %sTZ=UTC DC_METRICS=%s luajit tools/preview/run.lua %s %s %s %s" % (
+        wsl_path(ROOT), face, wsl_path(metrics), wsl_path(outdir), ids, times, " ".join(opts))
     os.makedirs(os.path.join(outdir, "glyphs"), exist_ok=True)
     for _ in range(3):          # again when the face asked for glyph bitmaps
         r = subprocess.run(["wsl", "-d", "Ubuntu", "bash", "-c", cmd], capture_output=True, text=True)

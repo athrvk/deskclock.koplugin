@@ -1,0 +1,135 @@
+-- My day with a TRMNL server but no address for a plan, and pictures without a
+-- box for the clock, in the hours picked in the menu: the real main.lua on a
+-- pretend Kindle with a pretend server (sim.lua).
+-- Run: cd tests && TZ=UTC luajit test_pictures.lua
+package.path = "./?.lua;../?.lua;" .. package.path
+local F = require("myday_fixture")
+local Sim = require("sim")
+local Plan = require("deskclock_plan")
+local MON, TUE = "2026-12-14", "2026-12-15"
+local function at(hm, date) return F.at(date or MON, hm) end
+
+local pass, fail = 0, 0
+local function eq(a, b, msg)
+    if a == b then pass = pass + 1 else
+        fail = fail + 1
+        print(("FAIL %s: got %s, want %s"):format(msg, tostring(a), tostring(b)))
+    end
+end
+local function dump(v)   -- a table as Lua text: what the pretend plan file holds
+    if type(v) ~= "table" then return type(v) == "string" and ("%q"):format(v) or tostring(v) end
+    local t = {}
+    for k, x in pairs(v) do t[#t + 1] = ("[%s]=%s"):format(type(k) == "string" and ("%q"):format(k) or k, dump(x)) end
+    return "{" .. table.concat(t, ",") .. "}"
+end
+local function plan(change) local t = F.base(); if change then change(t) end; return dump(t) end
+local function hm(t) return t and os.date("%H:%M", t) end
+local function asked(D, what)
+    local t = {}; for _, x in ipairs(D.online) do if not what or x.what == what then t[#t + 1] = hm(x.t) end end
+    return table.concat(t, " ")
+end
+local function frame(D, t) local last; for _, f in ipairs(D.frames) do if f.t <= t then last = f end end return last end
+-- what shows: a picture with the clock in it, one by itself, or neither
+local function shows(D, t) local v = frame(D, t).view; local p = v and v.picture; return p and (p.box and "box" or "whole") or "-" end
+local function line(D, t) local v = frame(D, t).view; return v and v.line and v.line.label or "" end
+
+local PICTURE = function() return { ok = true, bytes = 9, body = "p-1.png" } end
+-- The screen switched on: it shows from `from` to `to`, the hours that aren't quiet.
+local function hours(from, to, t) t = t or {}; t.trmnl_on, t.quiet_from, t.quiet_to = true, to, from; return t end
+-- A server and its key, no plan's address, 8 to 9 unless the test says otherwise.
+local function clock(name, o)
+    if o.net.no_plan == nil then o.net.no_plan = true end
+    o.settings = o.settings or hours(8, 9)
+    local D = Sim.run(o)
+    if not o.errors then eq(#D.errors, 0, name .. ": no errors " .. tostring(D.errors[1])) end
+    eq(D.slept_busy, nil, name .. ": never asleep with a download running"); eq(D.child, nil, name .. ": no download left")
+    return D
+end
+
+-- Without a place for the clock a picture never shows: the clock is never hidden.
+local D = clock("no box", { start = at("07:30"), hours = 2, net = { picture = PICTURE, no_box = true } })
+eq(asked(D), "08:00 08:30", "no box: still looked for"); eq(shows(D, at("08:10")), "-", "no box: never shown"); eq(shows(D, at("08:40")), "-", "no box: nor later"); eq(frame(D, at("08:10")).view, nil, "no box: the plain clock"); eq(D.store.deskclock.myday_checks.fails, 0, "no box: not a failure"); eq(D.store.deskclock.myday_picture_is ~= nil, true, "no box: not downloaded again"); eq(D.pictures, 0, "no box: memory given back")
+D = clock("pictures only", { start = at("07:30"), hours = 26, net = { picture = PICTURE } })
+eq(asked(D), "08:00 08:30 08:00 08:30", "pictures only: in the hours, both days (before them is quiet)"); eq(asked(D, "plan"), "", "pictures only: never a plan")
+eq(shows(D, at("07:59:30")), "-", "pictures only: not before"); eq(shows(D, at("08:00:30")), "box", "pictures only: with the clock in it"); eq(shows(D, at("08:59:30")), "box", "to the end"); eq(shows(D, at("09:00:30")), "-", "then the clock"); eq(frame(D, at("09:10")).view, nil, "without a line's empty space"); eq(frame(D, at("07:40")).view, nil, "before, too")
+eq(frame(D, at("08:00:30")).mode, "full", "comes with a full refresh"); eq(frame(D, at("09:00:30")).mode, "full", "goes with one"); eq(frame(D, at("08:10:30")).mode, "ui", "no flashing in between"); eq(D.store.deskclock.myday_checks.fails, 0, "no failures"); eq(hm(D.store.deskclock.myday_checks.ok_at), "08:30", "last worked: the picture"); eq(D.switched, nil, "Wi-Fi left alone")
+eq(shows(D, at("08:10", TUE)), "box", "the next day's picture"); eq(D.pictures, 0, "memory given back")
+eq(frame(D, at("08:10")).view.look.line, "off", "all of it: there's no line")
+D = clock("closed on it", { start = at("07:30"), hours = 1, net = { picture = PICTURE }, at = { { at("08:10"), function(x) x.ctl:stop() end } } }); eq(D.pictures, 0, "closed: memory given back")
+
+local NONE = function() return { ok = false, accepted = true, no_screen = true, why = "the server sent no picture link" } end
+D = clock("no screen on the server", { start = at("07:30"), hours = 2, net = { picture = NONE } }); eq(asked(D), "08:00 08:30", "no screen: asked once at each time, no second tries")
+local n = 0; D = clock("no box, new each time", { start = at("07:30"), hours = 2, net = { picture = function() n = n + 1; return { ok = true, bytes = 9, body = "p-" .. n .. ".png" } end, no_box = true } }); eq(frame(D, at("08:30:50")).mode, "ui", "no box: no flash for a picture that isn't shown")
+
+-- a Kindle that stands upright
+local function GRID(from, to) return plan(function(t) t.grid = { { from = from or "08:00", to = to or "09:00" } } end) end
+D = clock("upright", { upright = true, start = at("07:30"), hours = 2, net = { picture = PICTURE, no_box = true } }); eq(asked(D), "", "upright: nothing is fetched, it wouldn't show"); eq(shows(D, at("08:10")), "-", "upright: the clock")
+D = clock("upright, with a plan's address", { upright = true, plan = plan(), start = at("07:30"), hours = 2, net = { no_plan = false, plan = function() return plan() end, picture = PICTURE, no_box = true } }); eq(asked(D, "picture"), "", "upright, hours: no picture is fetched"); eq(asked(D, "plan") ~= "", true, "upright, hours: the list still is"); eq(shows(D, at("08:10")), "-", "upright, hours: the clock")
+D = clock("upright, a plan's grid", { upright = true, plan = GRID(), start = at("07:30"), hours = 2, net = { no_plan = false, plan = function() return GRID() end, picture = PICTURE } }); eq(asked(D, "picture"), "", "upright, a plan's grid: as before, not fetched"); eq(shows(D, at("08:10")), "-", "nor shown")
+
+-- quiet from midnight to 6 PM: the screen to midnight, over the end of the date
+D = clock("evening", { settings = hours(18, 0), start = at("17:30"), hours = 7.5, net = { picture = PICTURE } })
+eq(asked(D), "18:00 18:30 19:00 19:30 20:00 20:30 21:00 21:30 22:00 22:30 23:00 23:30", "evening: checks"); eq(shows(D, at("17:59:30")), "-", "evening: not before"); eq(shows(D, at("18:00:30")), "box", "evening: shown"); eq(shows(D, at("23:59:30")), "box", "evening: to midnight"); eq(shows(D, at("00:00:30", TUE)), "-", "evening: gone at midnight"); eq(D.pictures, 0, "evening: given back")
+
+-- when it shows
+D = clock("never set", { settings = {}, start = at("07:30"), hours = 14, net = { picture = PICTURE } }); eq(asked(D), "", "never switched on: never online"); eq(#D.wakes > 800, true, "and it sleeps")
+D = clock("off", { settings = { trmnl_on = false }, start = at("07:30"), hours = 3, net = { picture = PICTURE } }); eq(asked(D), "", "switched off: never online")
+D = clock("damaged", { settings = { trmnl_on = "yes" }, start = at("07:30"), hours = 2, net = { picture = PICTURE } }); eq(asked(D), "", "damaged: off")
+D = clock("opened in the afternoon", { start = at("15:00"), hours = 3, net = { picture = PICTURE } }); eq(asked(D), "", "opened in the afternoon: nothing to make up for")
+D = clock("opened in the hours", { start = at("08:10"), hours = 0.4, net = { picture = PICTURE } }); eq(asked(D), "08:10 08:30", "opened in the hours: at once, then on the half hour"); eq(shows(D, at("08:12")), "box", "and shown")
+D = clock("over midnight", { settings = hours(23, 1), start = at("22:30"), hours = 3, net = { picture = PICTURE } }); eq(asked(D), "23:00 23:30 00:00 00:30", "over midnight: checks"); eq(shows(D, at("22:59:30")), "-", "over midnight: before"); eq(shows(D, at("23:30")), "box", "over midnight: shown"); eq(shows(D, at("00:30", TUE)), "box", "after it, too"); eq(shows(D, at("01:00:30", TUE)), "-", "over midnight: over")
+D = clock("from 0:00", { settings = hours(0, 1), start = at("23:30"), hours = 2, net = { picture = PICTURE } }); eq(asked(D), "00:00 00:30", "from 0:00: checks"); eq(shows(D, at("23:59:30")), "-", "from 0:00: before"); eq(shows(D, at("00:00:30", TUE)), "box", "from 0:00: shown"); eq(shows(D, at("01:00:30", TUE)), "-", "from 0:00: over")
+D = clock("over 4 am", { settings = hours(3, 5), start = at("02:30", TUE), hours = 3, net = { picture = PICTURE } }); eq(shows(D, at("03:30", TUE)), "box", "over 4 am: before it"); eq(shows(D, at("04:30", TUE)), "box", "over 4 am: after it, with a new picture"); eq(shows(D, at("05:00:30", TUE)), "-", "over 4 am: over")
+-- as it comes: Quiet at night from 0:00 to 7:00
+D = clock("the usual quiet hours", { settings = { trmnl_on = true }, start = at("06:30"), hours = 18, net = { picture = PICTURE } })
+eq(asked(D), "07:00 08:00 09:00 10:00 11:00 12:00 13:00 14:00 15:00 16:00 17:00 18:00 19:00 20:00 21:00 22:00 23:00", "usual: hourly from 7:00 to midnight, 17 a day"); eq(shows(D, at("06:59:30")), "-", "usual: not in the quiet hours"); eq(shows(D, at("07:00:30")), "box", "usual: from their end"); eq(shows(D, at("23:59:30")), "box", "usual: to their start"); eq(shows(D, at("00:00:30", TUE)), "-", "usual: then the clock"); eq(D.pictures, 0, "usual: given back")
+-- Quiet at night off: all day, and never more than 24 checks in a day
+-- Checks per plan day: the requests of one check (its tries, a plan and a picture) come within a minute.
+local function per_day(D)
+    local n, last = {}, -math.huge
+    for _, x in ipairs(D.online) do
+        if x.t - last > 60 then local d = Plan.day_of(x.t); n[d] = (n[d] or 0) + 1 end
+        last = x.t
+    end
+    local most = 0; for _, c in pairs(n) do most = math.max(most, c) end; return most, n[MON] or 0
+end
+D = clock("quiet off", { settings = hours(8, 8), start = at("04:00"), hours = 24.5, net = { picture = PICTURE } })
+local most, mon = per_day(D); eq(mon, 24, "quiet off: hourly, all day"); eq(most <= 24, true, "quiet off: never more than 24 a day: " .. most)
+for _, t in ipairs({ at("04:00:30"), at("12:00"), at("23:59:30"), at("02:00", TUE), at("03:59:30", TUE), at("04:00:40", TUE) }) do eq(shows(D, t), "box", "quiet off: shown at " .. os.date("%d %H:%M", t)) end
+D = clock("quiet off, server away", { settings = hours(8, 8), start = at("04:00"), hours = 24.5, net = {} })
+most, mon = per_day(D); eq(mon, 24, "quiet off, away: second tries don't go past the limit"); eq(most <= 24, true, "quiet off, away: never more than 24 a day: " .. most)
+D = clock("quiet off, with a plan's address", { settings = hours(8, 8), plan = plan(), start = at("04:00"), hours = 24.5, net = { no_plan = false, plan = function() return plan() end, picture = PICTURE } })
+most, mon = per_day(D); eq(most <= 24, true, "quiet off, plan too: never more than 24 a day: " .. most); eq(mon > 20, true, "quiet off, plan too: about hourly: " .. mon)
+D = clock("battery low", { battery = 10, start = at("07:30"), hours = 2, net = { picture = PICTURE } }); eq(asked(D), "08:00", "battery low: one a day")
+D = clock("Wi-Fi was off", { wifi = 0, start = at("07:30"), hours = 2, net = { picture = PICTURE } }); eq(asked(D), "", "Wi-Fi was off: never online"); eq(D.ctl:onlineText(D.wall), "no updates: Wi-Fi was off", "Wi-Fi was off: says so")
+
+-- failures are about the picture
+D = clock("server away", { settings = hours(8, 12), start = at("07:30"), hours = 2, net = {} }); eq(D.store.deskclock.myday_checks.fails >= 4, true, "server away: counted"); eq(D.ctl:onlineText(D.wall), "screen not updated", "server away: the strip says so"); eq(shows(D, at("08:30")), "-", "server away: the clock")
+local n = 0; D = clock("server away later", { settings = hours(8, 12), start = at("07:30"), hours = 2, net = { picture = function() n = n + 1; if n == 1 then return PICTURE() end end } }); eq(D.ctl:onlineText(D.wall), "screen from 08:00", "away later: since when"); eq(shows(D, at("09:10")), "box", "away later: the one it has stays")
+D = clock("log", { start = at("07:30"), hours = 0.6, net = { log = true, picture = PICTURE, status = function() return "" end } }); eq(asked(D, "status"), "08:00", "log: told"); for _, x in ipairs(D.online) do if x.what == "status" then eq(x.result.pictures_only and x.result.ok, true, "log: about the picture") end end
+D = clock("closed in a check", { start = at("07:30"), hours = 0.6, net = { picture = PICTURE, connect = 10 }, at = { { at("08:00:12"), function(x) x.ctl:stop() end } } }); eq(D.switched, nil, "closed in a check: Wi-Fi left alone"); eq(D.store.deskclock.myday_checks.fails, 0, "closed in a check: not a failure")
+D = clock("closed after the picture", { start = at("07:30"), hours = 0.6, net = { picture = PICTURE }, at = { { at("08:00:20"), function(x) x.ctl:stop() end } } }); eq(hm(D.store.deskclock.myday_checks.ok_at), "08:00", "closed after the picture: it worked")
+
+-- the same picture again isn't downloaded, and counts for today
+local function same(x) local h = x.online[#x.online].have; if h and h.name == "p-1.png" then return { ok = true, same = true, bytes = h.bytes, body = h.name } end return PICTURE() end
+D = clock("the same picture", { start = at("07:30"), hours = 26, net = { picture = same } }); eq(D.online[1].have, nil, "the same: none at first"); eq(D.online[2].have and D.online[2].have.name, "p-1.png", "the same: then it's known by name"); eq(D.online[2].have and D.online[2].have.bytes, 9, "the same: and size"); eq(frame(D, at("08:20:50")).mode, "ui", "the same: no flash for it"); eq(D.loads, 2, "the same: read once a day"); eq(shows(D, at("08:10", TUE)), "box", "the same: counts as today's the day after")
+D = clock("another picture", { start = at("07:30"), hours = 1.45, net = { picture = PICTURE } }); eq(D.loads, 2, "another one: shown each time")
+D = clock("a damaged picture", { start = at("07:30"), hours = 1.2, net = { picture = same, damaged = true } }); eq(shows(D, at("08:10")), "-", "damaged: the clock"); eq(D.online[2].have, nil, "damaged: not taken for the same"); eq(D.active, true, "damaged: goes on")
+D = clock("damaged memory", { settings = hours(8, 9, { myday_picture_is = "x", myday_picture = 5 }), start = at("07:30"), hours = 1, net = { picture = same } }); eq(D.online[1].have, nil, "damaged memory: none"); eq(shows(D, at("08:10")), "box", "damaged memory: no harm")
+
+-- plans and reminders
+local function bus(t) t.items.bus = { at = "08:40", text = "Bus", remind = { before = 10, text = "Bus!" } } end
+D = clock("a reminder", { settings = { trmnl_on = true }, plan = plan(bus), start = at("07:30"), hours = 1.7, net = { picture = PICTURE } }); eq(shows(D, at("08:29:30")), "box", "a reminder: the picture before"); eq(frame(D, at("08:35")).view.reminder ~= nil, true, "a reminder wins"); eq(shows(D, at("08:35")), "-", "a reminder takes the whole screen"); eq(shows(D, at("08:41")), "box", "then the picture again"); eq(shows(D, at("09:05")), "box", "a plan file by hand works, too")
+D = clock("a plan with a grid", { settings = { trmnl_on = true }, plan = GRID("10:00", "11:00"), start = at("07:30"), hours = 4, net = { picture = PICTURE, no_box = true } }); eq(shows(D, at("08:10")), "-", "a plan with a grid: the switch doesn't count"); eq(shows(D, at("10:10")), "-", "there a picture without a box is never shown"); eq(line(D, at("10:10")), "Lunch", "but the normal clock"); eq(asked(D), "09:50 10:20 10:50", "fetched around the plan's window")
+D = clock("plan's address and the screen", { settings = { trmnl_on = true }, plan = plan(), start = at("07:30"), hours = 6, net = { no_plan = false, plan = function() return plan() end, picture = PICTURE } }); eq(asked(D, "plan"), "07:30 07:50 09:00 10:00 11:00 12:00 12:30 13:00", "with a plan's address: its times, and hourly for the screen"); eq(asked(D, "picture"), asked(D, "plan"), "and the picture each time"); eq(shows(D, at("08:10")), "box", "full size")
+D = clock("by hand, hours never set", { settings = {}, plan = plan(), start = at("07:30"), hours = 2, net = { no_plan = false, plan = function() return plan() end, picture = PICTURE } }); eq(asked(D, "picture"), "", "written by hand, no hours: nothing new"); eq(shows(D, at("08:10")), "-", "nothing new to see")
+D = clock("a mistake in the plan", { plan = "{ v = 1 }", start = at("07:52"), hours = 0.4, net = { picture = PICTURE } }); eq(line(D, at("07:59:10")), "New list has a mistake", "a mistake in the plan is still said"); eq(shows(D, at("08:10")), "box", "and the picture shows")
+-- the window changes hands at 4 am: a picture without a box must not stay for the plan's own window
+D = clock("from the hours to the plan's grid", { settings = hours(3, 5), plan = plan(function(t) t.dates = { [TUE] = { grid = { { from = "04:00", to = "06:00" } } } } end), start = at("02:30", TUE), hours = 2.5, net = { picture = PICTURE, no_box = true } }); eq(shows(D, at("03:30", TUE)), "-", "the hours: not without a box either"); eq(shows(D, at("04:30", TUE)), "-", "then the plan's window: not without a box"); eq(D.pictures, 0, "given back")
+
+-- taps, and code that breaks
+D = clock("tapped", { start = at("07:30"), hours = 1, net = { picture = PICTURE }, at = { { at("08:10:02"), "press" }, { at("08:10:20"), "tap" }, { at("08:10:22"), function(x) x.strip = x.ctl:controlsVisible() end } } }); eq(D.strip, true, "tapped: the controls show over it")
+D = clock("picture code breaks", { errors = true, start = at("07:30"), hours = 1, net = { picture = PICTURE }, before = function(m) m.deskclock_picture.load = function() error("boom") end end }); eq(D.active, true, "picture code breaks: the clock goes on"); eq(#D.errors, 1, "said once")
+
+Sim.clean()
+print(("%d passed, %d failed"):format(pass, fail)); os.exit(fail == 0 and 0 or 1)
