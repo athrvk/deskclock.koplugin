@@ -178,7 +178,7 @@ The exact rules for the whole file are in [docs/my-day.schema.json](docs/my-day.
 **Good to know:**
 - A day runs from 4 am to 4 am, so 00:30 belongs to the evening before. An item can't run past 4 am.
 - A list has at most 30 items and 5 kB. It is only read, never run.
-- If a new list has a mistake, the clock says so for 10 minutes and keeps using the last good one. **Desk clock › TRMNL › Check now** tells you what's wrong (on other devices, **What's next › About your list**).
+- If a new list has a mistake, the clock says so for 10 minutes and keeps using the last good one. **Desk clock › TRMNL › Sync with TRMNL** tells you what's wrong (on other devices, **What's next › About your list**).
 - To remove the list, delete the file. (If the clock goes online, see below.)
 - A reminder goes away when its event starts, or after 30 minutes.
 - **Quiet at night** (midnight to 7 am, changeable in the menu) hides the line, stops alerts and keeps the clock offline. Reminders still show.
@@ -205,7 +205,7 @@ The screen shows only if it has [a place for the clock](#the-clock-in-the-pictur
 **To get what's next from TRMNL, too:**
 1. Make a private plugin with the **Webhook** strategy and send it your list as `merge_variables`.
 2. On the Kindle, enter the plugin's ID under **TRMNL › Advanced › Plugin ID**. Anyone who has that ID can read your list, so keep it private.
-3. Tap **Check now**. It tells you what came.
+3. Tap **Sync with TRMNL**. It tells you what came.
 
 **Or write the file yourself.** All this is kept in `deskclock-account.json` in KOReader's `settings` folder. You need `plan`, or `server` and `key`, or all three:
 
@@ -248,13 +248,13 @@ With a file of your own, your list's `grid`, if it has one, says when the TRMNL 
 
 ### The clock in the picture
 
-For your live clock inside the TRMNL screen, give it a box of its own, about half the screen wide and the full height: a TRMNL mashup with this markup in its left or right half.
+For your live clock inside the TRMNL screen, give it a box of its own, about half the screen wide and the full height: a TRMNL mashup with this markup in its left or right half. The other half takes your own plugins: one, or two stacked.
 
 ```html
 <div style="position:absolute;inset:0;background:#000;padding:8px"><div style="width:100%;height:100%;background:#fff;padding:8px"><div style="width:100%;height:100%;background:#000"></div></div></div>
 ```
 
-- The clock finds that black box and draws your face and the next item over it. Without a good box, the picture isn't shown and you get the normal view. **Check now** says so.
+- The clock finds that black box and draws your face and the next item over it. Without a good box, the picture isn't shown and you get the normal view. **Sync with TRMNL** says so.
 - With a plugin ID, the picture is downloaded at the last check before its window starts, and again at each check during the window. It is used for that day only, so put a check before the first window of the day.
 - The box, and a list's `grid`, are for a Kindle that stands sideways. Reminders still take over the whole screen.
 
@@ -298,6 +298,7 @@ The plugin is also tagged `koreader-plugin`, so you can find and install it with
 | Tap the screen (while awake) | Shows the control strip for 10 s |
 | `5`, `10` or `20` min, or `Focus` | Starts a timer |
 | `‹` / `›`, or tap the name of the face | Switches to the previous or next face |
+| **Sync** | Gets your TRMNL screen and what's next right away. It shows when the clock is connected to TRMNL and Wi-Fi was on when you started it |
 | **Close clock** | Closes the clock and restores every setting it changed |
 | Power button (while it deep-sleeps) | Wakes it and shows the controls; touch works for about 60 s |
 | Power button, then a tap (while a reminder shows) | Dismisses the reminder |
@@ -305,8 +306,8 @@ The plugin is also tagged `koreader-plugin`, so you can find and install it with
 The **Desk clock** menu:
 
 - **Show the clock instead of sleeping** (when KOReader would idle-sleep);
+- **TRMNL:** connecting, **Show TRMNL screen**, the quiet hours, and **Sync with TRMNL**;
 - **Look:** clock face (by family), font and date line;
-- **TRMNL:** connecting, **Show TRMNL screen**, the quiet hours, and **Check now**;
 - **Weather and sun:** your location (for real sunrise and sunset), and the weather in °C or °F (for the Field Watch face);
 - **Battery:** frontlight off, and the charge limit (shows the Smart charge limit plugin's setting, or how to get it). Under **Advanced:** deep sleep and the battery log.
 

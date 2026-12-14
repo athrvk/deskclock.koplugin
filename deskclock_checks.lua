@@ -129,6 +129,14 @@ function M.began(st, now)
     return st
 end
 
+-- A check asked for on the clock. It counts toward the day's limit and nothing
+-- else: if it fails, the planned ones go on as before.
+function M.by_hand(st, now)
+    st = memory(st, now)
+    st.checks = st.checks + 1
+    return st
+end
+
 -- ok = nil: it was cut short, which says nothing about the server.
 -- final: the server answered, so there's no second try.
 function M.ended(st, now, ok, final)

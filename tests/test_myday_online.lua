@@ -210,18 +210,20 @@ local function item(D, name, list)
     end
 end
 local function label(D, name) local it = item(D, name); return it and (it.text or it.text_func()) end
-local function check_now(name, net, wifi, p, checks)   -- the clock is closed, then "Check now"
+local function check_now(name, net, wifi, p, checks)   -- the clock is closed, then "Sync with TRMNL"
     return run{ name = name, start = at("12:20"), hours = 1, plan = p, net = net, missed = checks ~= nil, settings = checks and { myday_checks = { day = MON, checks = checks, last = at("12:10"), ok_at = at("12:10"), fails = 0 } }, wifi = wifi and 1 or 0,
         before = function(m) m.deskclock_location = { online = function() return wifi end, stale = function() return false end } end,
-        at = { { at("12:21:30"), function(x) x.ctl:stop() end }, { at("12:22"), function(x) x.message = nil; item(x, "Check now").callback() end }, { at("12:24"), function(x) x.online_label = label(x, "Check now") end } } }
+        at = { { at("12:21:30"), function(x) x.ctl:stop() end }, { at("12:22"), function(x) x.message = nil; item(x, "Sync with TRMNL").callback() end }, { at("12:24"), function(x) x.online_label = label(x, "Sync with TRMNL") end } } }
 end
 D = check_now("check now", { plan = function() return plan(function(t) t.items.tea = nil end) end, picture = picture }, true)
-eq(D.message, "What's next: a new list is in use.\n\nTRMNL screen: fine, with a place for the clock. To see it, tap Show TRMNL screen.", "check now: what came"); eq(D.online_label, "Check now (last: 12:22)", "and the menu knows"); eq(D.pictures, 0, "check now: memory given back"); eq(D.wifi, 1, "check now leaves Wi-Fi alone")
-D = check_now("check now, same plan", { plan = same }, true); eq(D.message, "What's next: up to date.\n\nTRMNL screen: no answer.", "check now: nothing new, no picture")
-D = check_now("check now, no box", { plan = same, picture = picture, no_box = true }, true); eq(D.message, "What's next: up to date.\n\nTRMNL screen: it has no place for the clock, so it isn't shown.", "check now: a picture without a box")
-D = check_now("check now, mistake", { plan = function() return plan(function(t) t.items.tea.at = "x" end) end }, true); eq(D.message:find("What's next: tea: at must be a time", 1, true), 1, "check now: names the mistake")
+eq(D.message, "Up to date. To see your TRMNL screen, tap Show TRMNL screen.", "check now: what came"); eq(D.online_label, "Sync with TRMNL (last: 12:22)", "and the menu knows"); eq(D.pictures, 0, "check now: memory given back"); eq(D.wifi, 1, "check now leaves Wi-Fi alone")
+D = check_now("check now, same plan", { plan = same }, true); eq(D.message, "Your list is up to date.\n\nCouldn't get your TRMNL screen: no answer.", "check now: nothing new, no picture")
+D = check_now("check now, no box", { plan = same, picture = picture, no_box = true }, true); eq(D.message, "Up to date. Your TRMNL screen has no space for the clock, so it isn't shown. The README shows how to add it.", "check now: a picture without a box")
+D = check_now("check now, mistake", { plan = function() return plan(function(t) t.items.tea.at = "x" end) end }, true); eq(D.message:find("Your new list has a mistake, so the last one is still used: tea: at must be a time", 1, true), 1, "check now: names the mistake: " .. D.message)
+D = check_now("check now, first list wrong", { plan = function() return plan(function(t) t.items.tea.at = "x" end) end }, true, false); eq(D.message:find("Your new list has a mistake: tea: at must be a time", 1, true), 1, "no list before: nothing is said to be still used: " .. D.message)
+D = check_now("check now, list not got", { picture = picture }, true); eq(D.message:find("Couldn't get your list: ", 1, true) ~= nil and D.message:find("The last one is still used.", 1, true) ~= nil, true, "list not got: " .. D.message); eq(D.message:find("Your TRMNL screen is up to date. To see your TRMNL screen, tap Show TRMNL screen.", 1, true), 1, "list not got: the screen came: " .. D.message)
 D = check_now("check now, no Wi-Fi", { plan = same }, false); eq(D.message, "Turn on Wi-Fi first.", "check now: needs Wi-Fi")
-D = check_now("check now, not set up", nil, true); eq(D.message, "To see your TRMNL screen on the clock, tap Connect.", "check now: says what to do"); eq(label(D, "Check now"), "Check now", "nothing to tell yet")
+D = check_now("check now, not set up", nil, true); eq(D.message, "To see your TRMNL screen on the clock, tap Connect.", "check now: says what to do"); eq(label(D, "Sync with TRMNL"), "Sync with TRMNL", "nothing to tell yet")
 -- Wi-Fi is on, but the Kindle isn't connected: asked to, like the clock does
 local function not_connected(name, takes, more)
     local up, asks = nil, 0
@@ -230,11 +232,11 @@ local function not_connected(name, takes, more)
             m.deskclock_location = { online = function() return up ~= nil and os.time() >= up end, stale = function() return false end }
             m.deskclock_wifi.ask = function() asks = asks + 1; up = up or takes and os.time() + takes; return true end
         end,
-        at = { { at("12:21:30"), function(x) x.ctl:stop(); x.ctl.rejoin, asks = nil, 0 end }, { at("12:22"), function(x) x.message = nil; item(x, "Check now").callback(); x.first = x.message end }, more } }
+        at = { { at("12:21:30"), function(x) x.ctl:stop(); x.ctl.rejoin, asks = nil, 0 end }, { at("12:22"), function(x) x.message = nil; item(x, "Sync with TRMNL").callback(); x.first = x.message end }, more } }
     d.asked_wifi = asks
     return d
 end
-D = not_connected("check now, not connected", 3); eq(D.first, "Connecting to Wi-Fi…", "not connected: says what it does"); eq(D.message, "What's next: up to date.\n\nTRMNL screen: fine, with a place for the clock. To see it, tap Show TRMNL screen.", "not connected: then checks"); eq(D.asked_wifi, 1, "not connected: asked once"); eq(D.wifi, 1, "not connected: the switch isn't touched")
+D = not_connected("check now, not connected", 3); eq(D.first, "Connecting to Wi-Fi…", "not connected: says what it does"); eq(D.message, "Up to date. To see your TRMNL screen, tap Show TRMNL screen.", "not connected: then checks"); eq(D.asked_wifi, 1, "not connected: asked once"); eq(D.wifi, 1, "not connected: the switch isn't touched")
 D = not_connected("check now, no network", nil); eq(D.message, "Couldn't connect to Wi-Fi. Connect in KOReader's or the Kindle's Wi-Fi settings, then try again.", "no network: says so"); eq(asked(D), "", "no network: nothing sent"); eq(D.asked_wifi, 2, "no network: asked twice"); eq(D.wifi, 1, "no network: Wi-Fi stays on")
 D = not_connected("check now, then the clock, not connected", 20, { at("12:22:05"), function(x) x.message = nil; x.ctl:start() end }); eq(D.active, true, "connecting, then the clock: it runs"); eq(D.message, nil, "connecting, then the clock: no message over it"); eq(asked(D), "", "connecting, then the clock: the check is dropped")
 -- Connect, tapped while that still waits: it isn't lost
@@ -257,12 +259,12 @@ end
 local function used(name, checks, battery)
     return run{ name = name, missed = true, start = at("12:20"), hours = 0.05, battery = battery, net = { plan = same, picture = picture }, settings = { myday_checks = { day = MON, checks = checks, last = at("12:10"), ok_at = at("12:10"), fails = 0 } } }
 end
-D = used("limit", 24); eq(label(D, "Check now"), "Check now (24 checks today, the limit)", "limit: the menu"); eq(D.ctl:onlineText(D.wall), "no checks left today", "limit: the strip")
-D = check_now("check now, at the limit", { plan = same }, true, nil, 24); eq(D.message:find("24 times today", 1, true) ~= nil, true, "limit: why: " .. D.message)
-D = used("low battery", 1, 12); eq(label(D, "Check now"), "Check now (battery low: once a day)", "low battery: the menu"); eq(D.ctl:onlineText(D.wall), nil, "low battery: the strip shows the battery already")
-D = used("neither", 5); eq(label(D, "Check now"), "Check now (last: 12:10)", "neither: as before"); eq(D.ctl:onlineText(D.wall), nil, "neither: the strip is quiet")
+D = used("limit", 24); eq(label(D, "Sync with TRMNL"), "Sync with TRMNL (24 checks today, the limit)", "limit: the menu"); eq(D.ctl:onlineText(D.wall), "no checks left today", "limit: the strip")
+D = check_now("check now, at the limit", { plan = same }, true, nil, 24); eq(D.message:find("The clock won't check again today, to save battery.", 1, true) ~= nil, true, "limit: why: " .. D.message)
+D = used("low battery", 1, 12); eq(label(D, "Sync with TRMNL"), "Sync with TRMNL (battery low: once a day)", "low battery: the menu"); eq(D.ctl:onlineText(D.wall), nil, "low battery: the strip shows the battery already")
+D = used("neither", 5); eq(label(D, "Sync with TRMNL"), "Sync with TRMNL (last: 12:10)", "neither: as before"); eq(D.ctl:onlineText(D.wall), nil, "neither: the strip is quiet")
 -- tapped twice, and the clock started meanwhile
-local function tap(x) item(x, "Check now").callback() end
+local function tap(x) item(x, "Sync with TRMNL").callback() end
 local online = function(m) m.deskclock_location = { online = function() return true end, stale = function() return false end } end
 D = run{ name = "check now twice", start = at("12:20"), hours = 0.5, net = { plan = same, picture = picture }, before = online,
     at = { { at("12:21:30"), function(x) x.ctl:stop() end }, { at("12:22"), tap }, { at("12:22:01"), tap } } }
@@ -270,6 +272,60 @@ eq(asked(D), "12:22", "check now twice: one download"); eq(not D.twice, true, "n
 D = run{ name = "check now, then the clock", start = at("12:20"), hours = 0.2, net = { plan = same, picture = picture }, before = online,
     at = { { at("12:21:30"), function(x) x.ctl:stop() end }, { at("12:22"), function(x) tap(x); x.message = nil end }, { at("12:22:01"), function(x) x.ctl:start() end } } }
 eq(D.active, true, "the clock started"); eq(D.message, nil, "and no message comes up over it"); eq(asked(D, "picture"), "", "the rest of the check is dropped")
+
+-- "Sync" on the clock itself
+local SUN = "2026-12-13"
+local function seen(x) local text, busy = x.ctl:checkButton(); return tostring(text) .. (busy and " (busy)" or "") end
+local function strip(name, o, events)
+    o.name, o.start, o.hours = name, o.start or at("12:20"), o.hours or 0.3
+    o.settings = o.settings or {}
+    o.settings.myday_checks = o.settings.myday_checks or { day = MON, checks = 1, last = at("12:10"), ok_at = at("12:10"), fails = 0 }
+    o.missed, o.net, o.at = true, o.net or { plan = same }, events
+    return run(o)
+end
+local function open(x) x.ctl:showControls() end
+local function press(x) x.ctl:showControls(); x.ctl:action("check") end
+D = strip("strip: check now", {}, {
+    { at("12:21"), function(x) open(x); x.before = seen(x); x.ctl:action("check"); x.ctl:action("check"); x.during = seen(x) end },
+    { at("12:21:08"), function(x) x.after, x.shown, x.said = seen(x), x.ctl:controlsVisible(), x.ctl:onlineText(x.wall) end },
+    { at("12:21:40"), function(x) x.later = x.ctl:controlsVisible() end },
+    { at("12:22"), function(x) x.ctl:showControls(); x.again = x.ctl:onlineText(x.wall) end } })
+eq(D.before, "Sync", "strip: offered"); eq(D.during, "Syncing… (busy)", "strip: says it runs"); eq(D.after, "Sync", "strip: offered again")
+eq(D.shown, true, "strip: stays open to say what came"); eq(D.said, "Updated 12:21", "strip: what came"); eq(D.later, false, "strip: then hides as usual"); eq(D.again, nil, "strip: not said again next time")
+eq(asked(D), "12:21 12:30", "strip: one check for two taps, and the planned one still comes"); eq(D.store.deskclock.myday_checks.checks, 3, "strip: both count toward the day's limit")
+D = strip("strip: a slow check", { net = { plan = same, connect = 30 } }, { { at("12:21"), press }, { at("12:21:20"), function(x) x.shown, x.during = x.ctl:controlsVisible(), seen(x) end } })
+eq(D.shown, true, "slow: still open after 20 s"); eq(D.during, "Syncing… (busy)", "slow: still running")
+D = strip("strip: it fails", { net = {}, hours = 0.14 }, { { at("12:21"), press }, { at("12:21:22"), function(x) x.said = x.ctl:onlineText(x.wall) end } })
+eq(D.said, "Not updated", "fails: said"); eq(D.store.deskclock.myday_checks.fails, 0, "fails: not counted against the server"); eq(D.store.deskclock.myday_checks.again, nil, "fails: no second try")
+eq(D.store.deskclock.myday_checks.checks, 2, "fails: counts toward the day's limit")
+-- at night, with the server off: the morning goes as if nobody had tapped
+local function night(name, events) return strip(name, { net = {}, start = at("06:40"), hours = 1.6, settings = { myday_checks = { day = SUN, checks = 3, last = at("06:00"), ok_at = at("06:00"), fails = 0 } } }, events) end
+local quiet, tapped = night("morning, untouched", {}), night("morning, tapped at 6:55", { { at("06:55"), press } })
+eq(asked(tapped), "06:55 06:55 06:55 " .. asked(quiet), "a tap in quiet hours moves no planned check"); eq(tapped.store.deskclock.myday_checks.fails, quiet.store.deskclock.myday_checks.fails, "nor the count of failures")
+D = strip("strip: at the limit", { settings = { myday_checks = { day = MON, checks = 24, last = at("12:10"), ok_at = at("12:10"), fails = 0 } } }, { { at("12:21"), function(x) open(x); x.before = seen(x); x.ctl:action("check"); x.said = x.ctl:onlineText(x.wall) end } })
+eq(D.before, "nil", "limit: no button"); eq(asked(D), "", "limit: nothing asked"); eq(D.said, "no checks left today", "limit: why")
+D = strip("strip: low battery", { battery = 12 }, { { at("12:21"), function(x) open(x); x.before = seen(x); x.ctl:action("check") end } })
+eq(D.before, "nil", "low battery: no button"); eq(asked(D), "", "low battery: nothing asked")
+D = strip("strip: Wi-Fi was off", { wifi = 0 }, { { at("12:21"), function(x) open(x); x.before = seen(x); x.ctl:action("check") end } })
+eq(D.before, "nil", "Wi-Fi off: no button"); eq(asked(D), "", "Wi-Fi off: nothing asked")
+local alone = { no_plan = true, picture = picture }
+D = strip("strip: screen only, sideways", { net = alone, settings = { trmnl_on = true } }, { { at("12:21"), function(x) open(x); x.before = seen(x) end } })
+eq(D.before, "Sync", "screen only: offered")
+D = strip("strip: screen only, upright", { net = alone, upright = true, settings = { trmnl_on = true } }, { { at("12:21"), function(x) open(x); x.before = seen(x) end } })
+eq(D.before, "nil", "screen only, upright: nothing to get, no button")
+D = strip("strip: with a list, upright", { upright = true, settings = { trmnl_on = true } }, { { at("12:21"), press } })
+eq(asked(D, "plan"):find("12:21", 1, true), 1, "upright: the list is got"); eq(asked(D, "picture"), "", "upright: no picture")
+D = strip("strip: closed in the middle", { net = {} }, { { at("12:21"), press }, { at("12:21:05"), function(x) x.ctl:stop() end }, { at("12:21:10"), function(x) x.ctl:start() end },
+    { at("12:21:20"), function(x) open(x); x.said = x.ctl:onlineText(x.wall); x.after = seen(x) end } })
+eq(D.said, nil, "closed in the middle: nothing said about it"); eq(D.after, "Sync", "closed in the middle: offered again")
+
+-- an old result doesn't come back with a later press of the power button
+D = strip("strip: an old result", { net = {} }, { { at("12:21"), press }, { at("12:25:20"), "press" }, { at("12:25:28"), function(x) x.shown, x.said = x.ctl:controlsVisible(), x.ctl:onlineText(x.wall) end } })
+eq(D.shown, true, "old result: the press shows the strip"); eq(D.said, nil, "old result: gone")
+D = strip("strip: low battery, nothing checked yet", { battery = 12, settings = { myday_checks = { day = SUN, checks = 3, last = at("06:00"), ok_at = at("06:00"), fails = 0 } }, start = at("07:00"), hours = 0.1 }, { { at("07:01"), function(x) open(x); x.before = seen(x); x.ctl:action("check") end } })
+eq(D.before, "nil", "low battery: no button, so the day's one check stays for the planned one"); eq(asked(D), "", "low battery, unchecked: nothing asked")
+D = strip("strip: the list came, the screen didn't", { net = { plan = same }, settings = { trmnl_on = true }, hours = 0.14 }, { { at("12:21"), press }, { at("12:21:30"), function(x) x.said = x.ctl:onlineText(x.wall) end } })
+eq(D.said, "Screen not updated", "half: says which part")
 
 Sim.clean()
 print(("%d passed, %d failed"):format(pass, fail)); os.exit(fail == 0 and 0 or 1)

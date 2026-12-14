@@ -239,7 +239,7 @@ end
 function ClockScreen:setSize(W, H)
     self.W, self.H = W, H
     self.dimen = Geom:new{ x = 0, y = 0, w = W, h = H }
-    self.strip_y = floor(H * 0.76)
+    self.strip_y = Controls.top(W, H)
     self.btn_faces = nil
     local pf = get_face("cfont", PROBE)
     local lh = pf.ftsize:getHeightAndAscender()
@@ -704,24 +704,27 @@ function ClockScreen:paintControls(bb, face_def)
     bb:paintRect(0, y0, W, 3, BLACK)
     local batt, online = c:batteryText(), c:onlineText(c:now())
     local t = c.timer
+    local check, checking = c:checkButton()
+    local status = batt and online and batt .. SEP .. online or batt or online
     local buttons = {}
     for _, it in ipairs(Controls.layout(W, H, y0, {
-        face = face_def.name, presets = logic.TIMER_PRESETS, status = batt and online and batt .. SEP .. online or batt or online,
+        face = face_def.name, presets = logic.TIMER_PRESETS, status = status, check = check, checking = checking,
         timer = logic.timer_running(t), focus = t.focus, paused = t.focus and logic.focus_paused(t),
     })) do
         local x, y, w, h, kind = it.x, it.y, it.w, it.h, it.kind
-        local filled = kind == "pill" or kind == "solid" or kind == "soft"
+        local filled = kind == "pill" or kind == "solid" or kind == "soft" or kind == "busy"
         if filled then
             capsule(bb, x, y, w, h, kind == "soft" and D.grey(0.13) or BLACK)
-            if kind == "pill" then capsule(bb, x + 4, y + 4, w - 8, h - 8, WHITE) end
+            if kind == "pill" or kind == "busy" then capsule(bb, x + 4, y + 4, w - 8, h - 8, WHITE) end
         end
         local grey = kind == "label" or kind == "status"
+        local faint = grey or kind == "busy"   -- drawn in grey
         local font = grey and self:fitFace("cfont", self.f_note, it.text, w)
             or kind == "arrow" and self.f_arrow
             or self:fitFace("tfont", self.f_button, it.text, filled and w - floor(h * 0.5) or w)
         local tw = D.text_size(font, it.text)
         local cx = it.align == "left" and x + tw / 2 or it.align == "right" and x + w - tw / 2 or x + w / 2
-        draw_text(bb, font, it.text, cx, y + h / 2, nil, kind == "solid" and WHITE or grey and D.grey(0.6) or BLACK)
+        draw_text(bb, font, it.text, cx, y + h / 2, nil, kind == "solid" and WHITE or faint and D.grey(0.6) or BLACK)
         if it.id then buttons[#buttons + 1] = { x = it.tap.x, y = it.tap.y, w = it.tap.w, h = it.tap.h, id = it.id, arg = it.arg } end
     end
     self.buttons = buttons

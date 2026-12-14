@@ -42,6 +42,7 @@ local SETTINGS_KEY = "deskclock"
 local MAX_FAILS = 5
 local FAIL_BACKOFF = 5 * 60   -- after MAX_FAILS refused suspends, stay awake this long
 local CONTROLS_SECS = 10      -- tap-revealed controls auto-hide after this
+local CHECK_SECS = 180        -- longer than any check takes
 local BATTERY_LOG = "/mnt/us/deskclock-battery.csv"
 local NOTICE_SECS = 10 * 60   -- My day: how long "New list has a mistake" shows
 local TIMER_FLASHES = 3
@@ -193,7 +194,7 @@ local function picture_is(s)
     return type(p) == "table" and type(p.name) == "string" and type(p.bytes) == "number" and p or nil
 end
 
--- "Check now" in the menu while it runs: { env, child, wait = its message }.
+-- "Sync with TRMNL" in the menu while it runs: { env, child, wait = its message }.
 -- The clock drops it when it starts: it does its own checks.
 local checking
 local function drop_check()
@@ -235,7 +236,7 @@ end
 -- A screen is made for a Kindle on its side, so upright it doesn't show.
 local function upright() return Device.screen:getWidth() < Device.screen:getHeight() end
 
-local with_wifi   -- see "Check now"
+local with_wifi   -- see "Sync with TRMNL"
 
 -- The menu's "TRMNL", and connecting while it runs. The clock drops that, too,
 -- when it starts.
@@ -628,6 +629,33 @@ function Ctl:wantPicture(now)
     return Plan.grid_between(self.grid_plan, now, Checks.next(self.grid_plan, self.s.myday_checks, now, self:checkOpts()) or math.huge)
 end
 
+-- "Sync" on the clock: its text, and whether a check runs; nil if there's
+-- nothing to offer.
+function Ctl:checkButton()
+    if not self.online then return nil end
+    local text, busy
+    self:daySafe(function()
+        if self.online:busy() then text, busy = _("Syncing…"), true; return end
+        local now = self:now()
+        -- Upright, without a list, there's nothing to get.
+        if battery_low() or Checks.paused(self.s.myday_checks, now, {}) or not (self.account.plan or self:wantPicture(now)) then return end
+        text = _("Sync")
+    end)
+    return text, busy
+end
+
+function Ctl:checkNow()
+    local text, busy = self:checkButton()
+    if not text or busy then return end
+    self:daySafe(function()
+        self.s.myday_checks = Checks.by_hand(self.s.myday_checks, self:now())
+        save_settings(self.s)
+        self.by_hand, self.said = true, nil
+        self.online:begin()
+    end)
+    self:touched(true)
+end
+
 -- Once per tick, after drawing.
 function Ctl:onlineTick(now)
     self:daySafe(function()
@@ -650,7 +678,12 @@ function Ctl:onlineDone(r)
         r.picture ~= nil and (r.picture and (r.got.same and "same picture" or "picture ok") or r.picture_why) or "",
         r.connect_s and ("connected after %d s"):format(r.connect_s) or "")
     self:daySafe(function()
-        self.s.myday_checks = Checks.ended(self.s.myday_checks, now, ok, r.no_screen and r.pictures_only)
+        if not self.by_hand then
+            self.s.myday_checks = Checks.ended(self.s.myday_checks, now, ok, r.no_screen and r.pictures_only)
+        elseif ok then
+            self.s.myday_checks = Checks.ended(self.s.myday_checks, now, true)
+            self.s.myday_checks.again = nil
+        end
         self.s.myday_unsent = self.account.log and Status.remember(self.s.myday_unsent, r, now) or nil
         if r.picture then
             self.s.myday_picture = Plan.day_of(now)
@@ -663,6 +696,13 @@ function Ctl:onlineDone(r)
         end
         save_settings(self.s)
     end)
+    if self.by_hand then   -- say on the strip what came, if it's still there
+        local good = r.ok and r.picture ~= false
+        self.said = good and T(_("Updated %1"), Day.clock_hm(now, self:twelveHour())) or r.ok and _("Screen not updated") or _("Not updated")
+        local shown = self:controlsVisible()
+        self.by_hand = nil
+        if shown then self:touched(true) end
+    end
     self:logBattery(r.ok and "online_ok" or "online_failed", now)
     UIManager:nextTick(self.tick_fn)   -- show what's new, and sleep again
 end
@@ -671,6 +711,7 @@ end
 function Ctl:onlineText(now)
     if not self.account then return nil end
     if not self.online then return "no updates: Wi-Fi was off" end
+    if self.said then return self.said end
     local st = self.s.myday_checks
     if Checks.paused(st, now, {}) then return "no checks left today" end
     if type(st) ~= "table" or (tonumber(st.fails) or 0) < 3 then return nil end
@@ -789,6 +830,7 @@ function Ctl:start()
     self.grid_plan, self.pic_for = nil, nil
     self.day_plan, self.day_broken, self.look_broken, self.notice_until, self.lit_key = nil, false, false, 0, nil
     self.grid_broken, self.online, self.account = false, nil, nil
+    self.by_hand, self.said = nil, nil
     self.cover_broken = false
     drop_check()
     connect:drop()
@@ -890,7 +932,8 @@ function Ctl:stop(failed)
             local o, ok = self.online, nil
             if o.planned then ok = o.result.ok end   -- the plan had come already
             o:abort()
-            self.s.myday_checks = Checks.ended(self.s.myday_checks, self:now(), ok)
+            -- One asked for on the strip leaves the planned ones as they were.
+            if not self.by_hand then self.s.myday_checks = Checks.ended(self.s.myday_checks, self:now(), ok) end
         end
     end)
     try("picture", function() self:dropPicture() end)
@@ -946,7 +989,7 @@ function Ctl:draw(now, mode)
     elseif hour or (self.traces and not self:controlsVisible()) then
         mode = "clean"
     end
-    if not self:controlsVisible() then self.traces = false end
+    if not self:controlsVisible() then self.traces, self.said = false, nil end
     self.screen:refresh(mode)
     UIManager:forceRePaint()
     UIManager:waitForVSync()
@@ -1170,7 +1213,8 @@ function Ctl:touched(show_controls)
     if not self.active then return end
     local now = self:now()
     self.touch_until = now + self.s.touch_window
-    if show_controls then self.controls_until = now + CONTROLS_SECS end
+    -- While a check asked for on the strip runs, the strip stays.
+    if show_controls then self.controls_until = now + (self.by_hand and CHECK_SECS or CONTROLS_SECS) end
     UIManager:nextTick(self.tick_fn)
 end
 
@@ -1207,6 +1251,7 @@ function Ctl:action(id, arg)
     local now = self:now()
     if id == "exit" then return self:stop() end
     if id == "face" then return self:stepFace(arg) end
+    if id == "check" then return self:checkNow() end
     if id == "timer_start" then
         logic.timer_start(self.timer, now, arg)
         self.controls_until = 0   -- show the countdown right away
@@ -1481,13 +1526,16 @@ local function list_info()
     return text
 end
 
--- The same, if there is something wrong with it, or nil.
-local function list_mistake()
+-- What is wrong with it, in a line, or nil. own: it's a file the user writes, so
+-- say which.
+local function list_mistake(own)
     local ok, pf = pcall(read_plan)
-    return ok and pf.err and list_info() or nil
+    if not (ok and pf.err) then return nil end
+    local text = T(_("Your list has a mistake: %1."), pf.err)
+    return own and text .. "\n" .. T(_("The file: %1"), pf.path) or text
 end
 
--- The menu's "TRMNL: ..." line. What's wrong is explained by "Check now".
+-- The menu's "TRMNL: ..." line. What's wrong is explained by "Sync with TRMNL".
 local function trmnl_text()
     local ok, pf = pcall(read_plan)
     if ok and pf.err then return _("TRMNL: your list has a mistake") end
@@ -1526,22 +1574,22 @@ end
 -- Why the clock doesn't go online by itself any more today, or nil.
 local function paused() return Checks.paused(settings().myday_checks, os.time(), { low = battery_low() }) end
 
--- The menu's "Check now", with how the checks are going.
+-- The menu's "Sync with TRMNL", with how the checks are going.
 local function check_text()
-    if not read_account() then return _("Check now") end
+    if not read_account() then return _("Sync with TRMNL") end
     local why, st = paused(), settings().myday_checks
-    if why == "limit" then return T(_("Check now (%1 checks today, the limit)"), Checks.MAX_A_DAY) end
-    if why then return _("Check now (battery low: once a day)") end
+    if why == "limit" then return T(_("Sync with TRMNL (%1 checks today, the limit)"), Checks.MAX_A_DAY) end
+    if why then return _("Sync with TRMNL (battery low: once a day)") end
     local t = type(st) == "table" and tonumber(st.ok_at)
-    if not t then return _("Check now") end
-    return T(_("Check now (last: %1)"), (Plan.day_of(t) == Plan.day_of(os.time()) and "" or os.date("%d %b ", t))
+    if not t then return _("Sync with TRMNL") end
+    return T(_("Sync with TRMNL (last: %1)"), (Plan.day_of(t) == Plan.day_of(os.time()) and "" or os.date("%d %b ", t))
         .. Day.clock_hm(t, G_reader_settings:isTrue("twelve_hour_clock")))
 end
 
 local function paused_info()
     local why = paused()
-    if why == "limit" then return T(_("The clock has gone online %1 times today. That's its limit, to protect the battery. It goes on tomorrow, with the day's first check."), Checks.MAX_A_DAY) end
-    return why and T(_("With less than %1 % battery the clock goes online only once a day. Charge the Kindle for more."), LOW_BATTERY) or nil
+    if why == "limit" then return _("The clock won't check again today, to save battery. It starts again tomorrow.") end
+    return why and T(_("Battery below %1 %, so the clock checks once a day. Charge the Kindle for more."), LOW_BATTERY) or nil
 end
 
 -- Runs go() once the Kindle is connected: at once, or after asking it to connect,
@@ -1594,17 +1642,27 @@ local function download(c, what, limit, cb)
     UIManager:scheduleIn(0.5, poll)
 end
 
--- "Check now": the same downloads, with Wi-Fi as it is, and what came of them.
+-- "Sync with TRMNL": the same downloads, with Wi-Fi as it is, and what came of them:
+-- "Up to date." if all is well, else a line for each thing that isn't.
 local function check_online(account, touchmenu_instance)
-    local wait = require("ui/widget/infomessage"):new{ text = _("Checking…") }
+    local wait = require("ui/widget/infomessage"):new{ text = _("Syncing…") }
     UIManager:show(wait)
     local c = { wait = wait, env = Net.env(account, { picture_path = PICTURE, account_path = account_path(),
         have = function() return picture_is(settings()) end }) }
     checking = c
-    local lines, refused = {}, false
+    local worked, problems, refused, note = {}, {}, false, nil
     local function finish()
         drop_check()
-        if not refused then lines[#lines + 1] = list_mistake() end   -- no new list came: what's wrong with the old one
+        if not refused then problems[#problems + 1] = list_mistake(not account.plan) end   -- no new list came: what's wrong with the old one
+        local lines = {}
+        if not problems[1] then
+            lines[1] = _("Up to date.") .. (note and " " .. note or "")
+        else
+            if worked.list then lines[#lines + 1] = _("Your list is up to date.") end
+            if worked.screen then lines[#lines + 1] = _("Your TRMNL screen is up to date.") .. (note and " " .. note or "")
+            else lines[#lines + 1] = note end
+            for _, p in ipairs(problems) do lines[#lines + 1] = p end
+        end
         lines[#lines + 1] = paused_info()
         say(table.concat(lines, "\n\n"))
         if touchmenu_instance then touchmenu_instance:updateItems() end
@@ -1624,10 +1682,17 @@ local function check_online(account, touchmenu_instance)
             end
             save_settings(s)
         end
-        lines[#lines + 1] = not pic and (no_box and _("TRMNL screen: it has no place for the clock, so it isn't shown.")
-                or not answer.ok and answer.no_screen and Connect.no_screen(account.server) or T(_("TRMNL screen: %1."), why or answer.why))
-            or not grid and not on and _("TRMNL screen: fine, with a place for the clock. To see it, tap Show TRMNL screen.")
-            or _("TRMNL screen: fine, with a place for the clock.") .. (upright() and " " .. _("It shows with the Kindle on its side.") or "")
+        if pic then
+            worked.screen = true
+            if not grid and not on then note = _("To see your TRMNL screen, tap Show TRMNL screen.")
+            elseif upright() then note = _("Turn the Kindle on its side to see your TRMNL screen.") end
+        elseif no_box then
+            note = _("Your TRMNL screen has no space for the clock, so it isn't shown. The README shows how to add it.")
+        elseif not answer.ok and answer.no_screen then
+            problems[#problems + 1] = Connect.no_screen(account.server, true)
+        else
+            problems[#problems + 1] = T(_("Couldn't get your TRMNL screen: %1."), why or answer.why)
+        end
         if pic then Picture.free(pic) end
         finish()
     end
@@ -1642,7 +1707,13 @@ local function check_online(account, touchmenu_instance)
             s.myday_checks = Checks.ended(s.myday_checks, os.time(), true)
             save_settings(s)
         end
-        lines[1] = not ok and T(_("What's next: %1."), why) or pf.plan == old and _("What's next: up to date.") or _("What's next: a new list is in use.")
+        if ok then
+            worked.list = true
+        elseif text then   -- it came, and was refused
+            problems[#problems + 1] = T(old and _("Your new list has a mistake, so the last one is still used: %1.") or _("Your new list has a mistake: %1."), why)
+        else
+            problems[#problems + 1] = T(_("Couldn't get your list: %1."), why) .. (old and " " .. _("The last one is still used.") or "")
+        end
         if account.server then download(c, "picture", 60, got_picture) else finish() end
     end)
 end
@@ -1650,11 +1721,17 @@ end
 local function check_now(touchmenu_instance)
     local account = read_account()
     if not account then
-        local lines, wrong = { list_mistake() }, connect:mistake()
+        local lines, wrong = { list_mistake(true) }, connect:mistake()
         if wrong then lines[#lines + 1] = T(_("The account file has a mistake: %1.\n\n%2"), wrong, account_path()) end
         return say(lines[1] and table.concat(lines, "\n\n") or _("To see your TRMNL screen on the clock, tap Connect."))
     end
-    with_wifi(function() check_online(account, touchmenu_instance) end, list_mistake())
+    with_wifi(function() check_online(account, touchmenu_instance) end, list_mistake(not account.plan))
+end
+
+-- The last entry of the menu's first section: a line under it.
+local function first_section(item)
+    item.separator = true
+    return item
 end
 
 function DeskClock:addToMainMenu(menu_items)
@@ -1684,8 +1761,25 @@ function DeskClock:addToMainMenu(menu_items)
                     Idle.last = os.time()
                     self:scheduleIdle()
                 end,
-                separator = true,
             },
+            first_section(IS_KINDLE and connect:menu{
+                title = trmnl_text,
+                screen = screen_item(),
+                more = { quiet_item(), {
+                    text_func = check_text,
+                    help_text = _("Gets your TRMNL screen and what's next from the server now, and says what came. While it runs, the clock does that by itself, if Wi-Fi was on when you started it."),
+                    keep_menu_open = true,
+                    callback = check_now,
+                } },
+            } or {
+                text_func = list_text,
+                help_text = _("The next thing in your day, in one line under the clock face, and reminders. They come from a small file."),
+                sub_item_table = { quiet_item(), {
+                    text = _("About your list"),
+                    keep_menu_open = true,
+                    callback = function() say(list_info()) end,
+                } },
+            }),
             {
                 text_func = function()
                     local f = ClockScreen.FACE_BY_ID[settings().face] or ClockScreen.FACES[1]
@@ -1772,24 +1866,6 @@ function DeskClock:addToMainMenu(menu_items)
                     toggle_item(_("Show the date"), "show_date",
                         _("Show the day and date with the time. (On the 12-hour clock, AM or PM is always shown.)")),
                 },
-            },
-            IS_KINDLE and connect:menu{
-                title = trmnl_text,
-                screen = screen_item(),
-                more = { quiet_item(), {
-                    text_func = check_text,
-                    help_text = _("Gets your TRMNL screen and what's next from the server now, and says what came. While it runs, the clock does that by itself, if Wi-Fi was on when you started it."),
-                    keep_menu_open = true,
-                    callback = check_now,
-                } },
-            } or {
-                text_func = list_text,
-                help_text = _("The next thing in your day, in one line under the clock face, and reminders. They come from a small file."),
-                sub_item_table = { quiet_item(), {
-                    text = _("About your list"),
-                    keep_menu_open = true,
-                    callback = function() say(list_info()) end,
-                } },
             },
             {
                 text = _("Weather and sun"),

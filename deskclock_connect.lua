@@ -13,7 +13,7 @@ worked, and no key or plan address is ever shown again.
     host: settings(), save(settings), account() -> account | nil, reason,
         account_path(), decode(json), picture = where today's is, plan() -> the plan | nil,
         has_box(path, turn) -> does that picture have a place for the clock,
-        before() = stop "Check now",
+        before() = stop "Sync with TRMNL",
         with_wifi(go) = go() once the Kindle is connected, or say why not
 ]]
 
@@ -173,8 +173,11 @@ function M:accepted(draft, key, paired, answer)
 end
 
 -- What to say when the server has no screen for this Kindle yet.
-function M.no_screen(server)
-    return T(_("%1 has no screen for this Kindle yet. Add one to its playlist there, then tap Check now."), Net.host(server))
+-- checking: said by "Sync with TRMNL" itself, so it doesn't ask for one.
+function M.no_screen(server, checking)
+    local text = checking and _("%1 has no screen for this Kindle yet. Add one to its playlist there.")
+        or _("%1 has no screen for this Kindle yet. Add one to its playlist there, then tap Sync with TRMNL.")
+    return T(text, Net.host(server))
 end
 
 function M:connected_text(server, r)

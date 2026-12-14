@@ -33,9 +33,11 @@ local function same(D, want, msg)
 end
 local function find(list, name) for _, it in ipairs(list) do if text(it):find(name, 1, true) == 1 then return it end end end
 
-local LOOK = [[
+local TOP = [[
 Start desk clock
 Show the clock instead of sleeping [ ]
+]]
+local LOOK = [[
 Look: Classic
   Clock face: Classic
   Font: face default
@@ -55,23 +57,26 @@ Battery
     Keep a battery log [ ]
     Clear battery log
 ]]
-same(run{ name = "new", plan = false }, LOOK .. [[
+same(run{ name = "new", plan = false }, TOP .. [[
 TRMNL: not connected
   Connect
   Show TRMNL screen [ ]
   Quiet at night: 0:00 to 7:00
     From: 0:00
     To: 7:00
-  Check now
+  Sync with TRMNL
   Advanced
     Type the API key
     Server: trmnl.com
     Plugin ID: none
-]] .. REST, "a new Kindle")
+]] .. LOOK .. REST, "a new Kindle")
+-- TRMNL sits in the first section: the line under the section is its own now
+local top = run{ name = "sections", plan = false }.menu()
+eq(top[2].separator, nil, "first section: no line under sleeping"); eq(top[3].separator, true, "first section: ends after TRMNL")
 local net = { plan = function() return plan() end }
 local D = run{ name = "connected", plan = plan(), net = net, settings = { trmnl_on = true, myday_checks = { day = "2026-12-14", checks = 1, last = at("12:10"), ok_at = at("12:10"), fails = 0 } } }
 local t = find(D.menu(), "TRMNL"); eq(text(t), "TRMNL: connected", "connected: the menu")
-eq(text(t.sub_item_table[1]), "Disconnect", "connected: can disconnect"); eq(text(t.sub_item_table[2]), "Show TRMNL screen", "connected: the screen"); eq(t.sub_item_table[2].checked_func(), true, "connected: on"); eq(text(find(t.sub_item_table, "Check now")), "Check now (last: 12:10)", "connected: the last check")
+eq(text(t.sub_item_table[1]), "Disconnect", "connected: can disconnect"); eq(text(t.sub_item_table[2]), "Show TRMNL screen", "connected: the screen"); eq(t.sub_item_table[2].checked_func(), true, "connected: on"); eq(text(find(t.sub_item_table, "Sync with TRMNL")), "Sync with TRMNL (last: 12:10)", "connected: the last check")
 eq(text(find(find(t.sub_item_table, "Advanced").sub_item_table, "Plugin ID")), "Plugin ID: set", "connected: the plugin")
 -- another server was typed: that takes a new Connect
 D.store.deskclock.trmnl_server = "http://10.0.0.9:4567"; eq(text(t.sub_item_table[1]), "Connect", "another server: connect again")
@@ -100,29 +105,29 @@ local night = F.at("2026-12-15", "00:30")   -- a day ends at 4 am
 eq(screen_line("after midnight", grid_on("2026-12-14"), { start = night, settings = ON }), BY_LIST, "after midnight it is still the day before")
 eq(screen_line("after midnight, next day", grid_on("2026-12-15"), { start = night, settings = ON }), "Show TRMNL screen [x]", "after midnight the next day's hours don't count yet")
 local _, tapped = screen_line("the list's, tapped", every_day, { tap = true }); eq(tapped, "Your list says when the TRMNL screen shows. Change it there. nil", "the list's: a tap says where to change it, and changes nothing")
--- a mistake in the list is said at the top, and why under Check now
+-- a mistake in the list is said at the top, and why under Sync with TRMNL
 D = run{ name = "mistake", plan = plan(function(p) p.items.lunch.at = "25:00" end) }
-t = find(D.menu(), "TRMNL"); eq(text(t), "TRMNL: your list has a mistake", "mistake: the menu"); find(t.sub_item_table, "Check now").callback(); eq(D.message:find("lunch", 1, true) ~= nil, true, "mistake: which: " .. D.message)
--- connected, but the list is a file of one's own: "Check now" tells about it, too
+t = find(D.menu(), "TRMNL"); eq(text(t), "TRMNL: your list has a mistake", "mistake: the menu"); find(t.sub_item_table, "Sync with TRMNL").callback(); eq(D.message:find("lunch", 1, true) ~= nil, true, "mistake: which: " .. D.message)
+-- connected, but the list is a file of one's own: "Sync with TRMNL" tells about it, too
 D = run{ name = "mistake, own file", hours = 0.2, plan = plan(function(p) p.items.lunch.at = "25:00" end), net = { no_plan = true, picture = function() return true end }, at = {
-    { at("12:21"), function(x) x.ctl:stop() end }, { at("12:22"), function(x) x.message = nil; find(find(x.menu(), "TRMNL").sub_item_table, "Check now").callback() end } },
+    { at("12:21"), function(x) x.ctl:stop() end }, { at("12:22"), function(x) x.message = nil; find(find(x.menu(), "TRMNL").sub_item_table, "Sync with TRMNL").callback() end } },
     before = function(m) m.deskclock_location = { online = function() return true end, stale = function() return false end } end }
-eq(D.message:find("TRMNL screen: fine", 1, true) ~= nil and D.message:find("lunch", 1, true) ~= nil, true, "own file: both: " .. D.message)
+eq(D.message:find("Your TRMNL screen is up to date.", 1, true) ~= nil and D.message:find("lunch", 1, true) ~= nil, true, "own file: both: " .. D.message)
 -- and when it can't go online, or the server doesn't answer, too
 local function tapped(name, o)
     o.name, o.hours, o.plan = name, 0.2, plan(function(p) p.items.lunch.at = "25:00" end)
-    o.at = { { at("12:21"), function(x) x.ctl:stop() end }, { at("12:22"), function(x) x.message = nil; if o.first then o.first(x) end; find(find(x.menu(), "TRMNL").sub_item_table, "Check now").callback() end } }
+    o.at = { { at("12:21"), function(x) x.ctl:stop() end }, { at("12:22"), function(x) x.message = nil; if o.first then o.first(x) end; find(find(x.menu(), "TRMNL").sub_item_table, "Sync with TRMNL").callback() end } }
     o.before = function(m) m.deskclock_location = { online = function() return not o.offline end, stale = function() return false end }; m.deskclock_wifi.ask = function() return true end end
     local x = run(o); return (x.message or ""):gsub("\n", " ")
 end
-for _, c in ipairs({ { "Wi-Fi off", { offline = true, wifi = 0, net = net }, "Turn on Wi-Fi first." }, { "no network", { offline = true, net = {} }, "Couldn't connect to Wi-Fi." }, { "no answer", { net = {} }, "What's next: " } }) do
-    local said = tapped("mistake, " .. c[1], c[2]); eq(said:find(c[3], 1, true), 1, c[1] .. ": " .. said); eq(said:find("Mistake: .*lunch") ~= nil, true, c[1] .. ": and the mistake: " .. said)
+for _, c in ipairs({ { "Wi-Fi off", { offline = true, wifi = 0, net = net }, "Turn on Wi-Fi first." }, { "no network", { offline = true, net = {} }, "Couldn't connect to Wi-Fi." }, { "no answer", { net = {} }, "Couldn't get your list: " } }) do
+    local said = tapped("mistake, " .. c[1], c[2]); eq(said:find(c[3], 1, true), 1, c[1] .. ": " .. said); eq(said:find("Your list has a mistake: .*lunch") ~= nil, true, c[1] .. ": and the mistake: " .. said)
 end
-local said = tapped("mistake, refused", { net = { plan = function() return plan(function(p) p.items.tea.at = "x" end) end } }); eq(said:find("tea", 1, true) ~= nil and not said:find("Mistake:", 1, true), true, "a refused list: said once: " .. said)
+local said = tapped("mistake, refused", { net = { plan = function() return plan(function(p) p.items.tea.at = "x" end) end } }); eq(said:find("tea", 1, true) ~= nil and not said:find("Your list has a mistake", 1, true), true, "a refused list: said once: " .. said)
 said = tapped("both files wrong", { first = function(x) local f = assert(io.open(x.dir .. "/deskclock-account.json", "wb")); f:write("{}"); f:close() end }); eq(said:find("lunch", 1, true) ~= nil and said:find("account file", 1, true) ~= nil, true, "both files wrong: both said: " .. said)
 -- not a Kindle: no TRMNL, just the list
 D = run{ name = "not a Kindle", not_kindle = true, plan = plan() }
-eq(find(D.menu(), "TRMNL"), nil, "not a Kindle: no TRMNL"); t = find(D.menu(), "What's next"); eq(text(t), "What's next: 6 items", "not a Kindle: the list"); eq(table.concat(tree(t.sub_item_table), "|"), "Quiet at night: 0:00 to 7:00|  From: 0:00|  To: 7:00|About your list", "not a Kindle: its entries")
+eq(find(D.menu(), "TRMNL"), nil, "not a Kindle: no TRMNL"); eq(text(D.menu()[3]):find("What's next", 1, true), 1, "not a Kindle: the list in the first section"); eq(D.menu()[3].separator, true, "not a Kindle: the section ends there"); t = find(D.menu(), "What's next"); eq(text(t), "What's next: 6 items", "not a Kindle: the list"); eq(table.concat(tree(t.sub_item_table), "|"), "Quiet at night: 0:00 to 7:00|  From: 0:00|  To: 7:00|About your list", "not a Kindle: its entries")
 t.sub_item_table[2].callback(); eq(D.message:find(D.dir .. "/deskclock-plan.json", 1, true) ~= nil, true, "not a Kindle: says where the file is")
 
 -- settings that are gone: an old one changes nothing

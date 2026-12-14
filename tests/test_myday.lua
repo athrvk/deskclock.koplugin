@@ -266,7 +266,7 @@ D = run{ name = "menu", start = at("12:00:10"), hours = 0.1 }
 eq(label(D, "TRMNL:"), "TRMNL: not connected", "menu: a good list, from a file")
 D.wall = D.wall + 60; D.put(plan(function(t) t.items.lunch.at = "25:00" end))
 eq(label(D, "TRMNL:"), "TRMNL: your list has a mistake", "menu: a broken list")
-item(D, "Check now").callback(); eq(D.message:find("lunch", 1, true) ~= nil, true, "menu: says what's wrong: " .. D.message)
+item(D, "Sync with TRMNL").callback(); eq(D.message:find("lunch", 1, true) ~= nil, true, "menu: says what's wrong: " .. D.message)
 eq(D.message:find(D.dir .. "/deskclock-plan.json", 1, true) ~= nil, true, "menu: and in which file")
 eq(label(D, "Quiet at night"), "Quiet at night: 0:00 to 7:00", "menu: quiet hours")
 local quiet = item(D, "Quiet at night").sub_item_table
