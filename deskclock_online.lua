@@ -21,11 +21,11 @@ download left, and one done().
         spawn(what, result) -> child | nil, reason   (what = "plan", "picture" or "status";
             result = what done() would get so far)
         poll(child) -> false | true, answer; kill(child); schedule(seconds); unschedule()
-    answer: { ok = true, body = } (plan), { ok = true, bytes =, body = its name, same = } (picture),
+    answer: { ok = true, body = } (plan), { ok = true, bytes =, body = its name, same =, upright = } (picture),
         { ok = true } (status) or { ok = false, why =, final = no use trying again }
     handlers: want_plan() -> false: pictures only (optional); plan(body) -> true | false, reason;
         want_picture() -> bool; want_status() -> bool (optional);
-        done{ ok =, why =, picture = nil|true|false, picture_why =, got = { name, bytes, same } (the picture),
+        done{ ok =, why =, picture = nil|true|false, picture_why =, got = { name, bytes, same, upright } (the picture),
         pictures_only = nil|true, interrupted =, status = nil|true (the server was told),
         connect_s = (seconds until connected) }
         (ok is about the plan alone, or about the picture if that's all there is; interrupted: the Kindle went to sleep before the
@@ -152,7 +152,7 @@ function M:downloading()
             a = type(a) == "table" and a or {}
             if a.ok and what == "picture" then
                 local r = self.result
-                r.picture, r.got = true, { name = a.body, bytes = a.bytes, same = a.same }
+                r.picture, r.got = true, { name = a.body, bytes = a.bytes, same = a.same, upright = a.upright }
                 r.ok, self.planned = r.ok or r.pictures_only or false, true
                 return self:downloaded()
             elseif a.ok and what == "status" then

@@ -62,7 +62,7 @@ local function refuses(p, want, msg)
     local b, why = p:find()
     eq(show(b), "none", msg); eq(why, want, msg .. ": reason")
 end
-local NONE, MANY, HURT, SMALL = "no clock box in the picture", "more than one clock box", "the clock box is damaged", "the clock box is too small"
+local NONE, MANY, HURT, SMALL, SHAPE = "no clock box in the picture", "more than one clock box", "the clock box is damaged", "the clock box is too small", "the clock box is the wrong shape"
 
 -- real pictures
 local function fixture(name)
@@ -81,8 +81,9 @@ end
 finds(fixture("1-left"), "33,33 775x1170", "real: left")
 finds(fixture("2-right"), "842,33 773x1170", "real: right")
 finds(fixture("6-full"), "31,31 1586x1174", "real: full")
-refuses(fixture("3-top"), SMALL, "real: top half")
-refuses(fixture("4-quarter"), SMALL, "real: a quarter")
+refuses(fixture("3-top"), SHAPE, "real: top half, too long and low")
+finds(fixture("4-quarter"), "842,33 773x569", "real: a quarter")
+finds(fixture("8-up-quarter"), "630,837 581x786", "real: upright, a quarter")   -- its three other cards blanked
 refuses(fixture("7-no-clock"), NONE, "real: no clock")
 
 -- drawn: where and how big
@@ -93,9 +94,36 @@ for d = 0, 3 do
     finds(pic():marker(33 + d, 33 + d, 775, 1170), ("%d,%d 775x1170"):format(33 + d, 33 + d), "moved by " .. d)
     finds(pic():marker(33, 33, 775 + d, 1170 - d), ("33,33 %dx%d"):format(775 + d, 1170 - d), "size changed by " .. d)
 end
-finds(pic():marker(33, 33, 742, 1113), "33,33 742x1113", "just big enough")
-refuses(pic():marker(33, 33, 741, 1170), SMALL, "just too narrow"); refuses(pic():marker(33, 33, 775, 1112), SMALL, "just too low")
 finds(pic(1236, 1648):marker(33, 33, 1170, 1580), "33,33 1170x1580", "upright screen")
+finds(pic(1236, 1648):marker(33, 33, 1170, 775), "33,33 1170x775", "upright: the top half")
+finds(pic(1236, 1648):marker(33, 840, 1170, 775), "33,840 1170x775", "upright: the bottom half")
+-- At least 40 % of the width and 40 % of the height, either way up: a half, or a
+-- quarter of a 2x2 grid (about 47 %), but not a third.
+-- And no longer than 2.3 times its width, or the other way round: a half across the
+-- screen's long side makes too thin a clock.
+refuses(pic(1236, 1648):marker(33, 33, 575, 1580), SHAPE, "upright: a tall half is the wrong shape")
+refuses(pic():marker(33, 33, 1580, 569), SHAPE, "sideways: a wide top half is the wrong shape")
+refuses(pic():marker(33, 33, 1580, 600), SHAPE, "sideways: a wide top half, a little higher, too")
+finds(pic():marker(33, 33, 1150, 500), "33,33 1150x500", "sideways: 2.3 times as wide is still fine"); refuses(pic():marker(33, 33, 1151, 500), SHAPE, "sideways: a pixel wider is not")
+finds(pic(1236, 1648):marker(33, 33, 500, 1150), "33,33 500x1150", "upright: 2.3 times as high is still fine"); refuses(pic(1236, 1648):marker(33, 33, 500, 1151), SHAPE, "upright: a pixel higher is not")
+finds(pic(1000, 1000):marker(33, 33, 800, 400), "33,33 800x400", "a square screen: a top half")
+finds(pic(1000, 1000):marker(33, 33, 400, 400), "33,33 400x400", "a square screen: 40 % is enough")
+refuses(pic(1000, 1000):marker(33, 33, 399, 400), SMALL, "a square screen: a pixel less is too narrow"); refuses(pic(1000, 1000):marker(33, 33, 400, 399), SMALL, "a square screen: or too low")
+for _, q in ipairs{ { 33, 33 }, { 842, 33 }, { 33, 635 }, { 842, 635 } } do
+    finds(pic():marker(q[1], q[2], 773, 568), ("%d,%d 773x568"):format(q[1], q[2]), "sideways: a quarter at " .. q[1] .. "," .. q[2])
+end
+for _, q in ipairs{ { 33, 33 }, { 633, 33 }, { 33, 835 }, { 633, 835 } } do
+    finds(pic(1236, 1648):marker(q[1], q[2], 570, 780), ("%d,%d 570x780"):format(q[1], q[2]), "upright: a quarter at " .. q[1] .. "," .. q[2])
+end
+finds(pic():marker(842, 635, 773, 568, 20), "842,635 773x568", "a quarter with a frame of 20")
+finds(pic():marker(33, 33, 660, 495), "33,33 660x495", "just big enough")
+refuses(pic():marker(33, 33, 659, 568), SMALL, "just too narrow"); refuses(pic():marker(33, 33, 773, 494), SMALL, "just too low")
+finds(pic(1236, 1648):marker(33, 33, 495, 660), "33,33 495x660", "upright: just big enough")
+refuses(pic(1236, 1648):marker(33, 33, 494, 780), SMALL, "upright: just too narrow"); refuses(pic(1236, 1648):marker(33, 33, 570, 659), SMALL, "upright: just too low")
+refuses(pic():marker(33, 33, 400, 350), SMALL, "a small box")
+refuses(pic():marker(33, 33, 1580, 400), SMALL, "sideways: wide but low"); refuses(pic():marker(33, 33, 500, 1170), SMALL, "sideways: high but narrow")
+refuses(pic(1236, 1648):marker(33, 33, 1170, 500), SMALL, "upright: wide but low"); refuses(pic(1236, 1648):marker(33, 33, 400, 1580), SMALL, "upright: high but narrow")
+refuses(pic():marker(33, 33, 530, 1170), SMALL, "sideways: a third of the width"); refuses(pic(1236, 1648):marker(33, 33, 1170, 540), SMALL, "upright: a third of the height")
 
 -- drawn: how it is made
 for _, t in ipairs{ 7, 8, 10, 20, 36 } do finds(pic():marker(33, 33, 775, 1170, t), "33,33 775x1170", "frame of " .. t) end
@@ -136,6 +164,9 @@ refuses(pic():marker(33, 33, 775, 1170):marker(842, 33, 773, 1170):text(1000, 50
 refuses(pic():marker(33, 33, 775, 1170):marker(842, 33, 830, 1170), MANY, "the second one is cut at the right edge")
 refuses(pic():marker(33, 33, 775, 568):marker(33, 635, 775, 620), MANY, "two above each other, the lower one cut")
 refuses(pic():marker(33, 33, 775, 1170):marker(200, 300, 400, 400), HURT, "a box in the box")
+refuses(pic():marker(33, 33, 773, 568):marker(842, 635, 773, 568), MANY, "two quarters")
+refuses(pic(1236, 1648):marker(633, 33, 570, 780):marker(33, 835, 570, 780), MANY, "upright: two quarters")
+refuses(pic(1236, 1648):marker(633, 33, 570, 780):marker(633, 835, 570, 780):rect(633, 1500, 570, 148, 221), MANY, "upright: the second quarter is damaged")
 
 -- Reads nothing outside the picture, no spare bytes, and only a small part of it.
 do
@@ -152,6 +183,21 @@ do
         eq(show(Box.find(spy, s[1], s[2], p.stride)), "none", "tiny picture " .. s[1] .. "x" .. s[2])
     end
     eq(bad, 0, "tiny: nothing outside")
+end
+
+-- The real Picture.load, up to the size check: a wide picture on an upright screen
+do
+    package.loaded["ffi/blitbuffer"] = package.loaded["ffi/blitbuffer"] or {}
+    package.loaded["ffi/lodepng_h"] = package.loaded["ffi/lodepng_h"] or true   -- the pixels can't be read here
+    local Picture = require("deskclock_picture")
+    local function u32(n) return string.char(math.floor(n / 16777216) % 256, math.floor(n / 65536) % 256, math.floor(n / 256) % 256, n % 256) end
+    local path = os.tmpname()
+    local f = assert(io.open(path, "wb")); f:write("\137PNG\r\n\26\n", u32(13), "IHDR", u32(800), u32(480), "\8\0\0\0\0", u32(0)); f:close()
+    local p, why, no_box = Picture.load(path, 1236, 1648)
+    eq(p, nil, "wide, upright: no picture"); eq(why, "the picture has the wrong size", "wide, upright: why"); eq(no_box, "size", "wide, upright: a fine file, the other way")
+    p, why, no_box = Picture.load(path, 1236, 1648, 90)
+    eq(p, nil, "wide, turned: not readable here"); eq(no_box ~= "size", true, "wide, turned: not the wrong size: " .. tostring(why))
+    os.remove(path)
 end
 
 print(("%d passed, %d failed"):format(pass, fail)); os.exit(fail == 0 and 0 or 1)

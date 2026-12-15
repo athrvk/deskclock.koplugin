@@ -4,11 +4,12 @@ an empty half for the clock. From there on it works like a TRMNL picture.
 
     Cover.load(o) -> { bb = , box = , image = } | nil, reason
         box, image  { x, y, w, h } of the clock's half and of the cover itself
-        o.W, o.H    the screen, sideways
-        o.side      the clock's half: "left" or "right"
+        o.W, o.H    the screen, either way
+        o.side      the clock's half: "left" or "right"; upright the top or the bottom one
         o.file      where the finished cover is kept, so that a book is opened
                     only once
-        o.memory    a table the caller keeps: { key, state, at } of the last book
+        o.memory    a table the caller keeps: { key, state, at } of the last book,
+                    and pages: which page each o.file holds
         o.now       the time
         o.save()    write it to the disk now
     Cover.free(p)   safe to call twice, and with nil
@@ -61,15 +62,25 @@ end
 local function load(o, keep)
     local b, why = book()
     if not b then return nil, why end
-    local W, H, s = o.W, o.H, o.H / 1236
-    local half = math.floor(W / 2)
-    local w, h = math.min(ROOM_W * s, half - 2 * MARGIN * s), ROOM_H * s
+    -- Upright the halves are the top and the bottom one.
+    local W, H = o.W, o.H
+    local up, s = W < H, math.min(W, H) / 1236
+    local half = math.floor((up and H or W) / 2)
+    local hw, hh = up and W or half, up and half or H   -- the cover's half
+    local gap, bar = math.floor(GAP * s), math.floor(BAR * s)
+    local w, h = math.min(ROOM_W * s, hw - 2 * MARGIN * s), math.min(ROOM_H * s, hh - 2 * MARGIN * s - gap - bar)
 
     -- The same book, the same cover: then what is known about it still holds.
     local m, custom = o.memory, require("docsettings"):findCustomCoverFile(b.path)
     local function stamp(path) return path .. "|" .. tostring(lfs.attributes(path, "modification")) end
-    local key = ("%s|%s|%dx%d"):format(stamp(b.path), custom and stamp(custom) or "", W, H)
-    local known = m.key == key and m.state
+    local the_book = ("%s|%s|"):format(stamp(b.path), custom and stamp(custom) or "")
+    local key = ("%s%dx%d"):format(the_book, W, H)
+    -- A crash or no cover is the book's, whichever way the Kindle stands; a saved page only fits its size.
+    local known = type(m.key) == "string" and m.key:sub(1, #the_book) == the_book and m.state
+    -- The page's file time too: an older clock may have written another book's page there.
+    local page = key .. "|" .. tostring(lfs.attributes(o.file, "modification"))
+    local saved = m.key == key or type(m.pages) == "table" and m.pages[o.file] == page
+    if known == "ok" and not saved then known = nil end
     -- Not for ever: it may have been an empty battery, or too little memory.
     local age = known and o.now - (m.at or 0) or 0
     if known == "trying" and age >= 0 and age < WEEK then return nil, "opening the book crashed" end
@@ -80,13 +91,17 @@ local function load(o, keep)
     if img then keep[#keep + 1] = img else
         -- A damaged book can take KOReader down with it: leave a mark first.
         m.key, m.state, m.at = key, "trying", o.now
+        m.pages = type(m.pages) == "table" and m.pages or {}
+        m.pages[o.file] = nil   -- until the new page is in place
         o.save()
         local ok, res = pcall(fitted, b, w, h, keep)
         img = ok and res or nil
         if ok then m.state = img and "ok" or "none" else m.key, m.state, m.at = nil, nil, nil end
         if img then
             local new = o.file .. ".new"
-            if not (pcall(img.writePNG, img, new) and os.rename(new, o.file)) then os.remove(new); os.remove(o.file) end
+            if pcall(img.writePNG, img, new) and os.rename(new, o.file) then
+                m.pages[o.file] = key .. "|" .. tostring(lfs.attributes(o.file, "modification"))   -- which page each file holds: one for each way
+            else os.remove(new); os.remove(o.file) end
         end
         o.save()
         if not ok then return nil, tostring(res) end
@@ -95,9 +110,9 @@ local function load(o, keep)
 
     -- The page: the cover and its bar in the middle of the half beside the clock.
     local iw, ih = img:getWidth(), img:getHeight()
-    local gap, bar = math.floor(GAP * s), math.floor(BAR * s)
-    local x = (o.side == "right" and 0 or W - half) + math.floor((half - iw) / 2)
-    local y = math.floor((H - ih - gap - bar) / 2)
+    local far = o.side == "right" and 0 or (up and H or W) - half   -- where the cover's half starts
+    local x = (up and 0 or far) + math.floor((hw - iw) / 2)
+    local y = (up and far or 0) + math.floor((hh - ih - gap - bar) / 2)
     local bb = Blitbuffer.new(W, H, Blitbuffer.TYPE_BB8)
     keep[#keep + 1] = bb
     bb:fill(Blitbuffer.COLOR_WHITE)
@@ -108,7 +123,9 @@ local function load(o, keep)
         local read = math.floor(iw * math.max(0, math.min(1, b.percent)))
         if read > 0 then bb:paintRect(x, y + ih + gap, read, bar, Blitbuffer.COLOR_BLACK) end
     end
-    return { bb = bb, image = { x = x, y = y, w = iw, h = ih }, box = { x = o.side == "right" and W - half or 0, y = 0, w = half, h = H } }
+    local near = o.side == "right" and (up and H or W) - half or 0   -- where the clock's half starts
+    return { bb = bb, image = { x = x, y = y, w = iw, h = ih },
+        box = up and { x = 0, y = near, w = W, h = half } or { x = near, y = 0, w = half, h = H } }
 end
 
 function Cover.load(o)

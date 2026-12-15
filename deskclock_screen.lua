@@ -552,7 +552,8 @@ function ClockScreen:paintLine(bb, area, label, time, dark)
     if not (area and label) then return end
     if area.side then return self:paintBeside(bb, area, label, time, dark) end
     local W = area.w
-    local px, maxw = 0.085 * min(self.W, self.H), W * 0.90
+    -- no taller than its area allows: in a low box (a quarter of a TRMNL grid) that is less
+    local px, maxw = min(0.085 * min(self.W, self.H), 0.85 * area.h), W * 0.90
     local face, gap, lw, tw
     for _ = 1, 4 do
         face = D.face("Inter-Medium.ttf", "NotoSans-Regular.ttf", px)

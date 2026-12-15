@@ -311,7 +311,7 @@
             "left",
             "right"
           ],
-          "description": "Where the clock goes: the whole screen, or one half. An upright screen always uses \"full\"."
+          "description": "Where the clock goes: the whole screen, or one half. Upright, the clock gets the full width: the whole screen, or the top (left) or bottom (right) half beside a cover."
         },
         "line": {
           "enum": [
@@ -325,7 +325,7 @@
         },
         "cover": {
           "type": "boolean",
-          "description": "true shows the cover of the book being read beside the clock, with a thin bar for how far it is read; the line goes under the clock. Good for reading time and for a calm wait. Without a clock place, the clock goes to the left. If there is no cover to show, the look is as if it wasn't asked for. On an upright screen it is not shown."
+          "description": "true shows the cover of the book being read beside the clock, with a thin bar for how far it is read; the line goes under the clock. Good for reading time and for a calm wait. Without a clock place, the clock goes to the left. If there is no cover to show, the look is as if it wasn't asked for. Upright, the cover goes above or below the clock."
         }
       }
     },
@@ -461,7 +461,7 @@
               "left",
               "right"
             ],
-            "description": "Where the clock goes: the whole screen, or one half. An upright screen always uses \"full\"."
+            "description": "Where the clock goes: the whole screen, or one half. Upright, the clock gets the full width: the whole screen, or the top (left) or bottom (right) half beside a cover."
           },
           "line": {
             "enum": [
@@ -475,7 +475,7 @@
           },
           "cover": {
             "type": "boolean",
-            "description": "true shows the cover of the book being read beside the clock, with a thin bar for how far it is read; the line goes under the clock. Good for reading time and for a calm wait. Without a clock place, the clock goes to the left. If there is no cover to show, the look is as if it wasn't asked for. On an upright screen it is not shown."
+            "description": "true shows the cover of the book being read beside the clock, with a thin bar for how far it is read; the line goes under the clock. Good for reading time and for a calm wait. Without a clock place, the clock goes to the left. If there is no cover to show, the look is as if it wasn't asked for. Upright, the cover goes above or below the clock."
           }
         }
       }
@@ -530,7 +530,7 @@
     "grid": {
       "type": "array",
       "maxItems": 10,
-      "description": "When a TRMNL picture shows, with the clock in its box. Only with a Kindle that stands sideways.",
+      "description": "When a TRMNL picture shows, with the clock in its box. Upright, only with an upright_key.",
       "items": {
         "type": "object",
         "required": [

@@ -14,11 +14,18 @@ local floor, min, max = math.floor, math.min, math.max
 
 local Box = {}
 
-Box.MIN_W, Box.MIN_H = 0.45, 0.90   -- the clock's share of the screen, at least
+-- The clock's share of the width and of the height, at least, either way up: a
+-- half, or a quarter of a 2x2 grid (about 47 %, with the gaps), never a third.
+Box.MIN = 0.40
+-- The long side against the short one, at most. Most faces are drawn for a screen
+-- of 3 by 4 and stretch to the box: a half across the long side (about 2.8) makes
+-- a tiny or thin clock. Halves the other way are about 1.5, quarters 1.4, and a
+-- square screen's halves 2.1.
+Box.MAX_SHAPE = 2.3
 local ROWS = 40        -- every so many rows (and columns) are searched; no card is this small
 local THIN = 6         -- frame and ring are at least this thick
 local ALIKE = 1.35     -- the thickest of them against the thinnest: the edges are soft
-local LONG = 12        -- the middle, in frames
+local LONG = 12        -- the middle, in frames: a quarter's box allows frames of up to 1/16 of it
 local DARK, LIGHT = 48, 208   -- for the closer look; only the edges are greys
 
 -- Looks along a row or column (n pixels from i, step apart) for thin black, thin
@@ -115,7 +122,8 @@ function Box.find(px, W, H, stride)
     if many then return nil, "more than one clock box" end
     if not sound(px, stride, box) then return nil, "the clock box is damaged" end
     local w, h = box.x1 - box.x0, box.y1 - box.y0
-    if w < Box.MIN_W * W or h < Box.MIN_H * H then return nil, "the clock box is too small" end
+    if w < Box.MIN * W or h < Box.MIN * H then return nil, "the clock box is too small" end
+    if max(w, h) > Box.MAX_SHAPE * min(w, h) then return nil, "the clock box is the wrong shape" end
     return { x = box.x0, y = box.y0, w = w, h = h }
 end
 

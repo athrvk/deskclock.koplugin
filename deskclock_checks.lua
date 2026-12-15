@@ -9,7 +9,8 @@ second = that was the second try, fails = in a row, ok_at = last success }.
 
 opts = { quiet_from, quiet_to (hours), low = battery low and not charging,
 pictures_only = there's no address to get a plan from, pictures = there's a server
-to get pictures from }
+to get pictures from, upright = no pictures now: the Kindle stands upright and the
+server has no entry for that }
 
 Without a plan's address only a TRMNL picture is fetched: then, unless a plan
 file names times, shortly before each window for one and every half hour in it.

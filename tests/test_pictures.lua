@@ -67,6 +67,43 @@ D = clock("upright", { upright = true, start = at("07:30"), hours = 2, net = { p
 D = clock("upright, with a plan's address", { upright = true, plan = plan(), start = at("07:30"), hours = 2, net = { no_plan = false, plan = function() return plan() end, picture = PICTURE, no_box = true } }); eq(asked(D, "picture"), "", "upright, hours: no picture is fetched"); eq(asked(D, "plan") ~= "", true, "upright, hours: the list still is"); eq(shows(D, at("08:10")), "-", "upright, hours: the clock")
 D = clock("upright, a plan's grid", { upright = true, plan = GRID(), start = at("07:30"), hours = 2, net = { no_plan = false, plan = function() return GRID() end, picture = PICTURE } }); eq(asked(D, "picture"), "", "upright, a plan's grid: as before, not fetched"); eq(shows(D, at("08:10")), "-", "nor shown")
 
+-- upright with the server's second entry: each direction has its own picture
+local function turn(up) return function(x) x.upright = up end end
+local function keys(D) local t = {}; for _, x in ipairs(D.online) do if x.what == "picture" then t[#t + 1] = hm(x.t) .. " " .. tostring(x.key) end end return table.concat(t, ", ") end
+local function whose(D, t) local v = frame(D, t).view; return v and v.picture and v.picture.whose or "-" end
+local UPPATH = "/tmp/deskclock-picture-upright.png"
+D = clock("upright, own entry", { upright = true, start = at("07:30"), hours = 2, net = { picture = PICTURE, upright_key = "UP" } })
+eq(keys(D), "08:00 UP, 08:30 UP", "own entry: fetched upright, with its key"); eq(D.online[1].path, UPPATH, "own entry: into its own file"); eq(whose(D, at("08:10")), "UP", "own entry: shown"); eq(whose(D, at("09:00:30")), "-", "own entry: then the clock")
+eq(D.store.deskclock.myday_upright_picture, MON, "own entry: today's"); eq(D.store.deskclock.myday_upright_picture_is and D.store.deskclock.myday_upright_picture_is.name, "p-1.png", "own entry: known by name"); eq(D.store.deskclock.myday_picture, nil, "own entry: the sideways day untouched"); eq(D.store.deskclock.myday_picture_is, nil, "own entry: the sideways record untouched"); eq(D.pictures, 0, "own entry: given back")
+D = clock("upright, a sideways record", { upright = true, settings = hours(8, 9, { myday_picture = MON, myday_picture_is = { name = "p-1.png", bytes = 9 } }), start = at("07:30"), hours = 1.1, net = { picture = PICTURE, upright_key = "UP" } })
+eq(D.online[1].have, nil, "a sideways record: not taken for the upright one"); eq(D.online[2].have and D.online[2].have.name, "p-1.png", "a sideways record: then its own")
+-- the upright entry was taken out of the file: today's upright picture doesn't show any more
+D = clock("upright entry gone", { upright = true, settings = hours(8, 9, { myday_upright_picture = MON, myday_upright_picture_is = { name = "p-1.png", bytes = 9 } }), start = at("07:30"), hours = 1, net = { picture = PICTURE },
+    before = function() local f = assert(io.open(UPPATH, "wb")); f:write("UP"); f:close() end })
+eq(whose(D, at("08:10")), "-", "upright entry gone: its picture isn't shown"); eq(keys(D), "", "upright entry gone: nothing fetched")
+D = clock("closed in an upright download", { upright = true, start = at("07:30"), hours = 0.6, net = { picture = PICTURE, upright_key = "UP" }, at = { { at("08:00:03"), function(x) x.ctl:stop() end } } })
+eq(D.online[1] and D.online[1].path, UPPATH, "closed: an upright download ran"); eq(D.kills, UPPATH .. " ", "closed: that one is stopped")
+-- a square screen: as before, the screen's hours show, a list's own grid doesn't
+D = clock("square", { square = true, start = at("07:30"), hours = 1, net = { picture = PICTURE } }); eq(whose(D, at("08:10")), "OLD", "square: the screen's hours")
+D = clock("square, a plan's grid", { square = true, plan = GRID(), start = at("07:30"), hours = 2, net = { no_plan = false, plan = function() return GRID() end, picture = PICTURE } }); eq(asked(D, "picture"), "08:50", "square, a plan's grid: fetched as before"); eq(whose(D, at("08:51")), "-", "square, a plan's grid: not shown, as before")
+D = clock("upright, own entry and id", { upright = true, start = at("07:30"), hours = 1, net = { picture = PICTURE, upright_key = "UP", upright_id = "AA:BB:CC:00:11:23" } }); eq(D.online[1].id, "AA:BB:CC:00:11:23", "own entry: its own id")
+-- the spec's test: a sideways picture in the sideways slot never shows upright (it would pass the box)
+D = clock("turned upright, no entry", { start = at("07:30"), hours = 2, net = { picture = PICTURE }, at = { { at("08:10"), turn(true) } } })
+eq(whose(D, at("08:05")), "OLD", "no entry: sideways it shows"); eq(whose(D, at("08:11")), "-", "no entry: turned upright, never the sideways picture"); eq(whose(D, at("08:50")), "-", "no entry: nor later"); eq(keys(D), "08:00 OLD", "no entry: no pictures fetched upright, as before")
+D = clock("turned both ways", { start = at("07:30"), hours = 2, net = { picture = PICTURE, upright_key = "UP" }, at = { { at("08:10"), turn(true) }, { at("08:40"), turn(false) } } })
+eq(keys(D), "08:00 OLD, 08:30 UP", "turned: each check only the way it stands, none on turning")
+eq(D.online[1].path, "/tmp/deskclock-picture.png", "turned: sideways into its own file"); eq(D.online[2].path, UPPATH, "turned: upright into its own")
+eq(whose(D, at("08:05")), "OLD", "turned: sideways first"); eq(whose(D, at("08:11")), "-", "turned: never the sideways picture upright"); eq(frame(D, at("08:11")).view, nil, "turned: the normal view until a check")
+eq(whose(D, at("08:31")), "UP", "turned: then its own"); eq(whose(D, at("08:41")), "OLD", "turned back: today's sideways one again, without a download"); eq(D.pictures, 0, "turned: given back")
+D = clock("turned in a download", { start = at("07:30"), hours = 1.1, net = { picture = PICTURE, upright_key = "UP" }, at = { { at("08:00:03"), turn(true) } } })
+eq(D.online[1].t < at("08:00:03"), true, "turned in a download: it had begun"); eq(keys(D), "08:00 OLD, 08:30 UP", "turned in a download: that one was sideways"); eq(D.store.deskclock.myday_picture, MON, "turned in a download: kept for sideways"); eq(D.store.deskclock.myday_picture_is ~= nil, true, "turned in a download: its record too")
+eq(whose(D, at("08:01")), "-", "turned in a download: not shown upright")
+D = clock("upright, a wide picture", { upright = true, start = at("07:30"), hours = 1.1, net = { picture = PICTURE, upright_key = "UP", wide = true } }); eq(whose(D, at("08:10")), "-", "wide: would have to be turned, so not upright"); eq(D.store.deskclock.myday_checks.fails, 0, "wide: not a failure"); eq(D.store.deskclock.myday_upright_picture_is ~= nil, true, "wide: kept, as one without a box"); eq(D.online[2] and D.online[2].have and D.online[2].have.name, "p-1.png", "wide: the next check knows it")
+D = clock("sideways, a wide picture", { start = at("07:30"), hours = 1, net = { picture = PICTURE, upright_key = "UP", wide = true } }); eq(whose(D, at("08:10")), "OLD", "wide: fine sideways")
+D = clock("upright, a plan's grid, own entry", { upright = true, plan = GRID(), start = at("07:30"), hours = 2, net = { no_plan = false, plan = function() return GRID() end, picture = PICTURE, upright_key = "UP", log = true, status = function() return "" end } })
+eq(asked(D, "picture"), "08:50", "a plan's grid, own entry: fetched at the plan's time"); eq(whose(D, at("08:51")), "UP", "a plan's grid, own entry: shown")
+for _, x in ipairs(D.online) do eq(x.key, x.what == "picture" and "UP" or "OLD", "a plan's grid, own entry: only pictures with the upright key (" .. x.what .. ")") end
+
 -- quiet from midnight to 6 PM: the screen to midnight, over the end of the date
 D = clock("evening", { settings = hours(18, 0), start = at("17:30"), hours = 7.5, net = { picture = PICTURE } })
 eq(asked(D), "18:00 18:30 19:00 19:30 20:00 20:30 21:00 21:30 22:00 22:30 23:00 23:30", "evening: checks"); eq(shows(D, at("17:59:30")), "-", "evening: not before"); eq(shows(D, at("18:00:30")), "box", "evening: shown"); eq(shows(D, at("23:59:30")), "box", "evening: to midnight"); eq(shows(D, at("00:00:30", TUE)), "-", "evening: gone at midnight"); eq(D.pictures, 0, "evening: given back")

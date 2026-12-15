@@ -10,6 +10,7 @@ every reason here is a fixed phrase, also for errors that come out of a library
     Net.account(path, decode)        -> { plan, server, key, id, turn, log, paired } | nil, reason
         it has a plan, or a server with its key, or both. paired: Connect set it up,
         so a key the server forgot may be replaced by a new one
+    Net.upright(account)             -> the account for pictures of the Kindle upright | nil
     Net.change_account(path, decode, change) -> true | nil, reason
         change(t) edits the file's values, or returns false to leave it alone; nothing
         is written that account() refuses
@@ -63,6 +64,8 @@ local ACCOUNT = {
     { "key", is_line, "one line of text" }, { "id", is_line, "one line of text" },
     { "paired", is_boolean, "true or false" }, { "log", is_boolean, "true or false" },
     { "turn", function(v) return v == 90 or v == 270 end, "90 or 270" },
+    -- A second entry on the server, for the Kindle upright.
+    { "upright_key", is_line, "one line of text" }, { "upright_id", is_line, "one line of text" },
 }
 
 local function read_account(path, decode)
@@ -96,8 +99,20 @@ function M.account(path, decode)
     for _, name in ipairs({ "key", "log", "paired" }) do
         if t[name] and not t.server then return nil, ("account: %s needs a server"):format(name) end
     end
+    if t.upright_key and not (t.server and t.key) then return nil, "account: upright_key needs a server and its key" end
+    if t.upright_id and not t.upright_key then return nil, "account: upright_id needs an upright_key" end
     if not t.plan and not t.server then return nil, "account: it needs a plan, or a server and its key" end
-    return { plan = t.plan, server = t.server and t.server:gsub("/+$", "") or nil, key = t.key, id = t.id, turn = t.turn or 90, log = t.log or false, paired = t.paired or false }
+    -- The main key twice is no second entry: it is left out, not refused.
+    local up = t.upright_key ~= t.key and t.upright_key or nil
+    return { plan = t.plan, server = t.server and t.server:gsub("/+$", "") or nil, key = t.key, id = t.id, turn = t.turn or 90, log = t.log or false, paired = t.paired or false,
+        upright_key = up, upright_id = up and t.upright_id }
+end
+
+-- The account for pictures of the Kindle upright: the second entry's key and id.
+-- Not paired, so it never asks for a new key nor writes the file. nil without one.
+function M.upright(account)
+    if not account.upright_key or account.upright_key == account.key then return nil end
+    return { server = account.server, key = account.upright_key, id = account.upright_id or account.id, turn = account.turn, paired = false }
 end
 
 -- ---------------------------------------------------------------- what is typed in
@@ -533,7 +548,8 @@ function M.change_account(path, decode, change)
         if t[name] ~= nil and not fits(t[name]) then t[name] = nil end
     end
     if change(t) == false then return true end
-    if not (t.server and t.key) then t.server, t.key, t.log, t.paired = nil, nil, nil, nil end
+    if not (t.server and t.key) then t.server, t.key, t.log, t.paired, t.upright_key, t.upright_id = nil, nil, nil, nil, nil, nil end
+    if not t.upright_key then t.upright_id = nil end
     if not (t.plan or t.server) then
         os.remove(path)
         return true

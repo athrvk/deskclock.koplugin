@@ -183,6 +183,13 @@ do
     D = go{ name = "closed on a cover", at = { { at("08:20"), function(x) x.ctl:stop() end } } }; eq(D.covers, 0, "closed on a cover: memory given back")
     D = go{ name = "reminder over a cover", plan = covered(function(t) t.items.bus = { at = "08:40", text = "Bus", remind = { before = 10, text = "Bus!" } } end) }
     eq(shows(D, at("08:29:30")), "cover 0", "cover: before a reminder"); eq(shows(D, at("08:35")), "-", "a reminder takes the whole screen"); eq(shows(D, at("08:41")), "cover 0", "then the cover again"); eq(D.covers_loaded, "left ", "cover: kept meanwhile")
+    -- upright: the clock in the top half ("left"), or the bottom one ("right")
+    local function where(D, t) local v = frame(D, t).view; local p = v and v.picture; return p and p.cover and ("%d,%d %dx%d"):format(p.box.x, p.box.y, p.box.w, p.box.h) or "-" end
+    D = go{ name = "cover upright", upright = true }; eq(where(D, at("08:10")), "0,0 1236x824", "upright: the cover below the clock"); eq(line(D, at("08:10")), "Lunch", "upright: with the line"); eq(D.covers, 0, "upright: memory given back")
+    D = go{ name = "cover upright, clock right", upright = true, plan = covered(function(t) t.looks[1].clock = "right" end) }; eq(where(D, at("08:10")), "0,824 1236x824", "upright: the clock below the cover")
+    D = go{ name = "cover turned", at = { { at("08:20"), function(x) x.upright = true end }, { at("08:40"), function(x) x.upright = false end } } }
+    eq(where(D, at("08:10")), "0,0 824x1236", "turned: sideways first"); eq(where(D, at("08:21")), "0,0 1236x824", "turned: made anew upright"); eq(where(D, at("08:41")), "0,0 824x1236", "turned back: sideways again")
+    eq(D.covers_loaded, "left left left ", "turned: made for each way"); eq(D.covers, 0, "turned: memory given back"); eq(D.cover_files.side:match("/deskclock%-cover%.png$") ~= nil, true, "turned: the sideways page: " .. D.cover_files.side); eq(D.cover_files.up:match("/deskclock%-cover%-upright%.png$") ~= nil, true, "turned: the upright page: " .. D.cover_files.up)
     -- a TRMNL picture goes first, and hands over with a full refresh
     local both = function() return covered(function(t) t.grid = { { from = "08:10", to = "08:30" } } end) end
     D = go{ name = "picture before cover", start = at("07:40"), hours = 1.5, plan = both(), net = { plan = both, picture = picture } }
@@ -259,10 +266,10 @@ end
 local function used(name, checks, battery)
     return run{ name = name, missed = true, start = at("12:20"), hours = 0.05, battery = battery, net = { plan = same, picture = picture }, settings = { myday_checks = { day = MON, checks = checks, last = at("12:10"), ok_at = at("12:10"), fails = 0 } } }
 end
-D = used("limit", 24); eq(label(D, "Sync with TRMNL"), "Sync with TRMNL (24 checks today, the limit)", "limit: the menu"); eq(D.ctl:onlineText(D.wall), "no checks left today", "limit: the strip")
+D = used("limit", 24); eq(D.when(function() return label(D, "Sync with TRMNL") end), "Sync with TRMNL (24 checks today, the limit)", "limit: the menu"); eq(D.ctl:onlineText(D.wall), "no checks left today", "limit: the strip")
 D = check_now("check now, at the limit", { plan = same }, true, nil, 24); eq(D.message:find("The clock won't check again today, to save battery.", 1, true) ~= nil, true, "limit: why: " .. D.message)
-D = used("low battery", 1, 12); eq(label(D, "Sync with TRMNL"), "Sync with TRMNL (battery low: once a day)", "low battery: the menu"); eq(D.ctl:onlineText(D.wall), nil, "low battery: the strip shows the battery already")
-D = used("neither", 5); eq(label(D, "Sync with TRMNL"), "Sync with TRMNL (last: 12:10)", "neither: as before"); eq(D.ctl:onlineText(D.wall), nil, "neither: the strip is quiet")
+D = used("low battery", 1, 12); eq(D.when(function() return label(D, "Sync with TRMNL") end), "Sync with TRMNL (battery low: once a day)", "low battery: the menu"); eq(D.ctl:onlineText(D.wall), nil, "low battery: the strip shows the battery already")
+D = used("neither", 5); eq(D.when(function() return label(D, "Sync with TRMNL") end), "Sync with TRMNL (last: 12:10)", "neither: as before"); eq(D.ctl:onlineText(D.wall), nil, "neither: the strip is quiet")
 -- tapped twice, and the clock started meanwhile
 local function tap(x) item(x, "Sync with TRMNL").callback() end
 local online = function(m) m.deskclock_location = { online = function() return true end, stale = function() return false end } end
@@ -313,6 +320,8 @@ D = strip("strip: screen only, sideways", { net = alone, settings = { trmnl_on =
 eq(D.before, "Sync", "screen only: offered")
 D = strip("strip: screen only, upright", { net = alone, upright = true, settings = { trmnl_on = true } }, { { at("12:21"), function(x) open(x); x.before = seen(x) end } })
 eq(D.before, "nil", "screen only, upright: nothing to get, no button")
+D = strip("strip: screen only, upright, own entry", { net = { no_plan = true, picture = picture, upright_key = "UP" }, upright = true, settings = { trmnl_on = true } }, { { at("12:21"), function(x) open(x); x.before = seen(x) end } })
+eq(D.before, "Sync", "screen only, upright, own entry: offered")
 D = strip("strip: with a list, upright", { upright = true, settings = { trmnl_on = true } }, { { at("12:21"), press } })
 eq(asked(D, "plan"):find("12:21", 1, true), 1, "upright: the list is got"); eq(asked(D, "picture"), "", "upright: no picture")
 D = strip("strip: closed in the middle", { net = {} }, { { at("12:21"), press }, { at("12:21:05"), function(x) x.ctl:stop() end }, { at("12:21:10"), function(x) x.ctl:start() end },
