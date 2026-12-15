@@ -43,7 +43,7 @@ Everything but the clock is optional. It works without an account and without Wi
 
 **Use TRMNL's plugin** if you want only a dashboard, any TRMNL screen as your server draws it with no part given to a clock, a Kobo or another non-Kindle device, refreshes more often than every 15 minutes, or tapping to the next screen. **Use this one** for a clock on your desk that also shows your day, and a TRMNL screen beside it.
 
-Both work with TRMNL's service or your own server, such as [LaraPaper](https://github.com/usetrmnl/larapaper). To set it up here: **Desk clock › TRMNL › Connect**. The full guide, including the box for the clock and the account file, is in [docs/trmnl.md](docs/trmnl.md) ([the clock in the picture](docs/trmnl.md#the-clock-in-the-picture)). What's next can come from a file ([docs/whats-next.md](docs/whats-next.md), example in [docs/my-day-example.json](docs/my-day-example.json)) or from a TRMNL plugin ([how to make one](docs/trmnl.md)).
+Both work with TRMNL's service or your own server, such as [LaraPaper](https://github.com/usetrmnl/larapaper). To set it up here: **Desk clock › TRMNL › Connect**. The full guide, including the box for the clock and the account file, is in [docs/trmnl.md](docs/trmnl.md) ([the clock in the picture](docs/trmnl.md#the-clock-in-the-picture)). What's next can come from a file ([docs/whats-next.md](docs/whats-next.md), example in [docs/my-day-example.json](docs/my-day-example.json)) or from a TRMNL plugin ([how to make one](docs/trmnl.md)). To let Claude or another assistant set up and change it for you, see [Set it up with Claude](docs/setup-with-claude.md).
 
 ## Install
 
@@ -90,6 +90,7 @@ Portrait and landscape both work: the clock opens in whichever way KOReader is t
 - [Timers and focus](docs/timers.md)
 - [What's next and reminders](docs/whats-next.md)
 - [TRMNL](docs/trmnl.md)
+- [Set it up with Claude (or any assistant)](docs/setup-with-claude.md)
 - [Desk setup, charge limit and privacy notes](docs/desk-setup.md)
 - [Using it: controls and menu](docs/using-it.md)
 - [Battery: measured, not guessed](docs/battery.md)
