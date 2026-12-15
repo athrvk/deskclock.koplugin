@@ -4,7 +4,7 @@ My day: the plan. Checks a decoded plan file and lists one day's items.
 Pure (no KOReader, no files), so it runs in the PC tests. A plan is data only:
 nothing in it is ever run. Any mistake refuses the whole plan, with a reason
 that names the culprit, so a typo can't quietly lose a reminder. Format: see
-"My day" in README.md.
+docs/whats-next.md.
 
 A plan day runs from 04:00 to 04:00: "Lights out" at 00:30 belongs to the
 evening before it.
