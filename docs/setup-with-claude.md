@@ -113,6 +113,17 @@ When Connect succeeds it says *Connected to (server).* and whether the screen ha
 
 After a change, the clock picks it up at its next check, or at once with **Sync with TRMNL**.
 
+**Face names.** `face` takes one of these 25 names, exactly. Any other name makes the clock refuse the whole list (*there is no face "…"*). The same names are the `enum` in [my-day.schema.json](my-day.schema.json). Pictures and fonts: [faces.md](faces.md).
+
+| Family | Names, with how they look |
+|---|---|
+| Digits | `classic` (one line), `classic-stacked`, `serif`, `bold`, `handwritten`, `calligraphy` (all stacked), `serif-left`, `calligraphy-right` (stacked, flush left or right), `handwritten-staggered` (hours left, minutes right), `bold-corners`, `words` (the time spelled out) |
+| Dials | `quiet` (hairline dial), `sixty` (ring of 60 ticks), `funhouse` (bent numerals) |
+| Type | `letter-grid` (word clock), `fuzzy-time` ("nearly ten past ten"), `poster` (giant minutes), `desk-gazette` (newspaper), `typewriter`, `lanky` (stretched digits) |
+| Ambient | `day-grid` (the day in 10-minute cells), `horizon` (sun over a horizon), `tally-wall`, `chalkboard`, `field-watch` (digits with weather, book and reading streak) |
+
+If the user doesn't name a face, leave `face` out: the clock keeps the one they picked.
+
 ## 7. Tested on
 
 - **Tested:** the box rule and the layouts, with a self-hosted LaraPaper server and a real Kindle (Paperwhite 5 Signature Edition, KOReader v2026.07.1). A sideways and an upright screen with the box showed on the Kindle. LaraPaper's pictures in 1Lx1R, 1Lx2R, 2Lx1R, 2Tx1B and 2x2 passed the clock's box check, and the 2x2 boxes are also covered by the tests.
