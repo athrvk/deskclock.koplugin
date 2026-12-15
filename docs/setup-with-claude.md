@@ -5,7 +5,7 @@
 This page is for an AI assistant that sets up or changes someone's desk clock, and for the person watching. It collects what the assistant must have at hand, and links to the details.
 
 - **On the user's own server** (such as [LaraPaper](https://github.com/usetrmnl/larapaper)): the assistant can send and change the day list through the plugin's webhook address. The screen, the mashup and the playlist are made in the server's own pages; an assistant can do that only by running commands on the server, and only with the user's go.
-- **On trmnl.com:** the screen, mashup, playlist and day list, through TRMNL's website or API. TRMNL also documents a connector for assistants (not tried here). The user makes the account, adds the device and signs in.
+- **On trmnl.com:** the day list goes to a Webhook plugin the same way. The screen, mashup and playlist are made on TRMNL's website, which this project has not tested; the user makes the account, adds the device and signs in.
 
 ## 1. What the assistant does, and what it doesn't
 
