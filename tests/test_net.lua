@@ -103,6 +103,23 @@ a = account("{ plan = " .. URL .. ', server = "https://plans.example", key = "k"
 for _, v in ipairs({ "1", '"true"', "{}" }) do refused("paired " .. v, '{ server = "https://plans.example", key = "k", paired = ' .. v .. " }", "paired") end
 refused("paired without a server", "{ plan = " .. URL .. ", paired = true }", "server"); refused("a server but no key, no plan", '{ server = "https://plans.example" }', "key")
 
+-- a second entry on the server for the Kindle upright
+local SK = 'server = "https://trmnl.example", key = "SECRETkey1"'
+a, why = account("{ " .. SK .. ', upright_key = "SECRETup1", upright_id = "AA:BB:CC:00:11:23" }')
+eq(a and a.upright_key, "SECRETup1", "upright key: " .. tostring(why)); eq(a and a.upright_id, "AA:BB:CC:00:11:23", "upright id"); eq(a and a.key, "SECRETkey1", "the main key stays")
+a = account("{ " .. SK .. ', upright_key = "SECRETup1" }'); eq(a and a.upright_key, "SECRETup1", "upright key alone"); eq(a and a.upright_id, nil, "no upright id: none made up")
+a = account("{ " .. SK .. " }"); eq(a and a.upright_key, nil, "no upright key: none")
+-- the same key twice is no second entry: the sideways picture would go into the upright place
+a, why = account("{ " .. SK .. ', upright_key = "SECRETkey1", upright_id = "AA:BB:CC:00:11:23" }')
+eq(a and a.key, "SECRETkey1", "the same key: the file still works: " .. tostring(why)); eq(a and a.upright_key, nil, "the same key: no upright entry"); eq(a and a.upright_id, nil, "the same key: nor its id")
+eq(Net.upright({ server = "https://trmnl.example", key = "k", upright_key = "k" }), nil, "the same key: no upright account")
+for _, k in ipairs({ "upright_key", "upright_id" }) do
+    for _, v in ipairs({ '"SECRET\\r\\nEvil: 1"', '""', "5", "{}" }) do refused(k .. " " .. v, "{ " .. SK .. ', upright_key = "k", ' .. k .. " = " .. v .. " }", k) end
+end
+refused("upright key without a server", "{ plan = " .. URL .. ', upright_key = "SECRETup1" }', "upright_key")
+refused("upright key without the main key", '{ plan = ' .. URL .. ', server = "https://trmnl.example", upright_key = "SECRETup1" }', "key")
+refused("upright id alone", "{ " .. SK .. ', upright_id = "AA:BB:CC:00:11:23" }', "upright_id")
+
 -- ---- writing it. JSON now, so read it back as that.
 local function json(s) return assert(loadstring("return " .. s:gsub('"([%a_]+)":', "%1 =")))() end
 local function put(s) local f = assert(io.open(PATH, "wb")); f:write(s); f:close() end
@@ -130,6 +147,13 @@ eq((change(HAND, function(t) t.key = "SECRET\nEvil: 1" end)), nil, "what Net.acc
 local ok; ok, why = change(HAND, function(t) t.plan = "https://plans.example/SECRET" .. ("x"):rep(9000) end); eq(ok, nil, "too big"); eq(why:find("SECRET"), nil, "gives nothing away"); eq(raw(), before, "too big: the old file stays")
 change(HAND, function(t) t.plan = "https://plans.example/\"q\\" end); eq(Net.account(PATH, json).plan, "https://plans.example/\"q\\", "escaped")
 eq(Net.change_account(dir .. "/none/a.json", json, pair_up), nil, "can't be saved")
+-- the upright entry: kept when Connect writes the file, gone with Disconnect
+local UP = '{"server": "http://10.0.0.9:4567", "key": "old", "upright_key": "up-1", "upright_id": "AA:BB:CC:00:11:23"}'
+eq(change(UP, pair_up), true, "connect with an upright entry"); a = Net.account(PATH, json); eq(a and a.upright_key, "up-1", "connect keeps the upright key"); eq(a and a.upright_id, "AA:BB:CC:00:11:23", "and its id"); eq(a and a.key, "NEWkey-2", "the main key is new")
+eq(raw():find('"upright_key": "up-1"', 1, true) ~= nil, true, "written as the file names it")
+eq(change(UP:gsub('"up%-1"', '""'), pair_up), true, "a broken upright key: Connect still works"); a = Net.account(PATH, json); eq(a and a.key, "NEWkey-2", "a broken upright key: connected"); eq(a and a.upright_id, nil, "a broken upright key: its id goes with it")
+eq(change(UP, leave), true, "disconnect with an upright entry"); eq(raw(), nil, "disconnect clears the upright entry too")
+eq(change(UP:gsub("}$", ', "plan": "https://plans.example/p"}'), leave), true, "disconnect, a plan stays"); a = Net.account(PATH, json); eq(a and a.upright_key, nil, "no upright key"); eq(a and a.upright_id, nil, "no upright id")
 
 -- ---- what is typed in
 eq(Net.server_address(" http://10.0.0.9:4567// "), "http://10.0.0.9:4567", "server: trimmed"); eq(Net.server_address(""), "https://trmnl.com", "server: empty is the usual one"); eq(Net.server_address("HTTPS://Trmnl.example"), "https://Trmnl.example", "server: a keyboard's capitals")
@@ -199,6 +223,7 @@ do
         local f = io.open(Net.WLAN, "wb"); f:write("aa:bb:cc:00:11:22\n"); f:close()
         answers = t; o = o or {}; o.picture_path, o.account_path = PIC, PATH
         local acc = o.account or Net.account(PATH, json); if t.file then acc = Net.account(PATH, json) end
+        if o.upright then acc = Net.upright(acc) end
         local env = Net.env(acc, o); local done, x = env.poll(assert(env.spawn(what or "picture")))
         eq(done, true, "an answer"); local list = {}; for i, q in ipairs(asked) do list[i] = q.path .. (q.h["access-token"] and " " .. q.h["access-token"] or "") end
         eq(tostring(x.why):find("SECRET") or tostring(x.why):find("://"), nil, "gives nothing away: " .. tostring(x.why)); eq(x.key, nil, "a key is never passed on")
@@ -235,6 +260,19 @@ do
     x, seen = go{ ["/api/display"] = forgot("NEW"), ["/api/setup"] = NEW }; eq(x.ok, false, "healed, but the picture fails"); eq(saved(), "NEW", "the key was good: saved")
     x, seen = go{ file = '{"server": "https://trmnl.example", "key": "OLD"}', ["/api/display"] = 404, ["/api/setup"] = NEW }; eq(seen, "/api/display OLD", "written by hand: never asks"); eq(x.final, nil, "by hand: as before"); eq(x.why, "the server said HTTP 404", "by hand: as before")
     x, seen = go{ ["/api/display"] = 500, ["/api/setup"] = NEW }; eq(seen, "/api/display OLD", "a server in trouble: no new key"); x, seen = go{ ["/api/display"] = '{ status = 0 }', ["/api/setup"] = NEW }; eq(seen, "/api/display OLD", "no screen yet: no new key"); eq(x.accepted, true, "no screen yet: accepted")
+    -- upright: the second entry's key and id, and never a new key
+    local UPFILE = '{"server": "https://trmnl.example", "key": "OLD", "paired": true, "id": "AA:BB:CC:00:11:24", "upright_key": "UPKEY", "upright_id": "AA:BB:CC:00:11:23"}'
+    eq(Net.upright(Net.account(PATH, json)), nil, "no upright key: no upright entry")
+    x, seen = go({ file = UPFILE, ["/api/display"] = SHOW, ["/p.png"] = PNG }, nil, { upright = true }); eq(x.ok, true, "upright: a picture: " .. tostring(x.why)); eq(seen, "/api/display UPKEY, /p.png", "upright: its own key"); eq(asked[1].h.ID, "AA:BB:CC:00:11:23", "upright: its own id")
+    x, seen = go({ file = UPFILE:gsub(', "upright_id": "[^"]*"', ""), ["/api/display"] = SHOW, ["/p.png"] = PNG }, nil, { upright = true }); eq(asked[1].h.ID, "AA:BB:CC:00:11:24", "upright, no id of its own: the main one")
+    x, seen = go({ file = UPFILE:gsub(', "upright_id": "[^"]*"', ""):gsub(', "id": "[^"]*"', ""), ["/api/display"] = SHOW, ["/p.png"] = PNG }, nil, { upright = true }); eq(asked[1].h.ID, "AA:BB:CC:00:11:22", "upright, no ids: the Kindle's address")
+    for _, d in ipairs({ 404, "{ status = 500 }" }) do
+        x, seen, acc = go({ file = UPFILE, ["/api/display"] = d, ["/api/setup"] = NEW }, nil, { upright = true })
+        eq(seen, "/api/display UPKEY", "upright, unknown (" .. d .. "): never asks for a key"); eq(raw(), UPFILE, "upright, unknown: the file isn't touched"); eq(acc.key, "UPKEY", "upright, unknown: nothing changed")
+    end
+    x, seen = go{ file = UPFILE, ["/api/display"] = forgot("NEW"), ["/api/setup"] = NEW, ["/p.png"] = PNG }; eq(seen, "/api/display OLD, /api/setup, /api/display NEW, /p.png", "sideways with an upright entry: renewed as before")
+    eq(saved(), "NEW", "renewed: saved"); eq(Net.account(PATH, json).upright_key, "UPKEY", "renewal keeps the upright key"); eq(Net.account(PATH, json).upright_id, "AA:BB:CC:00:11:23", "and its id")
+    eq(Net.upright(Net.account(PATH, json)).plan, nil, "upright: pictures only"); eq(Net.upright(Net.account(PATH, json)).log, nil, "upright: no log")
     -- someone changed the file meanwhile
     answers = {}; x = go({ ["/api/display"] = function(h) put('{"server": "https://other.example", "key": "THEIRS", "sever": 1}'); return forgot("NEW")(h) end, ["/api/setup"] = NEW, ["/p.png"] = PNG }); eq(raw(), '{"server": "https://other.example", "key": "THEIRS", "sever": 1}', "a file changed by hand meanwhile isn't touched")
     -- the child died half way

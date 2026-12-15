@@ -7,7 +7,8 @@ file that isn't taken gives a reason and leaves nothing behind.
     Picture.load(path, W, H, turn) -> { bb = , box = { x, y, w, h } } | nil, reason, no_box
         turn: degrees counter-clockwise (90 or 270) for a picture lying the other way
             than the screen. One of another size is scaled to fit, on white.
-        no_box: true when the file is fine and only the clock's place is missing
+        no_box: true when the file is fine and only the clock's place is missing;
+            "size" when it is fine but lies the other way and may not be turned
     Picture.free(p)   safe to call twice, and with nil
 ]]
 
@@ -65,7 +66,7 @@ local function load(path, W, H, turn, keep)
     local w, h = u32(17), u32(21)
     if w == 0 or h == 0 or w * h > 2 * W * H then return nil, "the picture has too many pixels" end
     local turned = w ~= h and (w > h) ~= (W > H)
-    if turned and turn ~= 90 and turn ~= 270 then return nil, "the picture has the wrong size" end
+    if turned and turn ~= 90 and turn ~= 270 then return nil, "the picture has the wrong size", "size" end
 
     -- Greys stay greys. Everything else comes with transparency, on white.
     local grey = data:byte(26) == 0

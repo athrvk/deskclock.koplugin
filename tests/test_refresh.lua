@@ -85,6 +85,25 @@ G_reader_settings.isTrue = function() return false end
 soft.waveform_partial = 2
 eq(asks("clean", { light = true }), "full", "a screen without the soft kind: the flash, as before")
 
+-- My day's line: as tall as the screen allows, but never taller than its own area
+do
+    local Dr, keep = package.loaded.deskclock_draw, {}
+    for _, k in ipairs{ "face", "text_size", "text", "grey" } do keep[k] = Dr[k] end
+    local first
+    Dr.face = function(_, _, px) first = first or px; return px end
+    Dr.text_size = function(px, s) return #s * px * 0.5, px end
+    Dr.text, Dr.grey = function() end, function() return 0 end
+    local Day = require("deskclock_day")
+    local function px(W, H, box)   -- where Day.areas puts the line: under the face
+        first = nil; CS.paintLine({ W = W, H = H }, nil, Day.areas(nil, W, H, nil, box).text, "Run", "6:10"); return math.floor(first)
+    end
+    eq(px(1648, 1236), 105, "line: the whole screen")
+    eq(px(1236, 1648, { x = 0, y = 0, w = 1236, h = 775 }), 105, "line: an upright half box, as before")
+    eq(px(1648, 1236, { x = 30, y = 30, w = 774, h = 568 }), 77, "line: a sideways quarter, lower")
+    eq(px(1236, 1648, { x = 638, y = 844, w = 568, h = 774 }), 105, "line: an upright quarter")
+    for k, f in pairs(keep) do Dr[k] = f end
+end
+
 -- a refused sleep: the kernel names who kept the Kindle awake
 package.loaded.deskclock_sleeper = nil
 local S = require("deskclock_sleeper")

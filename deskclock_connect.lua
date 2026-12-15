@@ -11,7 +11,8 @@ worked, and no key or plan address is ever shown again.
     c:busy()
 
     host: settings(), save(settings), account() -> account | nil, reason,
-        account_path(), decode(json), picture = where today's is, plan() -> the plan | nil,
+        account_path(), decode(json), picture = where today's is, upright_picture = the
+        same for the Kindle upright (see Net.upright), plan() -> the plan | nil,
         has_box(path, turn) -> does that picture have a place for the clock,
         before() = stop "Sync with TRMNL",
         with_wifi(go) = go() once the Kindle is connected, or say why not
@@ -150,6 +151,8 @@ end
 function M:accepted(draft, key, paired, answer)
     local host, now = self.host, os.time()
     local ok, why = Net.change_account(host.account_path(), host.decode, function(t)
+        -- The upright entry's key is the old server's: it never goes to another one.
+        if type(t.server) ~= "string" or t.server:gsub("/+$", "") ~= draft.server then t.upright_key, t.upright_id = nil, nil end
         t.server, t.key, t.paired = draft.server, key, paired or nil
         if paired then t.id = nil end
     end)
@@ -157,6 +160,7 @@ function M:accepted(draft, key, paired, answer)
     local s = host.settings()
     s.trmnl_server = nil
     s.myday_picture, s.myday_picture_is, s.myday_unsent = nil, nil, nil   -- those were the old one's
+    s.myday_upright_picture, s.myday_upright_picture_is = nil, nil
     self.box_found = nil
     if answer.ok then
         s.myday_checks = Checks.ended(s.myday_checks, now, true)
@@ -191,7 +195,8 @@ function M:connected_text(server, r)
         or on and box and _("Your TRMNL screen shows all day, with the clock in it. At night you see only the clock.")
         or box and _("Your TRMNL screen has a place for the clock. To see it, tap Show TRMNL screen.")
         or nil
-    if box and self.host.upright() then lines[#lines + 1] = _("It shows with the Kindle on its side.") end
+    local account = self.host.account()
+    if box and self.host.upright() and not (account and account.upright_key) then lines[#lines + 1] = _("It shows with the Kindle on its side.") end
     return table.concat(lines, "\n\n")
 end
 
@@ -286,8 +291,10 @@ function M:disconnect(menu)
             local s = self.host.settings()
             s.trmnl_server = account.server ~= Net.SERVER and account.server or nil
             s.myday_picture, s.myday_picture_is, s.myday_unsent = nil, nil, nil
+            s.myday_upright_picture, s.myday_upright_picture_is = nil, nil
             self.host.save(s)
             os.remove(self.host.picture)
+            if self.host.upright_picture then os.remove(self.host.upright_picture) end
             refresh(menu)
         end,
     })

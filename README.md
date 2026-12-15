@@ -155,7 +155,7 @@ It needs no Wi-Fi and no extra wake-ups: the line changes with the normal minute
 - A window in `looks` goes on top of `look`: what it leaves out stays as it was. If two overlap, the first one in the list counts. There can be 10.
 - A date's own `look` goes on top of the usual one, and its `looks` replaces the usual ones. For one look all day, give that date `"looks": []` as well.
 - **A face you pick yourself wins,** until the list asks for a different one.
-- The halves are for a Kindle standing sideways. Upright, the clock always gets the full width.
+- The halves are for a Kindle standing sideways. Upright, the clock always gets the full width: the whole screen, or the top or bottom half beside a cover.
 - With `"line": "off"`, reminders still show.
 - To keep your own face and layout, leave `look` and `looks` out.
 
@@ -170,7 +170,7 @@ It needs no Wi-Fi and no extra wake-ups: the line changes with the normal minute
 - Use it at any time of day: an evening invitation to read, or something nicer than an empty half while you work.
 - It's the book you had open last in KOReader. The line moves under the clock.
 - There's no cover for a book you finished, or one you told KOReader to keep off the sleep screen. You then get the normal look.
-- The clock goes to the left, unless you add `"clock": "right"`. The cover needs a Kindle that stands sideways.
+- The clock goes to the left, unless you add `"clock": "right"`. Upright, left is the top half and right the bottom one.
 - Your TRMNL screen, a timer and a reminder go before it.
 
 The exact rules for the whole file are in [docs/my-day.schema.json](docs/my-day.schema.json) (a JSON Schema). Editors such as VS Code use it to complete and check your list as you type.
@@ -197,7 +197,7 @@ The exact rules for the whole file are in [docs/my-day.schema.json](docs/my-day.
 The screen shows only if it has [a place for the clock](#the-clock-in-the-picture): then it is up all day, with the clock in it, and at night you see only the clock. **Quiet at night** says when night is; with Quiet at night off, the screen shows all the time. A screen without that place is never shown, so the clock can't be hidden, also not by a server's welcome page. Connect ticks **Show TRMNL screen** the first time; after that, the checkbox is yours.
 
 - **If you have your device's API key,** you can enter it with **Advanced › Type the API key**.
-- **The picture is downloaded** every hour while the screen shows, about 17 times a day with the usual quiet hours (every half hour if it shows for less than about 11 hours). Never more than 24 checks a day. It is scaled to fit. Screens are made for a Kindle on its side: standing upright, you see only the clock, and it downloads no screen on its own.
+- **The picture is downloaded** every hour while the screen shows, about 17 times a day with the usual quiet hours (every half hour if it shows for less than about 11 hours). Never more than 24 checks a day. It is scaled to fit. Screens are made for a Kindle on its side: standing upright, you see only the clock, and it downloads no screen on its own, unless you add `upright_key` (see below).
 - **To see your live clock in it,** give it [a place in the picture](#the-clock-in-the-picture).
 - **If the server gives your device a new key,** a clock connected with the button asks for it by itself.
 - **Disconnect** makes the clock forget the key. What's next stays.
@@ -225,6 +225,8 @@ The screen shows only if it has [a place for the clock](#the-clock-in-the-pictur
 | `turn` | Optional, 90 or 270: if pictures show upside down, use 270 |
 | `log` | Optional, `true`: after each check, send one line to your device's log on the server |
 | `paired` | Written by **Connect**: the clock may ask for a new key when the server has forgotten this one |
+| `upright_key` | Optional: the API key of a second device on the same server, one that draws its screens upright (not the same as `key`). The Kindle standing upright shows that one |
+| `upright_id` | Optional: that second device's MAC address. Without it, the same as for the first |
 
 With a file of your own, your list's `grid`, if it has one, says when the TRMNL screen shows.
 
@@ -248,15 +250,21 @@ With a file of your own, your list's `grid`, if it has one, says when the TRMNL 
 
 ### The clock in the picture
 
-For your live clock inside the TRMNL screen, give it a box of its own, about half the screen wide and the full height: a TRMNL mashup with this markup in its left or right half. The other half takes your own plugins: one, or two stacked.
+For your live clock inside the TRMNL screen, give it a box of its own: a TRMNL mashup with this markup in one of its parts. Sideways, that is the left or right half (layouts 1Lx1R, 1Lx2R, 2Lx1R) or any quarter of 2x2. The other parts take your own plugins.
 
 ```html
 <div style="position:absolute;inset:0;background:#000;padding:8px"><div style="width:100%;height:100%;background:#fff;padding:8px"><div style="width:100%;height:100%;background:#000"></div></div></div>
 ```
 
 - The clock finds that black box and draws your face and the next item over it. Without a good box, the picture isn't shown and you get the normal view. **Sync with TRMNL** says so.
+- **The rule for the box:** at least 40 % of the screen's width and 40 % of its height, and not more than about 2.3 times as long as it is wide, or the other way round. So a half across the screen's long side (a top half sideways, a left half upright) is refused: the clock would be tiny or stretched. The picture is fitted to the screen first: a quarter only passes if the server's picture has about the screen's shape. One of a very different shape can leave the quarter too small, and you get the normal view.
 - With a plugin ID, the picture is downloaded at the last check before its window starts, and again at each check during the window. It is used for that day only, so put a check before the first window of the day.
-- The box, and a list's `grid`, are for a Kindle that stands sideways. Reminders still take over the whole screen.
+- The box, and a list's `grid`, are for a Kindle that stands sideways, unless you add `upright_key` (below). Reminders still take over the whole screen.
+
+**Upright:** the second device of `upright_key` must draw its screens upright. Give it a TRMNL mashup with the markup above in the top or bottom half (layouts 1Tx1B, 1Tx2B, 2Tx1B) or in any quarter of 2x2. Your plugins go in the other parts.
+
+- Each check gets the screen for the way the Kindle stands, and the clock keeps one for each way. After you turn it, you see today's screen for that way, or the clock alone until the next check.
+- The key of that device is never renewed by itself, and **Connect** doesn't set it up: write it into the file.
 
 ## Install
 

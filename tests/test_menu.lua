@@ -76,7 +76,7 @@ eq(top[2].separator, nil, "first section: no line under sleeping"); eq(top[3].se
 local net = { plan = function() return plan() end }
 local D = run{ name = "connected", plan = plan(), net = net, settings = { trmnl_on = true, myday_checks = { day = "2026-12-14", checks = 1, last = at("12:10"), ok_at = at("12:10"), fails = 0 } } }
 local t = find(D.menu(), "TRMNL"); eq(text(t), "TRMNL: connected", "connected: the menu")
-eq(text(t.sub_item_table[1]), "Disconnect", "connected: can disconnect"); eq(text(t.sub_item_table[2]), "Show TRMNL screen", "connected: the screen"); eq(t.sub_item_table[2].checked_func(), true, "connected: on"); eq(text(find(t.sub_item_table, "Sync with TRMNL")), "Sync with TRMNL (last: 12:10)", "connected: the last check")
+eq(text(t.sub_item_table[1]), "Disconnect", "connected: can disconnect"); eq(text(t.sub_item_table[2]), "Show TRMNL screen", "connected: the screen"); eq(t.sub_item_table[2].checked_func(), true, "connected: on"); eq(D.when(function() return text(find(t.sub_item_table, "Sync with TRMNL")) end), "Sync with TRMNL (last: 12:10)", "connected: the last check")
 eq(text(find(find(t.sub_item_table, "Advanced").sub_item_table, "Plugin ID")), "Plugin ID: set", "connected: the plugin")
 -- another server was typed: that takes a new Connect
 D.store.deskclock.trmnl_server = "http://10.0.0.9:4567"; eq(text(t.sub_item_table[1]), "Connect", "another server: connect again")

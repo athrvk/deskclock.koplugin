@@ -26,14 +26,17 @@ Sim.run{
                                  -- (any of these can also return a whole answer, a table)
     connect = 10,              -- seconds a check waits for its connection (unset: there at once)
     no_plan = true,              -- the account file has a server and its key only
+    upright_key = "UP",          -- and a second entry for the Kindle upright (upright_id too)
+    wide = true,                 -- its pictures are wider than high (else tall, as LaraPaper's)
   },
   connect = { setup = , picture = }, -- it isn't set up yet, but this server answers "Connect"
-  upright = true,                -- the Kindle stands upright
+  upright = true,                -- the Kindle stands upright; D.upright turns it while it runs
+  square = true,                 -- its screen is square (1236 x 1236)
   cover = true,                  -- there is a book with a cover (or a function: load)
 }
 returns D: frames { t, view, mode, inverted }, flashes, wakes, errors, warnings,
 active, ctl, store, put(text) (write the plan file), online = { { t, what, key } }
-(downloads), account (what the account file holds), message, confirm, dialog and
+(downloads; key = the one sent, path = where it went), kills (the files of killed downloads), when(f) (f on the pretend clock), account (what the account file holds), message, confirm, dialog and
 boxes (what was shown last, and is open now), pictures and covers (held in memory now), covers_loaded (for the
 clock on which side), slept_busy (deep sleep with a download running), switched
 (the clock turned a Wi-Fi switch, which it must not), asks (when the
@@ -50,7 +53,7 @@ function Sim.run(o)
     for k in pairs(package.loaded) do
         if k:find("^deskclock") then package.loaded[k] = nil end
     end
-    local D = { wall = o.start, mono = 0, q = {}, seq = 0, frames = {}, wakes = {}, errors = {}, warnings = {}, inverted = 0, alarm = false, saves = 0 }
+    local D = { upright = o.upright, wall = o.start, mono = 0, q = {}, seq = 0, frames = {}, wakes = {}, errors = {}, warnings = {}, inverted = 0, alarm = false, saves = 0 }
     local events = {}
     for _, e in ipairs(o.at or {}) do events[#events + 1] = e end
     table.sort(events, function(a, b) return a[1] < b[1] end)
@@ -62,7 +65,9 @@ function Sim.run(o)
         local p = io.popen("mktemp -d"); D.dir = p:read("*l"); p:close()
         dirs[#dirs + 1] = D.dir
     end
-    D.files = { dir = D.dir, times = times, texts = texts }
+    D.files = { dir = D.dir, times = times, texts = texts, pictures = {} }
+    -- /tmp stays as an earlier run left it: the same boot
+    for path, text in pairs(o.files and o.files.pictures or {}) do local f = assert(io.open(path, "wb")); f:write(text); f:close() end
     function D.put(text)
         local path = D.dir .. "/deskclock-plan.json"
         local f = assert(io.open(path, "wb")); f:write(text); f:close()
@@ -128,7 +133,7 @@ function Sim.run(o)
         ["ffi/blitbuffer"] = setmetatable({ gray = function(g) return g end }, { __index = function() return 0 end }),
         device = { isKindle = function() return not o.not_kindle end, hasFrontlight = function() return o.light ~= nil end,
             getPowerDevice = function() return D.powerd end,
-            screen = { getWidth = function() return o.upright and 1236 or 1648 end, getHeight = function() return o.upright and 1648 or 1236 end } },
+            screen = { getWidth = function() return (D.upright or o.square) and 1236 or 1648 end, getHeight = function() return D.upright and 1648 or 1236 end } },
         pluginshare = {}, ["ui/uimanager"] = UI, ["ui/font"] = { getFace = function() return face end },
         ["ui/geometry"] = { new = new }, ["ui/gesturerange"] = { new = new }, ["ui/rendertext"] = {},
         ["ui/widget/textwidget"] = { new = new }, ["ui/widget/infomessage"] = { new = new },
@@ -194,19 +199,20 @@ function Sim.run(o)
 
     -- the internet
     D.wifi, D.online, D.pictures = o.wifi or 1, {}, 0
-    if o.net then D.account = { server = "http://old.example", key = "OLD", plan = not o.net.no_plan and "http://old.example/plan" or nil, log = o.net.log, id = o.net.id, paired = o.net.paired } end
+    if o.net then D.account = { server = "http://old.example", key = "OLD", plan = not o.net.no_plan and "http://old.example/plan" or nil, log = o.net.log, id = o.net.id, paired = o.net.paired,
+        upright_key = o.net.upright_key, upright_id = o.net.upright_id } end
     if o.files and o.files.account then D.account = o.files.account end
     package.loaded.deskclock_net = setmetatable({
         account = function()
             local a = D.account
-            return a and { server = a.server, key = a.key, plan = a.plan, id = a.id, paired = a.paired, turn = 90, log = a.log } or nil, "not set up", D.unreadable
+            return a and { server = a.server, key = a.key, plan = a.plan, id = a.id, paired = a.paired, turn = 90, log = a.log, upright_key = a.upright_key, upright_id = a.upright_id } or nil, "not set up", D.unreadable
         end,
         change_account = function(path, _, change)
             assert(path:find("/deskclock%-account%.json$"))
             if o.cant_save then return nil, "the account file can't be saved" end
             local t = {}; for k, v in pairs(D.account or {}) do t[k] = v end
             if change(t) == false then return true end
-            if not t.server then t.log, t.paired = nil, nil end
+            if not t.server then t.log, t.paired, t.upright_key, t.upright_id = nil, nil, nil, nil end
             D.account, D.writes = (t.plan or t.server) and t or nil, (D.writes or 0) + 1; D.files.account = D.account
             return true
         end,
@@ -220,7 +226,7 @@ function Sim.run(o)
                 now = function() return D.mono end,
                 ask = package.loaded.deskclock_wifi.ask, scan = package.loaded.deskclock_wifi.scan,
                 connected = function() if o.gives_up then return package.loaded.deskclock_wifi.connected() end if net.connect then began = began or D.mono end; return D.wifi == 1 and D.mono - (net.connect and began or 0) >= (net.connect or 10) end,
-                spawn = function(what, result) began = nil; D.online[#D.online + 1] = { t = math.floor(D.wall), what = what, on_disk = D.on_disk, key = account.key, id = account.id, server = account.server, have = opts.have and opts.have(), result = result, unsent = opts.unsent and opts.unsent() }; D.twice = D.twice or D.child ~= nil; D.child = what; return { what = what, at = D.mono + 4 } end,
+                spawn = function(what, result) began = nil; D.online[#D.online + 1] = { t = math.floor(D.wall), what = what, on_disk = D.on_disk, key = account.key, id = account.id, server = account.server, path = opts.picture_path, have = opts.have and opts.have(), result = result, unsent = opts.unsent and opts.unsent() }; D.twice = D.twice or D.child ~= nil; D.child = what; return { what = what, at = D.mono + 4, path = opts.picture_path } end,
                 poll = function(c)
                     if D.mono < c.at then return false end
                     D.child = nil
@@ -229,7 +235,10 @@ function Sim.run(o)
                     if c.what == "picture" and a.ok and not a.same then local f = assert(io.open(opts.picture_path, "wb")); f:write(tostring(account.key)); f:close() end
                     return true, a
                 end,
-                kill = function() D.child = nil end,
+                kill = function(c)
+                    assert(c and c.path == opts.picture_path, "killed by the env that didn't start it")
+                    D.child = nil; D.kills = (D.kills or "") .. tostring(opts.picture_path) .. " "
+                end,
                 schedule = opts.schedule, unschedule = opts.unschedule,
             }
         end,
@@ -240,28 +249,33 @@ function Sim.run(o)
             local net = o.net or o.connect
             if not net then return nil, "no picture" end
             if net.damaged then return nil, "the picture is damaged" end
-            assert(turn == 90)
-            -- Upright, a picture made for a Kindle on its side has no good box.
-            if W < H then assert(o.upright and W == 1236 and H == 1648); return nil, "no box", true end
-            assert(W == 1648 and H == 1236)
+            assert(W == 1648 and H == 1236 or W == 1236 and H == 1648 or o.square and W == 1236 and H == 1236, "the screen, either way")
+            if W > H then assert(turn == 90) end
+            -- As on LaraPaper both directions come as tall pictures, and one made for a
+            -- Kindle on its side has a box that passes upright, too: only whose it is tells.
+            local f = io.open(path, "rb"); local whose = f and f:read("*a"); if f then f:close() end   -- whose picture it is
+            if not whose then return nil, "no picture" end
+            if net.wide and W < H and not turn then return nil, "the picture has the wrong size", "size" end
             if net.no_box then return nil, "no box", true end
-            local f = io.open(path, "rb"); D.shown_of = f and f:read("*a"); if f then f:close() end   -- whose picture it is
+            D.shown_of = whose
             D.pictures = D.pictures + 1
-            return { bb = {}, box = { x = 12, y = 12, w = 806, h = 1212 } }
+            return { bb = {}, whose = whose, box = W > H and { x = 12, y = 12, w = 806, h = 1212 } or { x = 12, y = 12, w = 1212, h = 806 } }
         end,
         free = function(p) assert(p.bb, "freed twice"); p.bb = nil; D.pictures = D.pictures - 1 end,
     }
 
-    D.covers, D.covers_loaded = 0, ""
+    D.covers, D.covers_loaded, D.cover_files = 0, "", {}
     package.loaded.deskclock_cover = {
         load = function(c)
-            D.covers_loaded = D.covers_loaded .. c.side .. " "
-            assert(c.W == 1648 and c.H == 1236 and c.memory == store.deskclock.myday_cover and c.file:match("%.png$"))
+            D.covers_loaded = D.covers_loaded .. c.side .. " "; D.cover_files[c.W < c.H and "up" or "side"] = c.file
+            local up = c.W < c.H   -- then "left" is the top half
+            assert((up and c.W == 1236 and c.H == 1648 or c.W == 1648 and c.H == 1236) and c.memory == store.deskclock.myday_cover and c.file:match("%.png$"))
             c.save()
             if not o.cover then return nil, "no book was read yet" end
             if type(o.cover) == "function" then o.cover() end
             D.covers = D.covers + 1
-            return { bb = {}, cover = true, box = { x = c.side == "left" and 0 or 824, y = 0, w = 824, h = 1236 } }
+            local near = c.side == "left" and 0 or 824
+            return { bb = {}, cover = true, box = up and { x = 0, y = near, w = 1236, h = 824 } or { x = near, y = 0, w = 824, h = 1236 } }
         end,
         free = function(p) assert(p.bb, "freed twice"); p.bb = nil; D.covers = D.covers - 1 end,
     }
@@ -300,7 +314,19 @@ function Sim.run(o)
         end
     end
     os.time = real_time
-    os.remove("/tmp/deskclock-picture.png"); D.test_left = os.remove("/tmp/deskclock-picture.png.test") and true or false
+    -- f() as if the pretend clock still ran, at the time the run ended: what the menu says then.
+    function D.when(f)
+        os.time = function(t) if t then return real_time(t) end return math.floor(D.wall) end
+        local ok, res = pcall(f)
+        os.time = real_time
+        assert(ok, res)
+        return res
+    end
+    for _, path in ipairs({ "/tmp/deskclock-picture.png", "/tmp/deskclock-picture-upright.png" }) do
+        local f = io.open(path, "rb"); if f then D.files.pictures[path] = f:read("*a"); f:close() end
+        os.remove(path)
+    end
+    D.test_left = os.remove("/tmp/deskclock-picture.png.test") and true or false
     D.active = D.ctl and D.ctl.active or false
     D.flashes = D.inverted / 3      -- one alert inverts the screen three times
     return D
