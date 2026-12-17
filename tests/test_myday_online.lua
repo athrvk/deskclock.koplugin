@@ -322,6 +322,8 @@ D = strip("strip: screen only, upright", { net = alone, upright = true, settings
 eq(D.before, "nil", "screen only, upright: nothing to get, no button")
 D = strip("strip: screen only, upright, own entry", { net = { no_plan = true, picture = picture, upright_key = "UP" }, upright = true, settings = { trmnl_on = true } }, { { at("12:21"), function(x) open(x); x.before = seen(x) end } })
 eq(D.before, "Sync", "screen only, upright, own entry: offered")
+D = strip("strip: screen only, upright, one entry", { net = { no_plan = true, picture = picture, turn = 0 }, upright = true, settings = { trmnl_on = true } }, { { at("12:21"), function(x) open(x); x.before = seen(x) end } })
+eq(D.before, "Sync", "screen only, upright, one entry drawn either way: offered")
 D = strip("strip: with a list, upright", { upright = true, settings = { trmnl_on = true } }, { { at("12:21"), press } })
 eq(asked(D, "plan"):find("12:21", 1, true), 1, "upright: the list is got"); eq(asked(D, "picture"), "", "upright: no picture")
 D = strip("strip: closed in the middle", { net = {} }, { { at("12:21"), press }, { at("12:21:05"), function(x) x.ctl:stop() end }, { at("12:21:10"), function(x) x.ctl:start() end },

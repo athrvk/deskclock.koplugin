@@ -12,8 +12,10 @@ worked, and no key or plan address is ever shown again.
 
     host: settings(), save(settings), account() -> account | nil, reason,
         account_path(), decode(json), picture = where today's is, upright_picture = the
-        same for the Kindle upright (see Net.upright), plan() -> the plan | nil,
-        has_box(path, turn) -> does that picture have a place for the clock,
+        same for the Kindle upright (see Net.upright), new_picture = one not yet put in its
+        place (see Net.as_drawn), plan() -> the plan | nil,
+        has_box(path, turn, up) -> does that picture have a place for the clock (up: as it
+            shows upright, never turned), upright() -> does the Kindle stand upright,
         before() = stop "Sync with TRMNL",
         with_wifi(go) = go() once the Kindle is connected, or say why not
 ]]
@@ -121,7 +123,9 @@ function M:begin(menu, key)
     self.host.before()
     local server, old, test = self:server(), self.host.account() or {}, self.host.picture .. ".test"
     -- Connect is for this Kindle's own address, whatever the file says.
-    local draft = { server = server, turn = old.turn or 90, id = key and old.id or nil }
+    -- turn 0 is a promise about the old server's pictures: not for another one.
+    local turn = old.turn == 0 and old.server ~= server and 90 or old.turn or 90
+    local draft = { server = server, turn = turn, id = key and old.id or nil }
     local pair
     local function step() pair:step() end
     local env = Net.env(draft, { picture_path = test,
@@ -152,7 +156,11 @@ function M:accepted(draft, key, paired, answer)
     local host, now = self.host, os.time()
     local ok, why = Net.change_account(host.account_path(), host.decode, function(t)
         -- The upright entry's key is the old server's: it never goes to another one.
-        if type(t.server) ~= "string" or t.server:gsub("/+$", "") ~= draft.server then t.upright_key, t.upright_id = nil, nil end
+        -- So is turn 0: it says how that server draws.
+        if type(t.server) ~= "string" or t.server:gsub("/+$", "") ~= draft.server then
+            t.upright_key, t.upright_id = nil, nil
+            if t.turn == 0 then t.turn = nil end
+        end
         t.server, t.key, t.paired = draft.server, key, paired or nil
         if paired then t.id = nil end
     end)
@@ -161,13 +169,22 @@ function M:accepted(draft, key, paired, answer)
     s.trmnl_server = nil
     s.myday_picture, s.myday_picture_is, s.myday_unsent = nil, nil, nil   -- those were the old one's
     s.myday_upright_picture, s.myday_upright_picture_is = nil, nil
-    self.box_found = nil
+    self.box_found, self.box_up = nil, nil
     if answer.ok then
         s.myday_checks = Checks.ended(s.myday_checks, now, true)
-        if os.rename(host.picture .. ".test", host.picture) then
-            s.myday_picture, s.myday_picture_is = Plan.day_of(now), { name = answer.body, bytes = answer.bytes }
-            local ok, box = pcall(host.has_box, host.picture, draft.turn)
-            self.box_found = ok and box == true
+        -- One entry drawn either way (turn 0): the picture's shape says which way it is for.
+        local account, test = host.account(), host.picture .. ".test"
+        local up = false
+        if account and Net.as_drawn(account) and not Net.upright(account) and host.upright_picture then
+            local w, h = Net.picture_size(test)
+            up = w ~= nil and (h > w or w == h and host.upright() == true)
+        end
+        local path = up and host.upright_picture or host.picture
+        if os.rename(test, path) then
+            s[up and "myday_upright_picture" or "myday_picture"] = Plan.day_of(now)
+            s[up and "myday_upright_picture_is" or "myday_picture_is"] = { name = answer.body, bytes = answer.bytes }
+            local ok, box = pcall(host.has_box, path, draft.turn, up)
+            self.box_found, self.box_up = ok and box == true, up
         end
     end
     -- On: a picture without a place for the clock is never shown, so it can't hide the clock.
@@ -196,7 +213,9 @@ function M:connected_text(server, r)
         or box and _("Your TRMNL screen has a place for the clock. To see it, tap Show TRMNL screen.")
         or nil
     local account = self.host.account()
-    if box and self.host.upright() and not (account and account.upright_key) then lines[#lines + 1] = _("It shows with the Kindle on its side.") end
+    if box and not (account and account.upright_key) and (self.host.upright() == true) ~= (self.box_up == true) then
+        lines[#lines + 1] = self.box_up and _("It shows with the Kindle upright.") or _("It shows with the Kindle on its side.")
+    end
     return table.concat(lines, "\n\n")
 end
 
@@ -295,6 +314,7 @@ function M:disconnect(menu)
             self.host.save(s)
             os.remove(self.host.picture)
             if self.host.upright_picture then os.remove(self.host.upright_picture) end
+            if self.host.new_picture then os.remove(self.host.new_picture) end
             refresh(menu)
         end,
     })

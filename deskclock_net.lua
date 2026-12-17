@@ -11,13 +11,17 @@ every reason here is a fixed phrase, also for errors that come out of a library
         it has a plan, or a server with its key, or both. paired: Connect set it up,
         so a key the server forgot may be replaced by a new one
     Net.upright(account)             -> the account for pictures of the Kindle upright | nil
+    Net.as_drawn(account)            -> true if pictures are never turned (turn 0): then,
+        with one entry, a picture's shape says which way up it is for
+    Net.picture_size(path)           -> width, height of the PNG at path | nil
     Net.change_account(path, decode, change) -> true | nil, reason
         change(t) edits the file's values, or returns false to leave it alone; nothing
         is written that account() refuses
     Net.env(account, opts)           -> env for deskclock_online
         opts: picture_path, schedule(seconds), unschedule(),
               unsent() -> failures the server hasn't heard of (see deskclock_status)
-              have() -> { name, bytes } of the picture at picture_path, or nil
+              have(name) -> { name, bytes, path = where it is (default picture_path) }
+                  of the picture we have by that name, or nil
               account_path: where a new key is saved (see renew)
     Net.fetch(account, what, opts, result) -> answer; blocks, so run it in a child
         what: "plan", "picture", "status" or "setup" (which key does this Kindle get?)
@@ -63,7 +67,8 @@ local ACCOUNT = {
     { "plan", is_address, "an http or https address" }, { "server", is_address, "an http or https address" },
     { "key", is_line, "one line of text" }, { "id", is_line, "one line of text" },
     { "paired", is_boolean, "true or false" }, { "log", is_boolean, "true or false" },
-    { "turn", function(v) return v == 90 or v == 270 end, "90 or 270" },
+    -- 0: the server draws each picture the way it shows, so none is ever turned.
+    { "turn", function(v) return v == 0 or v == 90 or v == 270 end, "0, 90 or 270" },
     -- A second entry on the server, for the Kindle upright.
     { "upright_key", is_line, "one line of text" }, { "upright_id", is_line, "one line of text" },
 }
@@ -113,6 +118,22 @@ end
 function M.upright(account)
     if not account.upright_key or account.upright_key == account.key then return nil end
     return { server = account.server, key = account.upright_key, id = account.upright_id or account.id, turn = account.turn, paired = false }
+end
+
+-- The server draws each picture the way it shows: never turn one.
+function M.as_drawn(account) return account ~= nil and account.turn == 0 end
+
+-- Width and height from a PNG's header, or nil.
+function M.picture_size(path)
+    local f = io.open(path, "rb")
+    if not f then return nil end
+    local head = f:read(24)
+    f:close()
+    if not head or #head < 24 or head:sub(1, 8) ~= "\137PNG\r\n\26\n" or head:sub(13, 16) ~= "IHDR" then return nil end
+    local function u32(i) local a, b, c, d = head:byte(i, i + 3); return ((a * 256 + b) * 256 + c) * 256 + d end
+    local w, h = u32(17), u32(21)
+    if w == 0 or h == 0 then return nil end
+    return w, h
 end
 
 -- ---------------------------------------------------------------- what is typed in
@@ -414,9 +435,9 @@ local PNG = "\137PNG\r\n\26\n"
 
 -- Is the picture `name` the one we have, and is it still whole?
 local function have(name, opts)
-    local old = name and opts.have and opts.have()
+    local old = name and opts.have and opts.have(name)
     if not old or old.name ~= name then return nil end
-    local f = io.open(opts.picture_path, "rb")
+    local f = io.open(old.path or opts.picture_path, "rb")
     if not f then return nil end
     local head, size = f:read(8), f:seek("end")
     f:close()
@@ -548,7 +569,10 @@ function M.change_account(path, decode, change)
         if t[name] ~= nil and not fits(t[name]) then t[name] = nil end
     end
     if change(t) == false then return true end
-    if not (t.server and t.key) then t.server, t.key, t.log, t.paired, t.upright_key, t.upright_id = nil, nil, nil, nil, nil, nil end
+    if not (t.server and t.key) then
+        t.server, t.key, t.log, t.paired, t.upright_key, t.upright_id = nil, nil, nil, nil, nil, nil
+        if t.turn == 0 then t.turn = nil end   -- a promise about that server's pictures
+    end
     if not t.upright_key then t.upright_id = nil end
     if not (t.plan or t.server) then
         os.remove(path)

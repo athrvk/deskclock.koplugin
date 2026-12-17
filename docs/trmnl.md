@@ -14,7 +14,7 @@
 The screen shows only if it has [a place for the clock](#the-clock-in-the-picture): then it is up all day, with the clock in it, and at night you see only the clock. **Quiet at night** says when night is; with Quiet at night off, the screen shows all the time. A screen without that place is never shown, so the clock can't be hidden, also not by a server's welcome page. Connect ticks **Show TRMNL screen** the first time; after that, the checkbox is yours.
 
 - **If you have your device's API key,** you can enter it with **Advanced › Type the API key**.
-- **The picture is downloaded** every hour while the screen shows, about 17 times a day with the usual quiet hours (every half hour if it shows for less than about 11 hours). Never more than 24 checks a day. It is scaled to fit. Screens are made for a Kindle on its side: standing upright, you see only the clock, and it downloads no screen on its own, unless you add `upright_key` (see below).
+- **The picture is downloaded** every hour while the screen shows, about 17 times a day with the usual quiet hours (every half hour if it shows for less than about 11 hours). Never more than 24 checks a day. It is scaled to fit. Screens are made for a Kindle on its side: standing upright, you see only the clock, and it downloads no screen on its own, unless you add `upright_key` or `"turn": 0` (see below).
 - **To see your live clock in it,** give it [a place in the picture](#the-clock-in-the-picture).
 - **If the server gives your device a new key,** a clock connected with the button asks for it by itself.
 - **Disconnect** makes the clock forget the key. What's next stays.
@@ -39,7 +39,7 @@ The screen shows only if it has [a place for the clock](#the-clock-in-the-pictur
 | `plan` | The plugin's address |
 | `server`, `key` | For pictures: the server, and your device's API key |
 | `id` | Optional: the device's MAC address, if it isn't this Kindle's own |
-| `turn` | Optional, 90 or 270: if pictures show upside down, use 270 |
+| `turn` | Optional, 0, 90 or 270: if pictures show upside down, use 270. Use 0 only if the server draws each picture the way the Kindle stands (see [Upright](#the-clock-in-the-picture)): then no picture is ever turned. Disconnect, or Connect to another server, removes a 0 |
 | `log` | Optional, `true`: after each check, send one line to your device's log on the server |
 | `paired` | Written by **Connect**: the clock may ask for a new key when the server has forgotten this one |
 | `upright_key` | Optional: the API key of a second device on the same server, one that draws its screens upright (not the same as `key`). The Kindle standing upright shows that one |
@@ -76,9 +76,15 @@ For your live clock inside the TRMNL screen, give it a box of its own: a TRMNL m
 - The clock finds that black box and draws your face and the next item over it. Without a good box, the picture isn't shown and you get the normal view. **Sync with TRMNL** says so.
 - **The rule for the box:** at least 40 % of the screen's width and 40 % of its height, and not more than about 2.3 times as long as it is wide, or the other way round. So a half across the screen's long side (a top half sideways, a left half upright) is refused: the clock would be tiny or stretched. The picture is fitted to the screen first: a quarter only passes if the server's picture has about the screen's shape. One of a very different shape can leave the quarter too small, and you get the normal view.
 - With a plugin ID, the picture is downloaded at the last check before its window starts, and again at each check during the window. It is used for that day only, so put a check before the first window of the day.
-- The box, and a list's `grid`, are for a Kindle that stands sideways, unless you add `upright_key` (below). Reminders still take over the whole screen.
+- The box, and a list's `grid`, are for a Kindle that stands sideways, unless you add `upright_key` or `"turn": 0` (below). Reminders still take over the whole screen.
 
 **Upright:** the second device of `upright_key` must draw its screens upright. Give it a TRMNL mashup with the markup above in the top or bottom half (layouts 1Tx1B, 1Tx2B, 2Tx1B) or in any quarter of 2x2. Your plugins go in the other parts.
 
 - Each check gets the screen for the way the Kindle stands, and the clock keeps one for each way. After you turn it, you see today's screen for that way, or the clock alone until the next check.
 - The key of that device is never renewed by itself, and **Connect** doesn't set it up: write it into the file.
+
+**Upright with one device:** on trmnl.com a second device can cost a second licence. Instead, set the device on the server to draw with no rotation, at the size of the way the Kindle stands, and add `"turn": 0` to the file. The clock then tells the way by the picture's shape: wider than high is for a Kindle on its side, higher than wide for upright. When you turn the Kindle, also switch the device's size on the server, and swap a half layout (1Lx1R and 1Tx1B). A 2x2 layout works both ways.
+
+- The clock keeps today's screen for each way, and never turns one: a screen of the wrong shape for the way the Kindle stands isn't shown.
+- Without `"turn": 0`, a server that turns its pictures sends the same shape both ways, so the clock can't tell, and upright shows only the clock.
+- Each server sets size and rotation in its own way. On trmnl.com, a device with the model `byod_custom` takes a custom width and height. On LaraPaper and Terminus, give the device a model of its own with rotation 0. Only Terminus has been tried, on a test server without a Kindle.

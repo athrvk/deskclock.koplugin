@@ -27,7 +27,10 @@ Sim.run{
     connect = 10,              -- seconds a check waits for its connection (unset: there at once)
     no_plan = true,              -- the account file has a server and its key only
     upright_key = "UP",          -- and a second entry for the Kindle upright (upright_id too)
-    wide = true,                 -- its pictures are wider than high (else tall, as LaraPaper's)
+    wide = true,                 -- its pictures are wider than high (else tall, as LaraPaper's);
+                                 -- one answer can say shape = "wide", "tall" or "square" for itself,
+                                 -- or raw = true: a file without a PNG header
+    turn = 0,                    -- the account's turn (else 90); 0: the server draws it as it shows
   },
   connect = { setup = , picture = }, -- it isn't set up yet, but this server answers "Connect"
   upright = true,                -- the Kindle stands upright; D.upright turns it while it runs
@@ -36,7 +39,9 @@ Sim.run{
 }
 returns D: frames { t, view, mode, inverted }, flashes, wakes, errors, warnings,
 active, ctl, store, put(text) (write the plan file), online = { { t, what, key } }
-(downloads; key = the one sent, path = where it went), kills (the files of killed downloads), when(f) (f on the pretend clock), account (what the account file holds), message, confirm, dialog and
+(downloads; key = the one sent, path = where it went, have = what have(name) said for the
+last picture's name; a picture file holds a PNG header of its
+shape, then "|" and the key), kills (the files of killed downloads), when(f) (f on the pretend clock), account (what the account file holds), message, confirm, dialog and
 boxes (what was shown last, and is open now), pictures and covers (held in memory now), covers_loaded (for the
 clock on which side), slept_busy (deep sleep with a download running), switched
 (the clock turned a Wi-Fi switch, which it must not), asks (when the
@@ -47,6 +52,12 @@ local real_time = os.time
 local dirs = {}
 
 -- Remove the plan folders of every run.
+-- A PNG's first 24 bytes, for a picture of w x h.
+function Sim.png(w, h)
+    local function u32(n) return string.char(math.floor(n / 16777216) % 256, math.floor(n / 65536) % 256, math.floor(n / 256) % 256, n % 256) end
+    return "\137PNG\r\n\26\n\0\0\0\13IHDR" .. u32(w) .. u32(h)
+end
+
 function Sim.clean() for _, d in ipairs(dirs) do os.execute("rm -rf '" .. d .. "'") end end
 
 function Sim.run(o)
@@ -200,19 +211,19 @@ function Sim.run(o)
     -- the internet
     D.wifi, D.online, D.pictures = o.wifi or 1, {}, 0
     if o.net then D.account = { server = "http://old.example", key = "OLD", plan = not o.net.no_plan and "http://old.example/plan" or nil, log = o.net.log, id = o.net.id, paired = o.net.paired,
-        upright_key = o.net.upright_key, upright_id = o.net.upright_id } end
+        upright_key = o.net.upright_key, upright_id = o.net.upright_id, turn = o.net.turn } end
     if o.files and o.files.account then D.account = o.files.account end
     package.loaded.deskclock_net = setmetatable({
         account = function()
             local a = D.account
-            return a and { server = a.server, key = a.key, plan = a.plan, id = a.id, paired = a.paired, turn = 90, log = a.log, upright_key = a.upright_key, upright_id = a.upright_id } or nil, "not set up", D.unreadable
+            return a and { server = a.server, key = a.key, plan = a.plan, id = a.id, paired = a.paired, turn = a.turn or 90, log = a.log, upright_key = a.upright_key, upright_id = a.upright_id } or nil, "not set up", D.unreadable
         end,
         change_account = function(path, _, change)
             assert(path:find("/deskclock%-account%.json$"))
             if o.cant_save then return nil, "the account file can't be saved" end
             local t = {}; for k, v in pairs(D.account or {}) do t[k] = v end
             if change(t) == false then return true end
-            if not t.server then t.log, t.paired, t.upright_key, t.upright_id = nil, nil, nil, nil end
+            if not t.server then t.log, t.paired, t.upright_key, t.upright_id = nil, nil, nil, nil; if t.turn == 0 then t.turn = nil end end
             D.account, D.writes = (t.plan or t.server) and t or nil, (D.writes or 0) + 1; D.files.account = D.account
             return true
         end,
@@ -226,13 +237,23 @@ function Sim.run(o)
                 now = function() return D.mono end,
                 ask = package.loaded.deskclock_wifi.ask, scan = package.loaded.deskclock_wifi.scan,
                 connected = function() if o.gives_up then return package.loaded.deskclock_wifi.connected() end if net.connect then began = began or D.mono end; return D.wifi == 1 and D.mono - (net.connect and began or 0) >= (net.connect or 10) end,
-                spawn = function(what, result) began = nil; D.online[#D.online + 1] = { t = math.floor(D.wall), what = what, on_disk = D.on_disk, key = account.key, id = account.id, server = account.server, path = opts.picture_path, have = opts.have and opts.have(), result = result, unsent = opts.unsent and opts.unsent() }; D.twice = D.twice or D.child ~= nil; D.child = what; return { what = what, at = D.mono + 4, path = opts.picture_path } end,
+                spawn = function(what, result) began = nil; D.online[#D.online + 1] = { t = math.floor(D.wall), what = what, on_disk = D.on_disk, key = account.key, id = account.id, server = account.server, path = opts.picture_path, have = opts.have and opts.have(D.last_name), result = result, unsent = opts.unsent and opts.unsent() }; D.twice = D.twice or D.child ~= nil; D.child = what; return { what = what, at = D.mono + 4, path = opts.picture_path } end,
                 poll = function(c)
                     if D.mono < c.at then return false end
                     D.child = nil
                     local body, why = (net[c.what] or function() return nil, "no answer" end)(D)
                     local a = type(body) == "table" and body or { ok = body ~= nil, body = body, why = why }
-                    if c.what == "picture" and a.ok and not a.same then local f = assert(io.open(opts.picture_path, "wb")); f:write(tostring(account.key)); f:close() end
+                    if c.what == "picture" and a.ok then
+                        D.last_name = a.body   -- the name the next check is asked about, as the server's reply would say
+                        -- As the real child: "the same" only if have(name) knows that picture; else it is downloaded.
+                        local h = a.same and opts.have and opts.have(a.body)
+                        if a.same and not (h and h.name == a.body) then a.same = nil end
+                    end
+                    if c.what == "picture" and a.ok and not a.same then
+                        local shape = a.shape or net.wide and "wide" or "tall"
+                        local w, h = shape == "tall" and 1236 or 1648, shape == "wide" and 1236 or 1648
+                        local f = assert(io.open(opts.picture_path, "wb")); f:write((a.raw and "" or Sim.png(w, h)) .. tostring(account.key)); f:close()
+                    end
                     return true, a
                 end,
                 kill = function(c)
@@ -250,16 +271,18 @@ function Sim.run(o)
             if not net then return nil, "no picture" end
             if net.damaged then return nil, "the picture is damaged" end
             assert(W == 1648 and H == 1236 or W == 1236 and H == 1648 or o.square and W == 1236 and H == 1236, "the screen, either way")
-            if W > H then assert(turn == 90) end
+            if W > H then assert(turn == 90 or turn == 0, "turned as the account says") end
             -- As on LaraPaper both directions come as tall pictures, and one made for a
             -- Kindle on its side has a box that passes upright, too: only whose it is tells.
             local f = io.open(path, "rb"); local whose = f and f:read("*a"); if f then f:close() end   -- whose picture it is
             if not whose then return nil, "no picture" end
-            if net.wide and W < H and not turn then return nil, "the picture has the wrong size", "size" end
+            local w, h = package.loaded.deskclock_net.picture_size(path)
+            if w then whose = whose:sub(25) elseif net.wide then w, h = 1648, 1236 else w, h = 1236, 1648 end   -- a file written by a test itself
+            if w ~= h and (w > h) ~= (W > H) and turn ~= 90 and turn ~= 270 then return nil, "the picture has the wrong size", "size" end
             if net.no_box then return nil, "no box", true end
             D.shown_of = whose
             D.pictures = D.pictures + 1
-            return { bb = {}, whose = whose, box = W > H and { x = 12, y = 12, w = 806, h = 1212 } or { x = 12, y = 12, w = 1212, h = 806 } }
+            return { bb = {}, whose = whose, shape = w > h and "wide" or w < h and "tall" or "square", box = W > H and { x = 12, y = 12, w = 806, h = 1212 } or { x = 12, y = 12, w = 1212, h = 806 } }
         end,
         free = function(p) assert(p.bb, "freed twice"); p.bb = nil; D.pictures = D.pictures - 1 end,
     }
@@ -322,7 +345,7 @@ function Sim.run(o)
         assert(ok, res)
         return res
     end
-    for _, path in ipairs({ "/tmp/deskclock-picture.png", "/tmp/deskclock-picture-upright.png" }) do
+    for _, path in ipairs({ "/tmp/deskclock-picture.png", "/tmp/deskclock-picture-upright.png", "/tmp/deskclock-picture-new.png" }) do
         local f = io.open(path, "rb"); if f then D.files.pictures[path] = f:read("*a"); f:close() end
         os.remove(path)
     end
