@@ -54,7 +54,11 @@ for _, k in ipairs({ "key", "id" }) do
 end
 refused("server alone", "{ plan = " .. URL .. ', server = "https://plans.example" }', "key")
 refused("key alone", "{ plan = " .. URL .. ', key = "SECRET" }', "server")
-for _, v in ipairs({ "0", "180", '"90"', "true" }) do refused("turn " .. v, "{ plan = " .. URL .. ", turn = " .. v .. " }", "turn") end
+for _, v in ipairs({ "180", "-90", '"0"', '"90"', "true" }) do refused("turn " .. v, "{ plan = " .. URL .. ", turn = " .. v .. " }", "turn") end
+-- turn 0: the server draws each picture the way it shows (one entry, either way up)
+a, why = account("{ plan = " .. URL .. ', server = "https://plans.example", key = "k", turn = 0 }'); eq(a and a.turn, 0, "turn 0: kept as 0, not the default: " .. tostring(why))
+eq(Net.as_drawn(a), true, "turn 0: as drawn"); eq(Net.as_drawn(account("{ plan = " .. URL .. " }")), false, "no turn: turned as before"); eq(Net.as_drawn({ turn = 270 }), false, "270: turned")
+eq(Net.upright(account("{ plan = " .. URL .. ', server = "https://plans.example", key = "k", turn = 0, upright_key = "u" }')).turn, 0, "turn 0 with a second entry: the upright entry never turns either")
 a = account("{ plan = " .. URL .. ', server = "https://plans.example", key = "k", log = true }'); eq(a and a.log, true, "log on")
 a = account("{ plan = " .. URL .. ', server = "https://plans.example", key = "k" }'); eq(a and a.log, false, "log off unless asked for: TRMNL's own plugin sends none")
 for _, v in ipairs({ "1", '"true"', "{}" }) do refused("log " .. v, "{ plan = " .. URL .. ', server = "https://plans.example", key = "k", log = ' .. v .. " }", "log") end
@@ -147,6 +151,20 @@ eq((change(HAND, function(t) t.key = "SECRET\nEvil: 1" end)), nil, "what Net.acc
 local ok; ok, why = change(HAND, function(t) t.plan = "https://plans.example/SECRET" .. ("x"):rep(9000) end); eq(ok, nil, "too big"); eq(why:find("SECRET"), nil, "gives nothing away"); eq(raw(), before, "too big: the old file stays")
 change(HAND, function(t) t.plan = "https://plans.example/\"q\\" end); eq(Net.account(PATH, json).plan, "https://plans.example/\"q\\", "escaped")
 eq(Net.change_account(dir .. "/none/a.json", json, pair_up), nil, "can't be saved")
+-- turn 0 is about one server: Disconnect clears it, other turns stay
+eq(change('{"plan": "https://plans.example/p", "server": "http://10.0.0.9:4567", "key": "old", "turn": 0}', leave), true, "disconnect with turn 0"); a = Net.account(PATH, json); eq(a and a.plan, "https://plans.example/p", "disconnect, turn 0: the plan stays"); eq(a and a.turn, 90, "disconnect: turn 0 goes")
+eq(change(HAND, leave), true, "disconnect with turn 270"); eq(Net.account(PATH, json).turn, 270, "disconnect: turn 270 stays")
+-- turn 0 stays when Connect writes the file
+eq(change('{"server": "http://10.0.0.9:4567", "key": "old", "turn": 0}', pair_up), true, "connect with turn 0"); a = Net.account(PATH, json); eq(a and a.turn, 0, "connect keeps turn 0"); eq(raw():find('"turn": 0', 1, true) ~= nil, true, "turn 0 written")
+-- the size of a PNG, from its header
+local function png(w, h) local function u32(n) return string.char(math.floor(n / 16777216) % 256, math.floor(n / 65536) % 256, math.floor(n / 256) % 256, n % 256) end
+    return "\137PNG\r\n\26\n\0\0\0\13IHDR" .. u32(w) .. u32(h) .. "rest" end
+local SZ = dir .. "/size.png"
+local function size_of(s) local f = assert(io.open(SZ, "wb")); f:write(s); f:close(); return Net.picture_size(SZ) end
+local w, h = size_of(png(1648, 1236)); eq(w, 1648, "size: wide"); eq(h, 1236, "size: high")
+w, h = size_of(png(1236, 70000)); eq(w, 1236, "size: tall, w"); eq(h, 70000, "size: tall, h")
+eq(size_of("GIF89a" .. ("x"):rep(40)), nil, "size: not a PNG"); eq(size_of(png(10, 10):sub(1, 20)), nil, "size: cut short"); eq(size_of(png(0, 10)), nil, "size: none wide")
+os.remove(SZ); eq(Net.picture_size(SZ), nil, "size: no file")
 -- the upright entry: kept when Connect writes the file, gone with Disconnect
 local UP = '{"server": "http://10.0.0.9:4567", "key": "old", "upright_key": "up-1", "upright_id": "AA:BB:CC:00:11:23"}'
 eq(change(UP, pair_up), true, "connect with an upright entry"); a = Net.account(PATH, json); eq(a and a.upright_key, "up-1", "connect keeps the upright key"); eq(a and a.upright_id, "AA:BB:CC:00:11:23", "and its id"); eq(a and a.key, "NEWkey-2", "the main key is new")
@@ -245,6 +263,12 @@ do
     again("another name: downloaded", { name = "p-0.png", bytes = #PNG }); again("none before: downloaded", nil)
     local f = io.open(PIC, "wb"); f:write(PNG:sub(1, 20)); f:close(); again("the file is cut short: downloaded", have); f = io.open(PIC, "wb"); f:write(("y"):rep(#PNG)); f:close(); again("it isn't a picture: downloaded", have); os.remove(PIC); again("it's gone: downloaded", have)
     again("damaged memory: downloaded", { name = {}, bytes = "x" })
+    -- one entry either way: the one we have may be in another file; have() is asked by name
+    local OTHER = dir .. "/other.png"; f = io.open(OTHER, "wb"); f:write(PNG); f:close(); os.remove(PIC)
+    local named
+    x, seen = go({ ["/api/display"] = SHOW, ["/p.png"] = PNG }, nil, { have = function(name) named = name; return { name = "p-1.png", bytes = #PNG, path = OTHER } end })
+    eq(named, "p-1.png", "have: asked with the name"); eq(x.ok and x.same, true, "in another file: the same"); eq(seen, "/api/display OLD", "in another file: not downloaded again")
+    os.remove(OTHER); again("in another file, gone: downloaded", { name = "p-1.png", bytes = #PNG, path = OTHER })
     x = go({ ["/api/display"] = '{ status = 0, image_url = "/p.png" }', ["/p.png"] = PNG }, nil, { have = function() return { name = "", bytes = #PNG } end }); eq(x.ok and not x.same, true, "no name: downloaded each time")
     x = go{ ["/api/display"] = '{ status = 0, image_url = "/setup.bmp" }', ["/setup.bmp"] = "BM" .. ("x"):rep(40) }; eq(x.ok, false, "the server's setup picture (BMP): no picture"); eq(x.no_screen, true, "BMP: no screen yet, through the pipe too"); eq(x.accepted, true, "BMP: the key is good")
     x = go{ ["/api/display"] = '{ status = 0, image_url = "/p.gif" }', ["/p.gif"] = "GIF89a" .. ("x"):rep(40) }; eq(x.why, "the picture is not a PNG", "another format: its own reason"); eq(x.no_screen, nil, "another format: not that")
@@ -272,6 +296,10 @@ do
     end
     x, seen = go{ file = UPFILE, ["/api/display"] = forgot("NEW"), ["/api/setup"] = NEW, ["/p.png"] = PNG }; eq(seen, "/api/display OLD, /api/setup, /api/display NEW, /p.png", "sideways with an upright entry: renewed as before")
     eq(saved(), "NEW", "renewed: saved"); eq(Net.account(PATH, json).upright_key, "UPKEY", "renewal keeps the upright key"); eq(Net.account(PATH, json).upright_id, "AA:BB:CC:00:11:23", "and its id")
+    x, seen = go{ file = '{"server": "https://trmnl.example", "key": "OLD", "paired": true, "turn": 0}', ["/api/display"] = forgot("NEW"), ["/api/setup"] = NEW, ["/p.png"] = PNG }
+    eq(saved(), "NEW", "turn 0: renewed"); eq(Net.account(PATH, json).turn, 0, "renewal keeps turn 0")
+    eq(Net.upright(Net.account(PATH, json)), nil, "turn 0: no upright entry made up")
+    put('{"server": "https://trmnl.example", "key": "OLD", "paired": true, "id": "AA:BB:CC:00:11:24", "upright_key": "UPKEY", "upright_id": "AA:BB:CC:00:11:23"}')
     eq(Net.upright(Net.account(PATH, json)).plan, nil, "upright: pictures only"); eq(Net.upright(Net.account(PATH, json)).log, nil, "upright: no log")
     -- someone changed the file meanwhile
     answers = {}; x = go({ ["/api/display"] = function(h) put('{"server": "https://other.example", "key": "THEIRS", "sever": 1}'); return forgot("NEW")(h) end, ["/api/setup"] = NEW, ["/p.png"] = PNG }); eq(raw(), '{"server": "https://other.example", "key": "THEIRS", "sever": 1}', "a file changed by hand meanwhile isn't touched")

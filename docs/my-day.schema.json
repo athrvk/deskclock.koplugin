@@ -530,7 +530,7 @@
     "grid": {
       "type": "array",
       "maxItems": 10,
-      "description": "When a TRMNL picture shows, with the clock in its box. Upright, only with an upright_key.",
+      "description": "When a TRMNL picture shows, with the clock in its box. Upright, only with an upright_key or turn 0 in the account file.",
       "items": {
         "type": "object",
         "required": [

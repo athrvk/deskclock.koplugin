@@ -48,7 +48,8 @@ local NOTICE_SECS = 10 * 60   -- My day: how long "New list has a mistake" shows
 local TIMER_FLASHES = 3
 local FLASH_EVERY = 6 * 3600 - 60   -- a real full refresh at least this often; a soft clean each hour
 local PICTURE = "/tmp/deskclock-picture.png"
-local PICTURE_UP = "/tmp/deskclock-picture-upright.png"   -- with the server's upright entry
+local PICTURE_UP = "/tmp/deskclock-picture-upright.png"   -- with the server's upright entry, or one entry drawn either way
+local PICTURE_NEW = "/tmp/deskclock-picture-new.png"       -- one entry drawn either way: until its shape is known
 local LOW_BATTERY = 15        -- %: below it only one online check a day
 local BLINK_US = 400 * 1000   -- half a front light blink without a flash
 local LOG_EVERY = 10 * 60
@@ -203,16 +204,68 @@ local function picture_is(s, slot)
     return type(p) == "table" and type(p.name) == "string" and type(p.bytes) == "number" and p or nil
 end
 
+-- One entry that the server draws either way (turn 0): only the picture's shape says
+-- which way up it is for. It comes into a file of its own first, so today's picture
+-- of the other way isn't lost, then goes where its shape says: wider than high is
+-- for the Kindle on its side, higher than wide upright, square the way it stands now.
+-- A picture we have already, in either place, isn't downloaded again.
+local function one_entry_env(account, o, up)
+    local function order() local u = up() == true; return { SLOTS[u], SLOTS[not u] } end
+    local function stored(name, bytes)
+        for _, slot in ipairs(order()) do
+            local p = picture_is(o.settings(), slot)
+            if p and p.name == name and (bytes == nil or p.bytes == bytes) then return p, slot end
+        end
+    end
+    local e = Net.env(account, { picture_path = PICTURE_NEW, account_path = account_path(),
+        have = function(name)
+            local p, slot = stored(name)
+            return p and { name = p.name, bytes = p.bytes, path = slot.path }
+        end,
+        schedule = o.schedule, unschedule = o.unschedule, unsent = o.unsent })
+    local function fail(a, why) a.ok, a.why, a.same, a.body, a.bytes = false, why, nil, nil, nil; return a end
+    -- Put the picture in its place; never a day or a name for a place it isn't in.
+    local function place(a)
+        if a.same then
+            local _, slot = stored(a.body, a.bytes)
+            if not slot then return fail(a, "the picture can't be found") end
+            a.upright = slot == SLOTS[true] or nil
+            return a
+        end
+        local w, h = Net.picture_size(PICTURE_NEW)
+        local u = w and (h > w or w == h and up() == true) or false
+        if w and os.rename(PICTURE_NEW, SLOTS[u].path) then a.upright = u or nil; return a end
+        os.remove(PICTURE_NEW)
+        return fail(a, w and "the picture can't be saved" or "the picture is not a PNG")
+    end
+    return setmetatable({
+        spawn = function(what, result)
+            local child, why = e.spawn(what, result)
+            return child and { what = what, child = child }, why
+        end,
+        poll = function(c)
+            local done, a = e.poll(c.child)
+            if done and c.what == "picture" and type(a) == "table" and a.ok then a = place(a) end
+            return done, a
+        end,
+        -- A picture saved aside but not yet put in its place goes, too.
+        kill = function(c) e.kill(c.child); os.remove(PICTURE_NEW) end,
+    }, { __index = e })
+end
+
 -- The downloads for `account`, as Net.env. With the server's upright entry, a picture
 -- asked for while up() comes with that key, into its own file, and its answer says
--- upright = true. o: settings() and Net.env's schedule, unschedule, unsent.
+-- upright = true. With one entry drawn either way, see one_entry_env.
+-- o: settings() and Net.env's schedule, unschedule, unsent.
 local function net_env(account, o, up)
     local function env(acc, slot)
         return Net.env(acc, { picture_path = slot.path, account_path = account_path(),
             have = function() return picture_is(o.settings(), slot) end,
             schedule = o.schedule, unschedule = o.unschedule, unsent = o.unsent })
     end
-    local side, tall = env(account, SLOTS[false]), Net.upright(account)
+    local tall = Net.upright(account)
+    if not tall and Net.as_drawn(account) then return one_entry_env(account, o, up) end
+    local side = env(account, SLOTS[false])
     if not tall then return side end
     tall = env(tall, SLOTS[true])
     return setmetatable({
@@ -260,19 +313,23 @@ local function with_screen(plan, s)
 end
 
 -- Does the picture at `path` have a place for the clock? Looked for as the clock
--- shows it, on its side, so a Kindle that stands upright finds it, too.
-local function has_box(path, turn)
+-- shows it, on its side (or upright, if `up`: never turned), whichever way the
+-- Kindle stands now.
+local function has_box(path, turn, up)
     local w, h = Device.screen:getWidth(), Device.screen:getHeight()
-    local pic = Picture.load(path, math.max(w, h), math.min(w, h), turn)
+    local pic
+    if up then pic = Picture.load(path, math.min(w, h), math.max(w, h))
+    else pic = Picture.load(path, math.max(w, h), math.min(w, h), turn) end
     local box = pic and pic.box ~= nil or false
     Picture.free(pic)
     return box
 end
 
 -- A screen is made for a Kindle on its side, so upright it doesn't show, unless the
--- server has an entry for upright, too.
+-- server has an entry for upright, too, or draws its one entry either way.
 local function upright() return Device.screen:getWidth() < Device.screen:getHeight() end
-local function no_pictures(account) return upright() and not (account and account.upright_key) end
+local function both_ways(account) return account ~= nil and (account.upright_key ~= nil or Net.as_drawn(account)) end
+local function no_pictures(account) return upright() and not both_ways(account) end
 
 local with_wifi   -- see "Sync with TRMNL"
 
@@ -280,7 +337,7 @@ local with_wifi   -- see "Sync with TRMNL"
 -- when it starts.
 local connect = Connect.new{
     settings = settings, save = function(s) save_settings(s); pcall(function() G_reader_settings:flush() end) end,
-    account = read_account, account_path = account_path, decode = decode_json, picture = PICTURE, upright_picture = PICTURE_UP, before = drop_check,
+    account = read_account, account_path = account_path, decode = decode_json, picture = PICTURE, upright_picture = PICTURE_UP, new_picture = PICTURE_NEW, before = drop_check,
     with_wifi = function(go) drop_check(); with_wifi(go) end,
     plan = function() local ok, pf = pcall(read_plan); return ok and pf.plan or nil end,
     has_box = has_box,
@@ -448,8 +505,9 @@ end
 
 -- The TRMNL picture to show now and the clock's box in it: { bb, box }, or nil.
 -- Only today's, and only with a box, so the clock is never hidden. Upright only
--- the one fetched upright, with the server's upright entry: never turned. It stays
--- in memory until its window ends.
+-- the one fetched upright (the server's upright entry), or drawn upright (one entry
+-- drawn either way): never turned. With turn 0 none is ever turned. It stays in
+-- memory until its window ends.
 function Ctl:picture(now)
     if not self:gridOn() then return nil end
     local ok, res = pcall(function()
@@ -458,7 +516,7 @@ function Ctl:picture(now)
         local slot = SLOTS[up]
         local kind = self.s[slot.day] == Plan.day_of(now) and Plan.grid_at(self.grid_plan, now) or nil
         -- One made sideways has a box that may pass upright, too: never that one.
-        if up and not (self.account and self.account.upright_key) then kind = nil end
+        if up and not both_ways(self.account) then kind = nil end
         if kind == "plan" and W == H then kind = nil end   -- a square screen: as before
         local pic_for = kind and kind .. W   -- the screen may have been turned
         if pic_for ~= self.pic_for then self:dropPicture(); self.pic_for = pic_for end
@@ -732,10 +790,13 @@ function Ctl:onlineDone(r)
             local slot = SLOTS[r.got.upright == true]   -- the way it was fetched for, not how it stands now
             self.s[slot.day] = Plan.day_of(now)
             if not r.got.same then   -- otherwise it stays on the screen, without a flash
-                self:dropPicture()
                 self.s[slot.is] = { name = r.got.name, bytes = r.got.bytes }
-                -- A full refresh for it, but only if it's one that shows.
-                if self.grid_plan and Plan.grid_on(self.grid_plan, now) and self:picture(now) then self.last_draw = nil end
+                -- One for the other way (one entry drawn either way) waits for the turn: the
+                -- one that shows stays, without a flash. Else a full refresh, if it shows.
+                if slot == SLOTS[upright()] then
+                    self:dropPicture()
+                    if self.grid_plan and Plan.grid_on(self.grid_plan, now) and self:picture(now) then self.last_draw = nil end
+                end
             end
         end
         save_settings(self.s)
@@ -1691,8 +1752,8 @@ end
 local function check_online(account, touchmenu_instance)
     local wait = require("ui/widget/infomessage"):new{ text = _("Syncing…") }
     UIManager:show(wait)
-    local up = upright() and account.upright_key ~= nil   -- the picture for the way it stands now
-    local slot = SLOTS[up]
+    local up = upright() and both_ways(account)   -- the picture for the way it stands now
+    local one = not Net.upright(account) and Net.as_drawn(account)   -- then its shape says which way
     local c = { wait = wait, env = net_env(account, { settings = settings }, function() return up end) }
     checking = c
     local worked, problems, refused, note = {}, {}, false, nil
@@ -1716,9 +1777,11 @@ local function check_online(account, touchmenu_instance)
         local s, pic, why, no_box = settings(), nil, nil, nil
         local on, plan = s.trmnl_on == true, read_plan().plan
         local grid = plan and Plan.sets_grid(plan, os.time())
+        local for_up = answer.upright == true   -- the way it was fetched for (or drawn for)
+        local slot = SLOTS[for_up]
         if answer.ok then
             local w, h = Device.screen:getWidth(), Device.screen:getHeight()
-            if up then pic, why, no_box = Picture.load(slot.path, math.min(w, h), math.max(w, h))   -- upright even if turned meanwhile; never turned itself
+            if for_up then pic, why, no_box = Picture.load(slot.path, math.min(w, h), math.max(w, h))   -- upright even if turned meanwhile; never turned itself
             else pic, why, no_box = Picture.load(slot.path, math.max(w, h), math.min(w, h), account.turn) end
             local fine = pic ~= nil or no_box ~= nil   -- the download itself worked
             s[slot.is] = fine and { name = answer.body, bytes = answer.bytes } or nil
@@ -1731,7 +1794,8 @@ local function check_online(account, touchmenu_instance)
         if pic then
             worked.screen = true
             if not grid and not on then note = _("To see your TRMNL screen, tap Show TRMNL screen.")
-            elseif no_pictures(account) then note = _("Turn the Kindle on its side to see your TRMNL screen.") end
+            elseif no_pictures(account) or one and not for_up and upright() then note = _("Turn the Kindle on its side to see your TRMNL screen.")
+            elseif one and for_up and not upright() then note = _("Stand the Kindle upright to see your TRMNL screen.") end
         elseif no_box == true then
             note = _("Your TRMNL screen has no space for the clock, so it isn't shown. The README shows how to add it.")
         elseif not answer.ok and answer.no_screen then

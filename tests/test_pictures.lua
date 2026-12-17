@@ -104,6 +104,67 @@ D = clock("upright, a plan's grid, own entry", { upright = true, plan = GRID(), 
 eq(asked(D, "picture"), "08:50", "a plan's grid, own entry: fetched at the plan's time"); eq(whose(D, at("08:51")), "UP", "a plan's grid, own entry: shown")
 for _, x in ipairs(D.online) do eq(x.key, x.what == "picture" and "UP" or "OLD", "a plan's grid, own entry: only pictures with the upright key (" .. x.what .. ")") end
 
+-- one entry, either way up (turn 0): the server draws each picture as it shows, so its shape says which way it is for
+local NEWPATH, SIDEPATH = "/tmp/deskclock-picture-new.png", "/tmp/deskclock-picture.png"
+local function shaped(shape, name) return function() return { ok = true, bytes = 9, body = name or "p-1.png", shape = shape } end end
+local function shape(D, t) local v = frame(D, t).view; return v and v.picture and v.picture.shape or "-" end
+local function pics(D) local t = {}; for _, x in ipairs(D.online) do if x.what == "picture" then t[#t + 1] = hm(x.t) end end return table.concat(t, " ") end
+-- without the opt-in nothing changes
+D = clock("no opt-in, tall, sideways", { start = at("07:30"), hours = 1, net = { picture = shaped("tall") } }); eq(shape(D, at("08:10")), "tall", "no opt-in: a tall picture is turned for sideways, as before")
+D = clock("no opt-in, upright", { upright = true, start = at("07:30"), hours = 2, net = { picture = shaped("tall") } }); eq(pics(D), "", "no opt-in: upright fetches nothing, as before"); eq(shape(D, at("08:10")), "-", "no opt-in: upright shows none")
+-- a tall picture fetched upright shows
+D = clock("one entry, upright, tall", { upright = true, start = at("07:30"), hours = 2, net = { picture = shaped("tall"), turn = 0 } })
+eq(keys(D), "08:00 OLD, 08:30 OLD", "one entry, upright: the one key is asked"); eq(D.online[1] and D.online[1].path, NEWPATH, "one entry: downloaded aside first")
+eq(shape(D, at("08:10")), "tall", "one entry, upright: the tall picture shows"); eq(whose(D, at("08:10")), "OLD", "one entry, upright: the one fetched")
+eq(D.store.deskclock.myday_upright_picture, MON, "one entry, tall: stamped upright"); eq(D.store.deskclock.myday_picture, nil, "one entry, tall: the sideways day untouched"); eq(D.store.deskclock.myday_picture_is, nil, "one entry, tall: nor its record"); eq(D.pictures, 0, "one entry: given back")
+-- a wide picture fetched upright is kept for sideways, and shows after turning back the same day
+D = clock("one entry, upright, wide", { upright = true, start = at("07:30"), hours = 1.2, net = { picture = shaped("wide"), turn = 0 }, at = { { at("08:40"), turn(false) } } })
+eq(shape(D, at("08:10")), "-", "upright, wide: not shown upright"); eq(D.store.deskclock.myday_picture, MON, "upright, wide: kept for sideways"); eq(D.store.deskclock.myday_upright_picture, nil, "upright, wide: not stamped upright")
+eq((D.store.deskclock.myday_checks or {}).fails, 0, "upright, wide: not a failure"); eq(shape(D, at("08:41")), "wide", "turned back the same day: it shows"); eq(pics(D), "08:00 08:30", "turned back: no download for it")
+-- a tall one never shows sideways
+D = clock("one entry, sideways, tall", { start = at("07:30"), hours = 1, net = { picture = shaped("tall"), turn = 0 } })
+eq(shape(D, at("08:10")), "-", "sideways, tall: never shown, never turned"); eq(D.store.deskclock.myday_picture, nil, "sideways, tall: not stamped sideways"); eq(D.store.deskclock.myday_upright_picture, MON, "sideways, tall: kept for upright")
+D = clock("one entry, sideways, wide", { start = at("07:30"), hours = 1, net = { picture = shaped("wide"), turn = 0 } }); eq(shape(D, at("08:10")), "wide", "sideways, wide: shows"); eq(D.store.deskclock.myday_upright_picture, nil, "sideways, wide: the upright day untouched")
+-- each slot keeps today's picture across turns
+local n = 0
+local function as_stands(x) n = n + 1; return { ok = true, bytes = 9, body = "p-" .. n .. ".png", shape = x.upright and "tall" or "wide" } end
+D = clock("one entry, turned", { start = at("07:30"), hours = 2, net = { picture = as_stands, turn = 0 }, at = { { at("08:10"), turn(true) }, { at("08:40"), turn(false) }, { at("08:50"), turn(true) } } })
+eq(shape(D, at("08:05")), "wide", "turned: sideways first"); eq(shape(D, at("08:11")), "-", "turned: upright has none yet"); eq(shape(D, at("08:31")), "tall", "turned: upright's own after its check")
+eq(shape(D, at("08:41")), "wide", "turned back: the sideways one is still there"); eq(shape(D, at("08:51")), "tall", "and up again: the upright one too"); eq(pics(D), "08:00 08:30", "turned: no download on turning")
+eq((D.store.deskclock.myday_picture_is or {}).name, "p-1.png", "turned: the sideways record"); eq((D.store.deskclock.myday_upright_picture_is or {}).name, "p-2.png", "turned: the upright record"); eq(D.pictures, 0, "turned: given back")
+-- a day-old or missing picture in the other slot is never today's
+local function side_file() local f = assert(io.open(SIDEPATH, "wb")); f:write(Sim.png(1648, 1236) .. "OLD"); f:close() end
+D = clock("one entry, yesterday's sideways", { upright = true, settings = hours(8, 9, { myday_picture = "2026-12-13", myday_picture_is = { name = "p-0.png", bytes = 27 } }), start = at("07:30"), hours = 1.2, before = side_file, net = { picture = shaped("tall"), turn = 0 }, at = { { at("08:40"), turn(false) } } })
+eq(shape(D, at("08:10")), "tall", "yesterday's: today's upright one shows"); eq(shape(D, at("08:41")), "-", "yesterday's: turned, the old sideways one never shows"); eq(D.store.deskclock.myday_picture, "2026-12-13", "yesterday's: not stamped as today's")
+D = clock("one entry, sideways missing", { upright = true, settings = hours(8, 9, { myday_picture = MON, myday_picture_is = { name = "p-0.png", bytes = 27 } }), start = at("07:30"), hours = 1.2, net = { picture = shaped("tall"), turn = 0 }, at = { { at("08:40"), turn(false) } } })
+eq(shape(D, at("08:41")), "-", "missing: none shows"); eq(D.active, true, "missing: goes on")
+-- the same picture: known in its own slot, and that slot's day only
+local function same_any(x) local h = x.online[#x.online].have; if h and h.name == "p-1.png" then return { ok = true, same = true, bytes = h.bytes, body = h.name } end return shaped("tall")() end
+D = clock("one entry, the same", { upright = true, start = at("07:30"), hours = 26, net = { picture = same_any, turn = 0 } })
+eq(D.online[2] and D.online[2].have and D.online[2].have.name, "p-1.png", "the same: known by name"); eq(shape(D, at("08:10", TUE)), "tall", "the same: today's the day after"); eq(D.store.deskclock.myday_picture, nil, "the same: the sideways day untouched")
+D = clock("one entry, the same, sideways", { start = at("07:30"), hours = 26, net = { picture = same_any, turn = 0 } })
+eq(D.store.deskclock.myday_upright_picture, TUE, "the same, sideways: its own slot's day, the upright one"); eq(D.store.deskclock.myday_picture, nil, "the same, sideways: never the sideways day"); eq(shape(D, at("08:10", TUE)), "-", "the same, sideways: still never shown sideways")
+-- a square picture is for the way it stands; one whose size can't be read is a failure
+D = clock("one entry, square", { upright = true, start = at("07:30"), hours = 1, net = { picture = shaped("square"), turn = 0 } }); eq(D.store.deskclock.myday_upright_picture, MON, "square, upright: for upright"); eq(D.store.deskclock.myday_picture, nil, "square: not sideways")
+D = clock("one entry, unreadable", { upright = true, start = at("07:30"), hours = 1, net = { picture = function() return { ok = true, bytes = 9, body = "p-1.png", raw = true } end, turn = 0 } })
+eq(D.store.deskclock.myday_upright_picture, nil, "unreadable: no upright day"); eq(D.store.deskclock.myday_picture, nil, "unreadable: no sideways day"); eq(((D.store.deskclock.myday_checks or {}).fails or 0) > 0, true, "unreadable: a failure")
+-- the plan's own grid upright, and the strip's Sync, are no longer blocked
+D = clock("one entry, upright, a plan's grid", { upright = true, plan = GRID(), start = at("07:30"), hours = 2, net = { no_plan = false, plan = function() return GRID() end, picture = shaped("tall"), turn = 0 } })
+eq(asked(D, "picture"), "08:50", "one entry, a plan's grid: fetched upright"); eq(shape(D, at("08:51")), "tall", "one entry, a plan's grid: shown")
+D = clock("one entry, closed in a download", { upright = true, start = at("07:30"), hours = 0.6, net = { picture = shaped("tall"), turn = 0 }, at = { { at("08:00:03"), function(x) x.ctl:stop() end } } })
+eq(D.kills, NEWPATH .. " ", "one entry, closed: that download is stopped"); eq(D.store.deskclock.myday_upright_picture, nil, "one entry, closed: nothing stamped")
+-- a new picture for the other way: kept, without a flash or reload of the one that shows
+local m = 0
+D = clock("one entry, the other way's picture", { start = at("07:30"), hours = 1.2, net = { picture = function() m = m + 1; return shaped(m == 1 and "wide" or "tall", "p-" .. m .. ".png")() end, turn = 0 } })
+eq(frame(D, at("08:30:50")).mode, "ui", "the other way's picture: no flash"); eq(shape(D, at("08:31")), "wide", "the other way's picture: the shown one stays"); eq(D.loads, 1, "the other way's picture: the shown one isn't read again"); eq(D.store.deskclock.myday_upright_picture, MON, "the other way's picture: kept for upright")
+-- a picture left aside is cleared when a download is stopped
+D = clock("one entry, left aside", { upright = true, start = at("07:30"), hours = 0.6, net = { picture = shaped("tall"), turn = 0 }, before = function() local f = assert(io.open(NEWPATH, "wb")); f:write("x"); f:close() end, at = { { at("08:00:03"), function(x) x.ctl:stop() end } } })
+eq(D.files.pictures[NEWPATH], nil, "left aside: removed when the download is stopped")
+-- two entries and turn 0: the keys pick the slot; only turning stops
+D = clock("two entries, turn 0, sideways tall", { start = at("07:30"), hours = 1.1, net = { picture = shaped("tall"), upright_key = "UP", turn = 0 } })
+eq(keys(D), "08:00 OLD, 08:30 OLD", "two entries, turn 0: the main key sideways"); eq(D.online[1] and D.online[1].path, SIDEPATH, "two entries, turn 0: straight into its file"); eq(shape(D, at("08:10")), "-", "two entries, turn 0: a tall picture isn't turned for sideways"); eq(D.store.deskclock.myday_picture, MON, "two entries, turn 0: the key's slot")
+D = clock("two entries, turn 0, upright", { upright = true, start = at("07:30"), hours = 1.1, net = { picture = shaped("tall"), upright_key = "UP", turn = 0 } }); eq(keys(D), "08:00 UP, 08:30 UP", "two entries, turn 0, upright: its key"); eq(whose(D, at("08:10")), "UP", "two entries, turn 0, upright: shown")
+
 -- quiet from midnight to 6 PM: the screen to midnight, over the end of the date
 D = clock("evening", { settings = hours(18, 0), start = at("17:30"), hours = 7.5, net = { picture = PICTURE } })
 eq(asked(D), "18:00 18:30 19:00 19:30 20:00 20:30 21:00 21:30 22:00 22:30 23:00 23:30", "evening: checks"); eq(shows(D, at("17:59:30")), "-", "evening: not before"); eq(shows(D, at("18:00:30")), "box", "evening: shown"); eq(shows(D, at("23:59:30")), "box", "evening: to midnight"); eq(shows(D, at("00:00:30", TUE)), "-", "evening: gone at midnight"); eq(D.pictures, 0, "evening: given back")

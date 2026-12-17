@@ -40,9 +40,20 @@ The full user guide is [trmnl.md](trmnl.md). The list format is in [whats-next.m
 | Kindle stands | Layouts that work | Box goes in |
 |---|---|---|
 | Sideways (the usual) | 1Lx1R, 1Lx2R, 2Lx1R, 2x2 | The left or right half, or any quarter of 2x2 |
-| Upright (only with `upright_key`) | 1Tx1B, 1Tx2B, 2Tx1B, 2x2 | The top or bottom half, or any quarter of 2x2 |
+| Upright (only with `upright_key` or `"turn": 0`) | 1Tx1B, 1Tx2B, 2Tx1B, 2x2 | The top or bottom half, or any quarter of 2x2 |
 
-Upright needs a second device entry that draws upright screens, and its key as `upright_key` in `deskclock-account.json` on the Kindle. Connect doesn't set that up: the user writes it, or asks the assistant to ([trmnl.md](trmnl.md#the-clock-in-the-picture)).
+Upright works in one of two ways. Connect sets up neither: the user writes the file, or asks the assistant to ([trmnl.md](trmnl.md#the-clock-in-the-picture)).
+
+- **Two device entries:** a second entry that draws upright screens, and its key as `upright_key` in `deskclock-account.json` on the Kindle. On trmnl.com that can cost a second licence.
+- **One entry, either way up:** `"turn": 0` in `deskclock-account.json`, and the entry set to draw with no rotation, at the size of the way the Kindle stands. The clock tells the way by the picture's shape (wider than high: sideways; higher than wide: upright) and keeps today's screen for each way. A server that turns its pictures sends the same shape both ways, so `"turn": 0` must not be used with one.
+
+To switch which way one entry draws, change its size and swap a half layout (1Lx1R and 1Tx1B); a 2x2 layout works both ways. Per server:
+
+| Server | How | Tried |
+|---|---|---|
+| trmnl.com | a `byod_custom` device model, with `custom_width` and `custom_height` (`PATCH /api/devices/{id}`) | No. Unknown: the size limits, whether it uses the size the Kindle sends (always the upright size) over its own, whether it takes 16 greys (it has 2 colours by default), and how a mashup looks at that size |
+| LaraPaper | a device model of its own with rotation 0 and the size; it ignores the size the Kindle sends | No, read in its code only |
+| Terminus | a model of its own with rotation 0 | On a test server: both ways, the picture follows the model and each redraw gets a new name. With a Kindle: not yet |
 
 The rule the clock checks: the box is at least **40 %** of the screen's width and 40 % of its height, and its long side is at most **2.3 times** its short side. So a half along the screen's long side (a top half sideways, a left half upright) is refused. Thirds are too small. There must be exactly one box. The picture is fitted to the screen first, so a quarter passes only if the server's picture has about the screen's shape. The picture must be a PNG of at most 2 MB.
 
@@ -85,13 +96,14 @@ The user taps **Desk clock › TRMNL › Sync with TRMNL** in the menu. (**Sync*
 | Your TRMNL screen has no space for the clock, so it isn't shown. | The picture has no box the clock accepts. Check the markup and the size rule in step 2. |
 | *(server)* has no screen for this Kindle yet. Add one to its playlist there. | The device's playlist is empty: step 3. |
 | To see your TRMNL screen, tap Show TRMNL screen. | The screen is fine but switched off, and no `grid` says when to show it. |
-| Turn the Kindle on its side to see your TRMNL screen. | It stands upright and has no `upright_key`. |
+| Turn the Kindle on its side to see your TRMNL screen. | It stands upright and has no `upright_key` or `"turn": 0`; or, with `"turn": 0`, the server drew a sideways screen. |
+| Stand the Kindle upright to see your TRMNL screen. | With `"turn": 0`: the server drew an upright screen, and the Kindle is on its side. |
 | Your new list has a mistake: … | The list was refused; the reason follows. The last good list stays in use. Validate against the schema. |
 | Couldn't get your list: … / Couldn't get your TRMNL screen: … | Network or server trouble, or a wrong plugin ID. The reason follows. |
 | Turn on Wi-Fi first. | The clock never switches Wi-Fi on itself. |
 | The clock won't check again today, to save battery. | The 24 checks are used up. |
 
-When Connect succeeds it says *Connected to (server).* and whether the screen has a place for the clock.
+When Connect succeeds it says *Connected to (server).* and whether the screen has a place for the clock, and, if the screen is for the other way up, *It shows with the Kindle on its side* (or *upright*).
 
 **Why a box can fail.** The clock looks for a black frame, a white ring and a black middle ([deskclock_box.lua](../deskclock_box.lua)), and refuses it with one of: no clock box in the picture, more than one clock box, the clock box is damaged (something drawn over it, such as a title bar or text), the clock box is too small, or the clock box is the wrong shape. These reasons go to KOReader's log only; on the screen the user sees the "no space" line above.
 

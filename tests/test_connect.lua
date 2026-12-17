@@ -174,6 +174,35 @@ D = menu("check now, turned before the answer", { upright = true, settings = { t
 eq(D.online[#D.online].key, "UP", "turned before the answer: asked upright"); eq(D.message, "Up to date.", "turned before the answer: still fine"); eq(D.store.deskclock.myday_upright_picture, MON, "turned before the answer: kept for upright")
 D = check("check now, upright, wide", { picture = PICTURE, upright_key = "UP", wide = true }, { upright = true, settings = { trmnl_on = true } }); eq(D.message, "Couldn't get your TRMNL screen: the picture has the wrong size.", "own entry, wide: refused upright"); eq(D.store.deskclock.myday_upright_picture_is ~= nil, true, "own entry, wide: kept, not downloaded again"); eq(D.store.deskclock.myday_upright_picture, MON, "own entry, wide: stamped for today")
 D = check("check now, sideways, own entry", { picture = PICTURE, upright_key = "UP" }, { settings = { trmnl_on = true } }); eq(hm(D.online[#D.online].t) .. " " .. D.online[#D.online].key, "12:21 OLD", "own entry, sideways: the main key"); eq(D.store.deskclock.myday_picture, MON, "own entry, sideways: today's"); eq(D.store.deskclock.myday_upright_picture, nil, "own entry, sideways: the upright one untouched")
+-- one entry drawn either way (turn 0): the picture's shape picks its place, and what is said
+local function shaped(shape) return function() return { ok = true, bytes = 9, body = "p-1.png", shape = shape } end end
+D = check("check now, one entry, upright, tall", { picture = shaped("tall"), turn = 0 }, { upright = true, settings = { trmnl_on = true } }); eq(D.message, "Up to date.", "one entry, upright, tall: nothing to turn")
+eq(D.online[#D.online].key, "OLD", "one entry: the one key"); eq(D.store.deskclock.myday_upright_picture, MON, "one entry, tall: today's upright"); eq(D.store.deskclock.myday_picture, nil, "one entry, tall: the sideways one untouched")
+D = check("check now, one entry, upright, wide", { picture = shaped("wide"), turn = 0 }, { upright = true, settings = { trmnl_on = true } }); eq(D.message, "Up to date. Turn the Kindle on its side to see your TRMNL screen.", "one entry, upright, wide: says which way")
+eq(D.store.deskclock.myday_picture, MON, "one entry, wide: kept for sideways"); eq(D.store.deskclock.myday_upright_picture, nil, "one entry, wide: not upright")
+D = check("check now, one entry, sideways, tall", { picture = shaped("tall"), turn = 0 }, { settings = { trmnl_on = true } }); eq(D.message, "Up to date. Stand the Kindle upright to see your TRMNL screen.", "one entry, sideways, tall: says which way")
+eq(D.store.deskclock.myday_upright_picture, MON, "one entry, sideways, tall: kept for upright"); eq(D.store.deskclock.myday_picture, nil, "one entry, sideways, tall: not sideways")
+D = check("check now, one entry, sideways, wide", { picture = shaped("wide"), turn = 0 }, { settings = { trmnl_on = true } }); eq(D.message, "Up to date.", "one entry, sideways, wide: fine")
+-- Connect keeps turn 0, and puts its test picture where its shape says
+-- (A new key for the same server: turn 0 belongs to that server.)
+local ONE = { plan = function() return plan() end, turn = 0 }
+local function one_entry(o, name) o.net = ONE; return menu(name, o, { at("12:21"), tap("Type the API key") }, { at("12:21:10"), ok }, { at("12:21:30"), typed("TYPEDkey", "Connect") }) end
+D = one_entry({ upright = true, connect = { setup = GOOD, picture = shaped("tall") } }, "connect, one entry, upright, tall")
+eq(D.account and D.account.turn, 0, "connect, one entry: turn 0 kept"); eq(D.store.deskclock.myday_upright_picture, MON, "connect, one entry, tall: today's upright"); eq(D.store.deskclock.myday_picture, nil, "connect, one entry, tall: not sideways")
+eq(D.message, "Connected to old.example.\n\nYour TRMNL screen shows all day, with the clock in it. At night you see only the clock.", "connect, one entry, upright, tall: nothing to turn")
+D = one_entry({ connect = { setup = GOOD, picture = shaped("tall") } }, "connect, one entry, sideways, tall"); has(D.message, "It shows with the Kindle upright.", "connect, one entry, sideways, tall: says which way"); eq(D.store.deskclock.myday_upright_picture, MON, "connect, sideways, tall: for upright")
+D = one_entry({ upright = true, connect = { setup = GOOD, picture = shaped("wide") } }, "connect, one entry, upright, wide"); has(D.message, "It shows with the Kindle on its side.", "connect, one entry, upright, wide: says which way"); eq(D.store.deskclock.myday_picture, MON, "connect, upright, wide: for sideways")
+D = one_entry({ connect = { setup = GOOD, picture = shaped("wide") } }, "connect, one entry, sideways, wide"); eq(D.message:find("It shows with", 1, true), nil, "connect, one entry, sideways, wide: nothing to turn: " .. D.message)
+-- turn 0 belongs to its server: Connect to another one drops it, the same one keeps it
+D = menu("replace, turn 0", { net = { plan = OLD.plan, turn = 0 }, settings = { trmnl_server = "http://new.example" }, connect = { setup = GOOD, picture = shaped("tall") } }, CONNECT, { at("12:21:30"), ok })
+eq(D.account.key, KEY, "replace, turn 0: connected"); eq(D.account.turn, nil, "replace, turn 0: the other server's promise goes"); eq(D.store.deskclock.myday_picture, MON, "replace, turn 0: the picture is sideways, turned as usual"); eq(D.store.deskclock.myday_upright_picture, nil, "replace, turn 0: not upright")
+D = menu("type a key, same server, turn 0", { net = { plan = OLD.plan, turn = 0 }, connect = { picture = shaped("tall") } }, TYPE, { at("12:21:10"), ok }, { at("12:21:30"), typed("TYPEDkey", "Connect") })
+eq(D.account.key, "TYPEDkey", "same server, turn 0: the new key"); eq(D.account.turn, 0, "same server: turn 0 stays")
+D = menu("disconnect, turn 0", { net = { plan = OLD.plan, turn = 0 } }, { at("12:21"), tap("Disconnect") }, { at("12:21:10"), ok })
+eq(D.account.plan ~= nil, true, "disconnect, turn 0: the plan stays"); eq(D.account.turn, nil, "disconnect, turn 0: turn 0 goes")
+-- Disconnect removes a picture left aside
+D = menu("disconnect, a picture left aside", { net = OLD }, { at("12:21"), function(x) local f = assert(io.open("/tmp/deskclock-picture-new.png", "wb")); f:write("x"); f:close(); tap("Disconnect")(x) end }, { at("12:21:10"), function(x) ok(x); x.left = io.open("/tmp/deskclock-picture-new.png") ~= nil end })
+eq(D.left, false, "disconnect: no picture left aside")
 D = menu("the checkbox, with a list's hours", { plan = TODAY }, { at("12:21"), tap("Show TRMNL screen: when your list says") }); eq(D.message, "Your list says when the TRMNL screen shows. Change it there.", "by the list: says where to change it")
 
 -- ---- connected, and then the clock: the whole way
