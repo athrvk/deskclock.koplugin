@@ -4,9 +4,9 @@ clock (mockup E-type.html).
 
   e1_grid        Letter grid: a 12x12 field of pale letters; the sentence lights up
   e2_fuzzy       Fuzzy time: the time to the nearest five minutes, in prose
-  e3_poster      Poster: the minute fills the screen; the hour sits in a disc
+  e3_poster      Poster: the minute fills the screen; one line under it says the rest
   e4_gazette     Desk Gazette: a front page whose headline is the time
-  e5_typewriter  Typewriter: one log line per minute, a new page every 10 min
+  e5_typewriter  Typewriter: the time typed big under a short log, a new page every 10 min
   e6_lanky       Lanky: one row of stretched Six Caps digits, edge to edge
 
 Each face is { id, name, file, fallback, paint(bb, ctx) }; see FACE-BRIEF /
@@ -160,36 +160,6 @@ local function tracked_width(ctx, face, s, track)
     return w + track * max(0, #cs - 1)
 end
 
-local function tracked(bb, ctx, face, s, x, cy, align, track, color)
-    local D = ctx.D
-    local tw = tracked_width(ctx, face, s, track)
-    if align == "center" then x = x - tw / 2 elseif align == "right" then x = x - tw end
-    for _, ch in ipairs(chars(s)) do
-        if ch ~= " " then D.text(bb, face, ch, floor(x + 0.5), cy, "left", color) end
-        x = x + char_w(ctx, face, ch) + track
-    end
-    return tw
-end
-
--- Filled disc as few rectangles as possible: rows with the same span merge
--- (same shape as D.disc, about a third of the rectangles for a big disc).
-local function disc(D, bb, cx, cy, r, c)
-    local r2 = r * r
-    local run_y, run_x0, run_x1
-    for dy = -floor(r), floor(r) + 1 do
-        local x0, x1
-        if dy <= floor(r) then
-            local hw = math.sqrt(max(0, r2 - dy * dy))
-            x0, x1 = floor(cx - hw), floor(cx - hw) + floor(2 * hw + 1)
-        end
-        if run_y and (x0 ~= run_x0 or x1 ~= run_x1) then
-            D.rect(bb, run_x0, floor(cy) + run_y, run_x1 - run_x0, dy - run_y, c)
-            run_y = nil
-        end
-        if x0 and not run_y then run_y, run_x0, run_x1 = dy, x0, x1 end
-    end
-end
-
 -- Cached face: store["f:" .. key] = D.face(...).
 local function face(ctx, key, file, fallback, px, override)
     local k = "f:" .. key
@@ -241,12 +211,12 @@ local SERIF_ITALIC_FB = "NotoSerif-Italic.ttf"          -- KOReader's own italic
 
 -- Grey tokens shared by the family (ink N/15; pass to D.grey at paint time).
 local INK = 1          -- heroes, rules, lit things (D.BLACK)
-local MID = 7 / 15     -- secondary words: hedge, hour word, past log lines, kicker
-local LABEL = 9 / 15   -- small tracked caps: date, AM/PM, intro labels, folio
+local MID = 7 / 15     -- secondary words: hedge, past log lines, kicker, folio
+local LABEL = 9 / 15   -- Fuzzy's leader dots (text that tells the time or date is black)
 local TEXTURE = 4 / 15 -- unlit grid letters, Gazette body-copy bars
-local PALE = 3 / 15    -- large fills: Poster's leading zero, bar tracks, unlit minute marks
+local PALE = 3 / 15    -- large fills: Poster's leading zero, bar track
 
--- Letter-spaced text on a baseline (tracked() centres on cy instead).
+-- Letter-spaced text on a baseline.
 local function tracked_b(bb, ctx, face, s, x, base, align, track, color)
     local D = ctx.D
     local tw = tracked_width(ctx, face, s, track)
@@ -258,16 +228,68 @@ local function tracked_b(bb, ctx, face, s, x, base, align, track, color)
     return tw
 end
 
--- The family label token: Inter Medium caps, tracked 0.16 em, 44 px line, LABEL grey.
-local LABEL_SAMPLES = { "IT IS, MORE OR LESS,", "WED 30 SEP \194\183 PM" }
-local function label_face(ctx)
-    local sx, sy = ctx.W / 1236, ctx.H / 1648
-    return fit_face(ctx, "label", SANS, SANS_FB, 44 * sy, LABEL_SAMPLES, ctx.W - 2 * 96 * sx, 0.16)
+--[[
+Text tiers (face-design-pass.md). Small text is sized from S = min(W, H) of
+the area the face draws in, never from the height alone: sizing from H made
+the date and AM/PM 2 mm tall in portrait and smaller still in landscape, and
+S also keeps the proportions when the face is drawn in a small TRMNL box.
+  tier 2  date, AM/PM, labels: cap height 4.5 % S (x-height 3.8 % S for
+          mixed case), solid black, upright
+  tier 3  decoration (eyebrows, mastheads, folios): cap height 3 % S
+The heights are measured on the real glyphs ("H" / "x"), so a fallback or
+override font with other proportions still lands on the target.
+]]
+local TIER2_CAP, TIER2_X, TIER3_CAP = 0.045, 0.038, 0.03
+
+local function S_of(ctx) return min(ctx.W, ctx.H) end
+local function margin(ctx) return 0.078 * S_of(ctx) end   -- 96 px on the 1236 px side
+
+-- Ink height above the baseline of `ch` in face f, cached per face.
+local function ink_top(ctx, f, ch)
+    local c = ctx.store.ink_top
+    if not c then c = {}; ctx.store.ink_top = c end
+    local fc = c[f]
+    if not fc then fc = {}; c[f] = fc end
+    if not fc[ch] then
+        local tmp = { face = f, glyphs = {}, owned = {} }
+        local g = ctx.D.own_glyph(tmp, ch)
+        local _, h = ctx.D.text_size(f, ch)
+        fc[ch] = (g and g.t > 0) and g.t or h * (ch == "x" and 0.45 or 0.6)
+        ctx.D.free_glyphs(tmp)
+    end
+    return fc[ch]
 end
 
-local function label(bb, ctx, text, x, base, align)
-    local f, tr = label_face(ctx)
-    return tracked_b(bb, ctx, f, text, x, base, align, tr, ctx.D.grey(LABEL))
+-- The line height (what D.face takes) at which `ch` ("H": cap height, "x":
+-- x-height) stands `target` px tall in this font.
+local function px_for(ctx, file, fallback, target, ch, override)
+    local probe = ctx.D.face(file, fallback, 100, override)
+    -- (+3 %: D.face rounds the size down; land on or just above the target)
+    return 103 * target / max(1, ink_top(ctx, probe, ch or "H"))
+end
+
+-- The family label token: Inter Medium caps, black. Tier 2 (date, AM/PM,
+-- the Fuzzy eyebrow) or tier 3 (decoration), shrunk only if a sample would
+-- not fit the width between the margins (a narrow box).
+local LABEL_SAMPLES = { "IT IS, MORE OR LESS,", "WED 30 SEP \194\183 PM" }
+local function label_face(ctx, tier)
+    local key = "label" .. (tier or 2)
+    local hit = ctx.store[key]
+    if hit then return hit[1], hit[2] end
+    local cap = ((tier == 3) and TIER3_CAP or TIER2_CAP) * S_of(ctx)
+    local f, tr = fit_face(ctx, key, SANS, SANS_FB, px_for(ctx, SANS, SANS_FB, cap), LABEL_SAMPLES,
+        ctx.W - 2 * margin(ctx), (tier == 3) and 0.1 or 0.06)
+    ctx.store[key] = { f, tr }
+    return f, tr
+end
+
+local function label(bb, ctx, text, x, base, align, tier, color)
+    local f, tr = label_face(ctx, tier)
+    return tracked_b(bb, ctx, f, text, x, base, align, tr, color or ctx.D.BLACK)
+end
+
+local function label_cap(ctx, tier)
+    return ink_top(ctx, (label_face(ctx, tier)), "H")
 end
 
 -- Date token: "THU 10 DEC".
@@ -371,19 +393,47 @@ end
 
 -- Spoken grid English is 12-hour: the part of the day (IN THE MORNING, AT
 -- NIGHT) is the AM/PM signal, so 12 h and 24 h draw the same grid.
+--[[
+Geometry, fixed per area and date option: the four minute marks sit just
+above and below the grid's corners, the date (tier 2) under the grid, and
+the whole block is centred. The cell pitch is the largest that fits both
+ways; cells may be a little taller than wide (portrait) or a little wider
+than tall (landscape), never more, so a wide screen gives a compact grid
+with letters sized from the vertical pitch, not a stretched one.
+]]
+local function grid_layout(ctx)
+    local D, W, H, st = ctx.D, ctx.W, ctx.H, ctx.store
+    local key = W .. "x" .. H .. (ctx.show_date and "d" or "") .. "|" .. tostring(ctx.font)
+    local L = st.e1
+    if L and L.key == key then return L end
+    local S = S_of(ctx)
+    local mgx, mgy = margin(ctx), 0.05 * S
+    local ms = max(6, floor(0.034 * S + 0.5))         -- minute mark: 42 px on the Kindle
+    local mgap = 0.2 * ms                             -- between a mark and its cell
+    local date_h = 0
+    if ctx.show_date then date_h = 0.05 * S + label_cap(ctx, 2) end
+    local cell_h = (H - 2 * mgy - 2 * (ms + mgap) - date_h) / GN
+    local cell_w = (W - 2 * mgx) / GN
+    cell_h = min(cell_h, cell_w * 1.2)
+    cell_w = min(cell_w, cell_h * 1.25)
+    local block = 2 * (ms + mgap) + GN * cell_h + date_h
+    L = { key = key, cell_w = cell_w, cell_h = cell_h, ms = ms, mgap = mgap }
+    L.x0 = (W - GN * cell_w) / 2
+    L.y0 = (H - block) / 2 + ms + mgap
+    L.date_base = L.y0 + GN * cell_h + ms + mgap + date_h
+    -- Letters drawn as owned glyphs, one per cell (cheap; freed by the screen).
+    if st.e1_on then D.free_glyphs(st.e1_on); D.free_glyphs(st.e1_off) end
+    local cap = min(cell_h * 0.56, cell_w * 0.6)
+    st.e1_on = D.fit_digits(D.font_name(SANS_BOLD, SANS_BOLD_FB, ctx.font), SANS_BOLD_FB, 1, false, cell_w * 4, cap)
+    st.e1_off = D.fit_digits(D.font_name(SANS, SANS_FB, ctx.font), SANS_FB, 1, false, cell_w * 4, cap)
+    st.e1 = L
+    return L
+end
+
 local function paint_grid(bb, ctx)
-    local D, W, H, t, st = ctx.D, ctx.W, ctx.H, ctx.t, ctx.store
-    local sx, sy = W / 1236, H / 1648
-    local cell_w, cell_h = 84 * sx, 100 * sy
-    local x0 = (W - GN * cell_w) / 2
-    -- Grid box (1200 tall) centred; with the date, letters + date centred.
-    local y0 = (ctx.show_date and 176 or 224) * sy
-    if not st.e1_on then
-        -- Letters drawn as owned glyphs, one per cell (cheap; freed by the screen).
-        local cap = min(cell_h * 0.47, cell_w * 0.6)
-        st.e1_on = D.fit_digits(D.font_name(SANS_BOLD, SANS_BOLD_FB, ctx.font), SANS_BOLD_FB, 1, false, cell_w * 4, cap)
-        st.e1_off = D.fit_digits(D.font_name(SANS, SANS_FB, ctx.font), SANS_FB, 1, false, cell_w * 4, cap)
-    end
+    local D, W, t, st = ctx.D, ctx.W, ctx.t, ctx.store
+    local L = grid_layout(ctx)
+    local cell_w, cell_h, x0, y0 = L.cell_w, L.cell_h, L.x0, L.y0
     local on_m, off_m = st.e1_on, st.e1_off
     local lit = grid_lit(t.hour, t.min)
     local tex = D.grey(TEXTURE)
@@ -408,19 +458,22 @@ local function paint_grid(bb, ctx)
     D.draw_cells(bb, on_m, "'", x0 + 2 * cell_w, b_row0, D.BLACK)
 
     -- Four corner marks count the minutes past the five-minute mark,
-    -- clockwise from top-left; outer edges on the 96 px margin.
-    local ms = max(4, floor(20 * sx + 0.5))
-    local xl, xr = 106 * sx, 1130 * sx
-    local yt, yb = y0 + (26 - 40) * sy, y0 + (1174 + 40) * sy
+    -- clockwise from top-left: a black disc when lit, a ring when not (a
+    -- pale square was invisible at arm's length). Above and below the grid's
+    -- outer columns, just outside the cell boxes.
+    local ms = L.ms
+    local r = ms / 2
+    local xl, xr = x0 + (cell_w - ms) / 2 + r, x0 + GN * cell_w - (cell_w - ms) / 2 - r
+    local yt, yb = y0 - L.mgap - r, y0 + GN * cell_h + L.mgap + r
     local extra = t.min % 5
-    local pale = D.grey(PALE)
+    local ring_in = r - max(2, floor(ms * 0.13 + 0.5))
     local corners = { { xl, yt }, { xr, yt }, { xr, yb }, { xl, yb } }
     for i = 1, 4 do
         local c = corners[i]
-        D.rect(bb, floor(c[1] - ms / 2 + 0.5), floor(c[2] - ms / 2 + 0.5), ms, ms, i <= extra and D.BLACK or pale)
+        D.ring(bb, floor(c[1] + 0.5), floor(c[2] + 0.5), r, i <= extra and 0 or ring_in, D.BLACK)
     end
     if ctx.show_date then
-        label(bb, ctx, date_token(t), W / 2, y0 + (1200 + 70) * sy, "center")
+        label(bb, ctx, date_token(t), W / 2, L.date_base, "center")
     end
 end
 
@@ -441,80 +494,105 @@ for _, h24 in ipairs({ false, true }) do
     E2_LINES[h24] = { l2s, l3s }
 end
 
-local function paint_fuzzy(bb, ctx)
-    local D, W, H, t = ctx.D, ctx.W, ctx.H, ctx.t
-    local sx, sy = W / 1236, H / 1648
-    local left = 96 * sx
-    local wide = W - 2 * left
-    local st = ctx.store
-    local h24 = not ctx.twelve
+--[[
+The layout, fixed per clock mode and area: the eyebrow, the hedge slot, line
+2 and line 3 (measured at its largest size), then the foot (rule, date and
+exact time), stacked as one block and centred, so the foot follows the
+phrase instead of leaving a gap above it. The big lines shrink together (by
+`s`) only when the block would not fit the height (landscape); tier-2 text
+never shrinks with them. The geometry is the same every minute (hedge slot
+and descender always reserved), so nothing jumps when the hedge comes or goes.
+]]
+local function fuzzy_layout(ctx, h24)
+    local D, W, H, st = ctx.D, ctx.W, ctx.H, ctx.store
     local mk = h24 and "24" or "12"
-    local hedge, l2, l3, exact = fuzzy_phrase(t.hour, t.min, h24)
-
-    local f_hedge = fit_face(ctx, "e2_hedge", SERIF_ITALIC, SERIF_ITALIC_FB, 150 * sy, { "a little after" }, wide)
+    local L = st["e2L:" .. mk]
+    if L then return L end
+    local S = S_of(ctx)
+    local u = S / 1236
+    local mg, mgy = margin(ctx), 0.06 * S
+    local wide = W - 2 * mg
     local lines = E2_LINES[h24]
-    local f_l2 = fit_face(ctx, "e2_l2:" .. mk, E2_SERIF, E2_SERIF_FB, 210 * sy, lines[1], wide, 0, ctx.font)
-    -- The giant hour line: three discrete sizes; the first one the word fits.
-    local tiers = st["e2_tiers:" .. mk]
-    if not tiers then
+    local lab_cap = label_cap(ctx, 2)
+    local f_time = face(ctx, "e2_time", E2_SERIF, E2_SERIF_FB,
+        px_for(ctx, E2_SERIF, E2_SERIF_FB, 0.06 * S, "H", ctx.font), ctx.font)
+    local time_cap = ink_top(ctx, f_time, "H")
+    local function build(s)
+        local k = mk .. ":" .. s
+        L = { s = s, f_time = f_time }
+        L.f_hedge = fit_face(ctx, "e2_hedge:" .. s, SERIF_ITALIC, SERIF_ITALIC_FB, 150 * u * s, { "a little after" }, wide)
+        L.f_l2 = fit_face(ctx, "e2_l2:" .. k, E2_SERIF, E2_SERIF_FB, 220 * u * s, lines[1], wide, 0, ctx.font)
+        -- The giant hour line: three discrete sizes; the first one the word fits.
         local plain = {}
-        for _, s in ipairs(lines[2]) do if not s:find("-", 1, true) then plain[#plain + 1] = s end end
-        tiers = {
-            face(ctx, "e2_t1", SERIF_ITALIC, SERIF_ITALIC_FB, 500 * sy, ctx.font),
-            (fit_face(ctx, "e2_t2:" .. mk, SERIF_ITALIC, SERIF_ITALIC_FB, 500 * sy, plain, wide, 0, ctx.font)),
-            (fit_face(ctx, "e2_t3:" .. mk, SERIF_ITALIC, SERIF_ITALIC_FB, 500 * sy, lines[2], wide, 0, ctx.font)),
-            pick = {},
+        for _, w in ipairs(lines[2]) do if not w:find("-", 1, true) then plain[#plain + 1] = w end end
+        L.tiers = {
+            face(ctx, "e2_t1:" .. s, SERIF_ITALIC, SERIF_ITALIC_FB, 500 * u * s, ctx.font),
+            (fit_face(ctx, "e2_t2:" .. k, SERIF_ITALIC, SERIF_ITALIC_FB, 500 * u * s, plain, wide, 0, ctx.font)),
+            (fit_face(ctx, "e2_t3:" .. k, SERIF_ITALIC, SERIF_ITALIC_FB, 500 * u * s, lines[2], wide, 0, ctx.font)),
         }
-        st["e2_tiers:" .. mk] = tiers
+        -- Offsets from line 3's baseline (B3 = 0), upwards then down to the foot.
+        local _, L2 = D.text_size(L.f_l2, "x")
+        local _, L3 = D.text_size(L.tiers[1], "x")
+        local _, Lh = D.text_size(L.f_hedge, "x")
+        L.b2 = -0.62 * L3 - 0.30 * L2
+        L.bh = L.b2 - 0.66 * L2 - 0.30 * Lh
+        L.bl = L.bh - 0.56 * Lh - 0.05 * S              -- eyebrow baseline
+        local top_rel = L.bl - lab_cap
+        L.rule = 0.24 * L3 + 0.05 * S                     -- below line 3's descenders
+        L.foot = L.rule + 0.05 * S + max(time_cap, lab_cap)
+        L.h = L.foot - top_rel
+        L.top_rel = top_rel
     end
-    local f_l3 = tiers.pick[l3]
+    build(1)
+    local room = H - 2 * mgy
+    local fixed = lab_cap + 0.15 * S + max(time_cap, lab_cap)   -- tier-2 parts and gaps: don't shrink
+    for _ = 1, 3 do
+        if L.h <= room then break end
+        build(floor(L.s * max(0.3, (room - fixed) / max(1, L.h - fixed)) * 100) / 100)
+    end
+    L.B3 = mgy + max(0, 0.45 * (room - L.h)) - L.top_rel
+    L.pick = {}
+    st["e2L:" .. mk] = L
+    return L
+end
+
+local function paint_fuzzy(bb, ctx)
+    local D, W, t = ctx.D, ctx.W, ctx.t
+    local S = S_of(ctx)
+    local left = margin(ctx)
+    local wide = W - 2 * left
+    local h24 = not ctx.twelve
+    local hedge, l2, l3, exact = fuzzy_phrase(t.hour, t.min, h24)
+    local L = fuzzy_layout(ctx, h24)
+    local f_l3 = L.pick[l3]
     if not f_l3 then
-        f_l3 = tiers[3]
+        f_l3 = L.tiers[3]
         for i = 1, 2 do
-            if D.text_size(tiers[i], l3) <= wide then f_l3 = tiers[i]; break end
+            if D.text_size(L.tiers[i], l3) <= wide then f_l3 = L.tiers[i]; break end
         end
-        tiers.pick[l3] = f_l3
+        L.pick[l3] = f_l3
     end
+    local B3 = L.B3
 
-    -- The stack, built upwards from line 3's baseline (offsets at B3 = 0),
-    -- then placed at the optical centre of y = 96..1352. The geometry is the
-    -- same every minute (hedge slot and descender always reserved, line 3
-    -- measured at its largest size), so the big lines never jump when only
-    -- the small hedge line comes or goes.
-    local _, L2 = D.text_size(f_l2, "x")
-    local _, L3 = D.text_size(tiers[1], "x")
-    local _, Lh = D.text_size(f_hedge, "x")
-    local b2 = -0.62 * L3 - 0.30 * L2
-    local bh = b2 - 0.66 * L2 - 0.30 * Lh
-    local cap_top = bh - 0.56 * Lh
-    local bl = cap_top - 64 * sy
-    local top_rel = bl - 26 * sy
-    local stack_h = 0.24 * L3 - top_rel
-    local B3 = min(96 * sy + 0.45 * (1256 * sy - stack_h) - top_rel, 1233 * sy)
+    label(bb, ctx, exact and "IT IS EXACTLY" or "IT IS, MORE OR LESS,", left, B3 + L.bl, "left")
+    if hedge then D.text_baseline(bb, L.f_hedge, hedge, left, floor(B3 + L.bh), "left", D.grey(MID)) end
+    D.text_baseline(bb, L.f_l2, l2, left, floor(B3 + L.b2), "left", D.BLACK)
+    D.text_baseline(bb, f_l3, l3, left - 0.005 * S, floor(B3), "left", D.BLACK)
 
-    label(bb, ctx, exact and "IT IS EXACTLY" or "IT IS, MORE OR LESS,", left, B3 + bl, "left")
-    if hedge then D.text_baseline(bb, f_hedge, hedge, left, floor(B3 + bh), "left", D.grey(MID)) end
-    D.text_baseline(bb, f_l2, l2, left, floor(B3 + b2), "left", D.BLACK)
-    D.text_baseline(bb, f_l3, l3, left - 6 * sx, floor(B3), "left", D.BLACK)
-
-    -- Foot: rule, then DATE . . . . . 10:08 PM.
-    D.rect(bb, left, floor(1400 * sy), wide, max(2, floor(4 * sy + 0.5)), D.BLACK)
-    local base = floor(1530 * sy)
-    local f_time = face(ctx, "e2_time", E2_SERIF, E2_SERIF_FB, 96 * sy, ctx.font)
+    -- Foot: rule, then DATE . . . . . 10:08 PM (AM/PM as big as the time).
+    D.rect(bb, left, floor(B3 + L.rule), wide, max(2, floor(0.0032 * S + 0.5)), D.BLACK)
+    local base = floor(B3 + L.foot)
     local exact_t = hour_digits(t.hour, ctx.twelve) .. ":" .. string.format("%02d", t.min)
+    if ctx.twelve then exact_t = exact_t .. " " .. (t.hour < 12 and "AM" or "PM") end
     local rx = W - left
-    if ctx.twelve then
-        local aw = label(bb, ctx, t.hour < 12 and "AM" or "PM", rx, base, "right")
-        rx = rx - aw - 14 * sx
-    end
-    local tw = D.text_baseline(bb, f_time, exact_t, rx, base, "right", D.BLACK)
+    local tw = D.text_baseline(bb, L.f_time, exact_t, rx, base, "right", D.BLACK)
     if ctx.show_date then
         local dw = label(bb, ctx, date_token(t), left, base, "left")
-        local a, b = left + dw + 32 * sx, rx - tw - 32 * sx
+        local a, b = left + dw + 0.03 * S, rx - tw - 0.03 * S
         if b >= a then
-            local r = max(2, floor(4 * sx + 0.5))
-            local dy = base - 5 * sy
-            local n = floor((b - a) / (48 * sx)) + 1
+            local r = max(2, floor(0.004 * S + 0.5))
+            local dy = base - 0.008 * S
+            local n = floor((b - a) / (0.04 * S)) + 1
             local c = D.grey(LABEL)
             if n == 1 then
                 D.disc(bb, floor((a + b) / 2), floor(dy), r, c)
@@ -531,63 +609,85 @@ end
 local E3_FONT = { "Anton-Regular.ttf", "Inter-Black.ttf" }
 local E3_FB = "NotoSans-Bold.ttf"
 
-local function paint_poster(bb, ctx)
-    local D, W, H, t, st = ctx.D, ctx.W, ctx.H, ctx.t, ctx.store
-    local sx, sy = W / 1236, H / 1648
-    local left = 96 * sx
-    local r = 150 * sx
-    local dcx, dcy = left + r, 96 * sy + r
-    if not st.e3_min then
-        local name = D.font_name(E3_FONT, E3_FB, ctx.font)
-        -- Height-limited (about 880 tall, 1022 wide): ink stays inside the margins.
-        st.e3_min = D.fit_digits(name, E3_FB, 2, false, W - 2 * 96 * sx, 880 * sy)
-        st.e3_disc = D.fit_digits(name, E3_FB, 2, false, r * 1.2, r * 0.78)
+-- The line under the giant minutes, read straight on from them:
+-- "45 / MINUTES PAST NINE · PM", "00 / NINE O’CLOCK · PM".
+-- 24-hour: "MINUTES PAST TWENTY-ONE", "TWENTY-ONE HUNDRED", "MIDNIGHT".
+local function poster_line(h, m, twelve)
+    local s
+    if m == 0 then
+        if twelve then s = ONES[h12(h)]:upper() .. " O\226\128\153CLOCK"
+        elseif h % 24 == 0 then s = "MIDNIGHT"
+        else s = hour_word(h, true):upper() .. " HUNDRED" end
+    else
+        s = (m == 1 and "MINUTE PAST " or "MINUTES PAST ") .. phrase_hour(h, not twelve):upper()
     end
-    -- Hour: white digits in a black disc.
-    disc(D, bb, dcx, dcy, r, D.BLACK)
-    local hd = st.e3_disc
-    D.draw_cells(bb, hd, hour_digits(t.hour, ctx.twelve), dcx, D.baseline_for(hd, dcy), D.WHITE)
+    if twelve then s = s .. " \194\183 " .. (h < 12 and "AM" or "PM") end
+    return s
+end
 
-    -- "MINUTES PAST / NINE / THU 10 DEC · PM" beside it, centred on the disc.
-    local tx = 444 * sx
-    local h24 = not ctx.twelve
-    local mk = h24 and "24" or "12"
-    local samples = st["e3_samples:" .. mk]
-    if not samples then
-        samples = {}
-        for i = 0, 23 do samples[#samples + 1] = phrase_hour(i, h24):upper() end
-        samples[#samples + 1] = "MINUTES PAST"
-        samples[#samples + 1] = "ON THE HOUR"
-        st["e3_samples:" .. mk] = samples
+--[[
+Layout, fixed per area, clock mode and date option, top to bottom: the date
+(tier 2), the giant minutes, one black line saying what they count (cap
+6.5 % S: it carries the hour, so it is bigger than tier 2), the hour bar.
+The minutes and their line form one block, centred in the room the date and
+the bar leave; the minutes take all the room the width allows.
+]]
+local function poster_layout(ctx)
+    local D, W, H, st = ctx.D, ctx.W, ctx.H, ctx.store
+    local mk = (ctx.twelve and "12" or "24") .. (ctx.show_date and "d" or "")
+    local key = W .. "x" .. H .. mk .. "|" .. tostring(ctx.font)
+    local L = st.e3
+    if L and L.key == key then return L end
+    local S = S_of(ctx)
+    local mg = margin(ctx)
+    local wide = W - 2 * mg
+    local gap = 0.05 * S
+    L = { key = key, mg = mg, wide = wide }
+    local top = mg
+    if ctx.show_date then
+        L.date_base = mg + label_cap(ctx, 2)
+        top = L.date_base + gap
     end
-    local f_lab, track = fit_face(ctx, "e3_lab:" .. mk, E3_FONT, E3_FB, 86 * sy, samples, W - left - tx, 0.08, ctx.font)
-    local foot = ctx.show_date and date_token(t) or nil
-    if ctx.twelve then
-        local ap = t.hour < 12 and "AM" or "PM"
-        foot = foot and (foot .. " \194\183 " .. ap) or ap
+    L.bh = max(4, floor(0.013 * S + 0.5))
+    L.by = floor(H - mg - L.bh)
+    local samples = {}
+    for h = 0, 23 do
+        for _, m in ipairs({ 0, 1, 5 }) do samples[#samples + 1] = poster_line(h, m, ctx.twelve) end
     end
-    local l1 = (t.min == 0 and "ON THE HOUR") or (t.min == 1 and "MINUTE PAST") or "MINUTES PAST"
-    local b1, b2 = 226, 312
-    if foot then b1, b2 = 204, 290 end
-    tracked_b(bb, ctx, f_lab, l1, tx, b1 * sy, "left", track, D.BLACK)
-    tracked_b(bb, ctx, f_lab, phrase_hour(t.hour, h24):upper(), tx, b2 * sy, "left", track, D.grey(MID))
-    if foot then label(bb, ctx, foot, tx, 350 * sy, "left") end
+    L.f_line, L.track = fit_face(ctx, "e3_line:" .. mk, E3_FONT, E3_FB,
+        px_for(ctx, E3_FONT, E3_FB, 0.065 * S, "H", ctx.font), samples, wide, 0.03, ctx.font)
+    local lcap = ink_top(ctx, L.f_line, "H")
+    -- The minutes: as big as the width and the remaining height allow.
+    local room = L.by - gap - top - lcap - gap
+    if st.e3_min then D.free_glyphs(st.e3_min) end
+    st.e3_min = D.fit_digits(D.font_name(E3_FONT, E3_FB, ctx.font), E3_FB, 2, false, wide, room)
+    local m = st.e3_min
+    local mh = m.top + m.bottom
+    local y0 = top + max(0, (room - mh) / 2)
+    L.base = floor(y0 + m.top + 0.5)
+    L.line_base = floor(y0 + mh + gap + lcap + 0.5)
+    st.e3 = L
+    return L
+end
+
+local function paint_poster(bb, ctx)
+    local D, W, t, st = ctx.D, ctx.W, ctx.t, ctx.store
+    local L = poster_layout(ctx)
+    if L.date_base then label(bb, ctx, date_token(t), L.mg, L.date_base, "left") end
 
     -- The minute, as big as it gets; a leading zero in pale grey keeps its width.
     local m = st.e3_min
     local mm = string.format("%02d", t.min)
-    local cx, cy = W / 2, 958 * sy
-    local base = D.baseline_for(m, cy)
+    local cx = W / 2
     local half = (m.cell + m.gap) / 2
     local d1 = mm:sub(1, 1)
-    D.draw_cells(bb, m, d1, cx - half, base, d1 == "0" and D.grey(PALE) or D.BLACK)
-    D.draw_cells(bb, m, mm:sub(2, 2), cx + half, base, D.BLACK)
+    D.draw_cells(bb, m, d1, cx - half, L.base, d1 == "0" and D.grey(PALE) or D.BLACK)
+    D.draw_cells(bb, m, mm:sub(2, 2), cx + half, L.base, D.BLACK)
+    tracked_b(bb, ctx, L.f_line, poster_line(t.hour, t.min, ctx.twelve), cx, L.line_base, "center", L.track, D.BLACK)
 
     -- Hour bar on the bottom margin: fills black through the hour.
-    local by, bh = floor(1536 * sy), max(4, floor(16 * sy))
-    local bw = W - 2 * left
-    D.rect(bb, left, by, bw, bh, D.grey(PALE))
-    if t.min > 0 then D.rect(bb, left, by, max(4, floor(bw * t.min / 60)), bh, D.BLACK) end
+    D.rect(bb, L.mg, L.by, L.wide, L.bh, D.grey(PALE))
+    if t.min > 0 then D.rect(bb, L.mg, L.by, max(4, floor(L.wide * t.min / 60)), L.bh, D.BLACK) end
 end
 
 -- ================================================================ E4 gazette
@@ -641,6 +741,115 @@ local function deck_for(h)
     return list[((h - PART_START[p]) % 24) % #list + 1]
 end
 
+-- Headline sizes (line height on the 1236 px side), largest first.
+local HEAD_LADDER = { 340, 300, 260, 230, 200, 176, 156, 138, 122, 108 }
+local E4_ROMAN = { "InstrumentSerif-Regular.ttf" }
+local E4_ROMAN_FB = "NotoSerif-Regular.ttf"
+
+-- The dateline, day-month order like every other face: the longest form
+-- whose widest date fits the width at tier 2 (chosen once per layout).
+local E4_DATE_FORMS = {
+    function(t) return (day_name(t) .. " " .. t.day .. " " .. month_name(t) .. " " .. t.year):upper() end,
+    function(t) return (day_name(t) .. " " .. t.day .. " " .. month_name(t):sub(1, 3) .. " " .. t.year):upper() end,
+    function(t) return (day_name(t):sub(1, 3) .. " " .. t.day .. " " .. month_name(t):sub(1, 3) .. " " .. t.year):upper() end,
+}
+
+--[[
+The page, top to bottom, fixed per area and date option: the folio line
+(tier 3), the masthead, a double rule, the dateline (the date at tier 2; with
+the date off, the motto at tier 3), a rule, then the lead: kicker, headline
+(the largest ladder rung that fits) and standfirst ("9:45 PM" in roman at
+tier 2, then the day's deck in italic). Body copy, as grey bars, gets what
+is left when there is room for it (none in landscape).
+]]
+local function gazette_layout(ctx)
+    local D, W, H, st = ctx.D, ctx.W, ctx.H, ctx.store
+    local key = W .. "x" .. H .. (ctx.show_date and "d" or "") .. "|" .. tostring(ctx.font)
+    local L = st.e4
+    if L and L.key == key then return L end
+    local S = S_of(ctx)
+    local u = S / 1236
+    local mg = margin(ctx)
+    local wide = W - 2 * mg
+    L = { key = key, S = S, mg = mg, wide = wide, hl = {} }
+    local cap3, cap2 = TIER3_CAP * S, TIER2_CAP * S
+
+    local y = 0.06 * S
+    -- Folio line at tier 3: "VOL. XLII \194\183 No. 344 ... LATE EDITION" when it fits
+    -- (landscape), else just "No. 344 ... LATE EDITION" (the volume goes first).
+    local samples = { "VOL. XLVIII \194\183 No. 366   AFTERNOON EDITION", "No. 366   AFTERNOON EDITION" }
+    local px3 = px_for(ctx, SANS, SANS_FB, cap3)
+    local probe = face(ctx, "e4_small_probe", SANS_BOLD, SANS_BOLD_FB, px3)
+    L.vol = tracked_width(ctx, probe, samples[1], 0.06 * px3 * 0.8) <= wide
+    local sample = { samples[L.vol and 1 or 2] }
+    L.f_small, L.tr = fit_face(ctx, "e4_small" .. key, SANS, SANS_FB, px3, sample, wide, 0.06)
+    L.f_small_b = fit_face(ctx, "e4_small_b" .. key, SANS_BOLD, SANS_BOLD_FB, px3, sample, wide, 0.06)
+    y = y + ink_top(ctx, L.f_small, "H")
+    L.top_base = y
+
+    -- A smaller masthead than the mockup's: the room goes to the headline.
+    L.f_mast = fit_face(ctx, "e4_mast", E4_MAST, E4_HEAD_FB, 118 * u, { "The Desk Gazette" }, wide * 0.8)
+    local _, mast_lh = D.text_size(L.f_mast, "x")
+    y = y + 0.03 * S + ink_top(ctx, L.f_mast, "T")
+    L.mast_base = y
+    y = y + 0.26 * mast_lh
+    L.rule1 = y
+    y = y + 0.01 * S + 0.008 * S
+    L.rule2 = y
+    y = y + 0.0032 * S
+
+    if ctx.show_date then
+        local px = px_for(ctx, SANS, SANS_FB, cap2)
+        local probe = face(ctx, "e4_dl_probe", SANS, SANS_FB, px)
+        local track = 0.02 * px * 0.8
+        for i, form in ipairs(E4_DATE_FORMS) do
+            local widest, wsample = 0, nil
+            for wd = 1, 7 do for mo = 1, 12 do
+                local sample = form({ wday = wd, day = 28, month = mo, year = 2028 })
+                local w = tracked_width(ctx, probe, sample, track)
+                if w > widest then widest, wsample = w, sample end
+            end end
+            if widest <= wide or i == #E4_DATE_FORMS then
+                L.date_form = form
+                L.f_dl, L.tr_dl = fit_face(ctx, "e4_dl" .. key, SANS, SANS_FB, px, { wsample }, wide, 0.02)
+                break
+            end
+        end
+    else
+        -- The motto at tier 3; its price goes when it would not fit (portrait).
+        L.motto = "PRINTED EVERY MINUTE \194\183 PRICE: ONE MINUTE"
+        local mprobe = face(ctx, "e4_motto_probe", SANS, SANS_FB, px3)
+        if tracked_width(ctx, mprobe, L.motto, 0.08 * px3 * 0.8) > wide then L.motto = "PRINTED EVERY MINUTE" end
+        L.f_dl, L.tr_dl = fit_face(ctx, "e4_motto" .. key, SANS, SANS_FB, px3, { L.motto }, wide, 0.08)
+    end
+    y = y + 0.03 * S + ink_top(ctx, L.f_dl, "H")
+    L.dl_base = y
+    y = y + 0.03 * S
+    L.rule3 = y
+    y = y + 0.0032 * S
+
+    L.f_kick, L.tr_k = fit_face(ctx, "e4_kick", SANS_BOLD, SANS_BOLD_FB, px_for(ctx, SANS_BOLD, SANS_BOLD_FB, cap3),
+        { "THE HOUR" }, wide, 0.16)
+    L.kick_cap = ink_top(ctx, L.f_kick, "H")
+    -- Standfirst: the time in roman at tier 2, the deck in italic at the same size.
+    local sf_px = px_for(ctx, E4_ROMAN, E4_ROMAN_FB, 0.05 * S)
+    L.f_sf = face(ctx, "e4_sf", E4_ROMAN, E4_ROMAN_FB, sf_px)
+    L.f_sfi = face(ctx, "e4_sfi", SERIF_ITALIC, SERIF_ITALIC_FB, sf_px)
+    local _, sf_h = D.text_size(L.f_sf, "x")
+    L.sf_h = sf_h
+
+    -- Body copy only when the lead still has room for a 3-line headline.
+    local bottom = H - mg
+    local rest = bottom - y
+    local body_h = 0
+    if rest > 0.8 * S then body_h = min(0.15 * S, rest - 0.7 * S) end
+    L.body_top = body_h > 0 and floor(bottom - body_h) or nil
+    L.slot_top = y + 0.035 * S
+    L.slot_h = (L.body_top or bottom) - 0.035 * S - L.slot_top
+    st.e4 = L
+    return L
+end
+
 -- Split words into lines that fit width w; fewest lines, then most balanced.
 local function balance(ctx, f, words, w, max_lines)
     local n = #words
@@ -668,80 +877,74 @@ local function balance(ctx, f, words, w, max_lines)
     return best
 end
 
--- Greedy wrap (standfirst).
-local function wrap(ctx, f, text, w)
-    local lines, cur = {}, nil
-    for word in text:gmatch("%S+") do
-        local try = cur and (cur .. " " .. word) or word
-        if cur and ctx.D.text_size(f, try) > w then lines[#lines + 1] = cur; cur = word else cur = try end
+-- Greedy wrap of words that each carry their own face: { text, face } runs.
+-- Returns lines of { text, face, x }.
+local function wrap_runs(ctx, runs, w)
+    local D = ctx.D
+    local lines, cur, x = {}, {}, 0
+    for _, r in ipairs(runs) do
+        local rw = D.text_size(r[2], r[1])
+        local sp = #cur > 0 and (D.text_size(r[2], "a a") - D.text_size(r[2], "aa")) or 0
+        if #cur > 0 and x + sp + rw > w then
+            lines[#lines + 1] = cur
+            cur, x, sp = {}, 0, 0
+        end
+        cur[#cur + 1] = { r[1], r[2], x + sp }
+        x = x + sp + rw
     end
-    if cur then lines[#lines + 1] = cur end
+    if #cur > 0 then lines[#lines + 1] = cur end
     return lines
 end
 
-local HEAD_LADDER = { 280, 230, 200, 176, 156, 138, 122, 108 }
-
 local function paint_gazette(bb, ctx)
-    local D, W, H, t, st = ctx.D, ctx.W, ctx.H, ctx.t, ctx.store
-    local sx, sy = W / 1236, H / 1648
-    local left = 96 * sx
-    local wide = W - 2 * left
+    local D, W, t = ctx.D, ctx.W, ctx.t
+    local L = gazette_layout(ctx)
+    local S, left, wide = L.S, L.mg, L.wide
     local p = part_of_day(t.hour)
 
-    -- Top line: volume / issue and edition.
-    local f_small, tr = fit_face(ctx, "e4_small", SANS, SANS_FB, 44 * sy,
-        { "VOL. XLVIII \194\183 No. 366   AFTERNOON EDITION" }, wide, 0.1)
-    local f_small_b = fit_face(ctx, "e4_small_b", SANS_BOLD, SANS_BOLD_FB, 44 * sy,
-        { "VOL. XLVIII \194\183 No. 366   AFTERNOON EDITION" }, wide, 0.1)
-    tracked(bb, ctx, f_small, "VOL. " .. roman(t.year - 1984) .. " \194\183 No. " .. t.yday, left, 92 * sy, "left", tr, D.BLACK)
-    tracked(bb, ctx, f_small_b, EDITION[p], W - left, 92 * sy, "right", tr, D.BLACK)
+    -- Folio line: volume / issue and edition (tier 3).
+    local issue = "No. " .. t.yday
+    if L.vol then issue = "VOL. " .. roman(t.year - 1984) .. " \194\183 " .. issue end
+    tracked_b(bb, ctx, L.f_small, issue, left, L.top_base, "left", L.tr, D.BLACK)
+    tracked_b(bb, ctx, L.f_small_b, EDITION[p], W - left, L.top_base, "right", L.tr, D.BLACK)
 
     -- Masthead and double rule.
-    local f_mast = fit_face(ctx, "e4_mast", E4_MAST, E4_HEAD_FB, 190 * sy, { "The Desk Gazette" }, wide * 0.96)
-    D.text(bb, f_mast, "The Desk Gazette", W / 2, 212 * sy, "center", D.BLACK)
-    D.rect(bb, left, floor(312 * sy), wide, max(4, floor(12 * sy)), D.BLACK)
-    D.rect(bb, left, floor(334 * sy), wide, max(4, floor(4 * sy)), D.BLACK)
+    D.text_baseline(bb, L.f_mast, "The Desk Gazette", W / 2, floor(L.mast_base), "center", D.BLACK)
+    D.rect(bb, left, floor(L.rule1), wide, max(4, floor(0.01 * S)), D.BLACK)
+    D.rect(bb, left, floor(L.rule2), wide, max(2, floor(0.0032 * S + 0.5)), D.BLACK)
 
-    -- Dateline band (with the date off: the masthead's motto instead).
-    local f_dl, tr_dl = fit_face(ctx, "e4_dl", SANS, SANS_FB, 42 * sy,
-        { "WEDNESDAY, SEPTEMBER 30, 2026 \194\183 PRICE: ONE MINUTE",
-          "PRINTED EVERY MINUTE \194\183 PRICE: ONE MINUTE" }, wide, 0.1)
-    local dl
-    if ctx.show_date then
-        dl = (day_name(t) .. ", " .. month_name(t) .. " " .. t.day .. ", " .. t.year):upper()
-    else
-        dl = "PRINTED EVERY MINUTE"
-    end
-    tracked(bb, ctx, f_dl, dl .. " \194\183 PRICE: ONE MINUTE", W / 2, 377 * sy, "center", tr_dl, D.BLACK)
-    D.rect(bb, left, floor(418 * sy), wide, max(4, floor(4 * sy)), D.BLACK)
-
-    local f_kick, tr_k = fit_face(ctx, "e4_kick", SANS_BOLD, SANS_BOLD_FB, 46 * sy, { "THE HOUR" }, wide, 0.2)
+    -- Dateline: the date (tier 2), or with the date off, the motto (tier 3).
+    local dl = L.date_form and L.date_form(t) or L.motto
+    tracked_b(bb, ctx, L.f_dl, dl, W / 2, L.dl_base, "center", L.tr_dl, D.BLACK)
+    D.rect(bb, left, floor(L.rule3), wide, max(2, floor(0.0032 * S + 0.5)), D.BLACK)
 
     -- Lead block (kicker + headline + standfirst), sized to the largest ladder
-    -- rung that fits, then placed a little above the centre of y = 438..1130.
+    -- rung that fits the slot, then placed a little above the slot's centre.
     local hl = headline(t.hour, t.min, not ctx.twelve)
-    local stand = hour_digits(t.hour, ctx.twelve) .. ":" .. string.format("%02d", t.min)
-        .. (ctx.twelve and (t.hour < 12 and " a.m." or " p.m.") or "") .. " \226\128\148 " .. deck_for(t.hour)
-    local f_sf = fit_face(ctx, "e4_sf", SERIF_ITALIC, SERIF_ITALIC_FB, 70 * sy, { "x" }, wide)
-    local _, sf_h = D.text_size(f_sf, "x")
-    local sf_lines = wrap(ctx, f_sf, stand, wide)
-    local slot_top, slot_h = 438 * sy, 692 * sy
-    local kick_h, kick_gap = 46 * sy, 24 * sy
-    local budget = slot_h - kick_h - kick_gap
-    local sf_gap = 30 * sy
+    local runs = {}
+    local stamp = hour_digits(t.hour, ctx.twelve) .. ":" .. string.format("%02d", t.min)
+    runs[#runs + 1] = { stamp, L.f_sf }
+    if ctx.twelve then runs[#runs + 1] = { t.hour < 12 and "AM" or "PM", L.f_sf } end
+    runs[#runs + 1] = { "\226\128\148", L.f_sf }
+    for wd in deck_for(t.hour):gmatch("%S+") do runs[#runs + 1] = { wd, L.f_sfi } end
+    local sf_lines = wrap_runs(ctx, runs, wide)
+    local sf_h = L.sf_h
+    local kick_h, kick_gap = L.kick_cap, 0.03 * S
+    local budget = L.slot_h - kick_h - kick_gap
+    local sf_gap = 0.025 * S
     -- Height of headline + standfirst, computed exactly as they are placed.
     local nsf = #sf_lines
     local function block_h(n, lh, pitch)
         return (n - 1) * pitch + lh * 0.9 + sf_gap + (nsf - 1) * sf_h * 0.95 + sf_h
     end
-    st.e4_hl = st.e4_hl or {}
     local key = hl .. "|" .. nsf
-    local lay = st.e4_hl[key]
+    local lay = L.hl[key]
     if not lay then
         local words = {}
         for wd in hl:gmatch("%S+") do words[#words + 1] = wd end
+        local u = S / 1236
         for i, px in ipairs(HEAD_LADDER) do
-            local f = face(ctx, "e4_h" .. i, E4_HEAD, E4_HEAD_FB, px * sy, ctx.font)
+            local f = face(ctx, "e4_h" .. i, E4_HEAD, E4_HEAD_FB, px * u, ctx.font)
             local lines = balance(ctx, f, words, wide, 3)
             local _, lh = D.text_size(f, "x")
             local pitch = lh * 0.86
@@ -750,43 +953,50 @@ local function paint_gazette(bb, ctx)
                 break
             end
         end
-        if not lay then   -- not expected with this ladder; smallest size, plain wrap
-            local f = face(ctx, "e4_h" .. #HEAD_LADDER, E4_HEAD, E4_HEAD_FB, HEAD_LADDER[#HEAD_LADDER] * sy, ctx.font)
+        if not lay then   -- a very short area; smallest size, plain wrap
+            local f = face(ctx, "e4_h" .. #HEAD_LADDER, E4_HEAD, E4_HEAD_FB, HEAD_LADDER[#HEAD_LADDER] * u, ctx.font)
             local _, lh = D.text_size(f, "x")
-            local lines = wrap(ctx, f, hl, wide)
+            local lines = balance(ctx, f, words, wide, 8) or { hl }
             lay = { f = f, lines = lines, pitch = lh * 0.86, lh = lh, bh = block_h(#lines, lh, lh * 0.86) }
         end
-        st.e4_hl[key] = lay
+        L.hl[key] = lay
     end
-    local top = max(slot_top, slot_top + 0.4 * (slot_h - (kick_h + kick_gap + lay.bh)))
-    tracked(bb, ctx, f_kick, "THE HOUR", left, top + kick_h / 2, "left", tr_k, D.grey(MID))
+    local top = max(L.slot_top, L.slot_top + 0.4 * (L.slot_h - (kick_h + kick_gap + lay.bh)))
+    tracked_b(bb, ctx, L.f_kick, "THE HOUR", left, top + kick_h, "left", L.tr_k, D.grey(MID))
     local y = top + kick_h + kick_gap
     for i, l in ipairs(lay.lines) do
         D.text(bb, lay.f, l, left, y + lay.lh / 2 + (i - 1) * lay.pitch, "left", D.BLACK)
     end
     y = y + (#lay.lines - 1) * lay.pitch + lay.lh * 0.9 + sf_gap
-    for i, l in ipairs(sf_lines) do
-        D.text(bb, f_sf, l, left, y + sf_h / 2 + (i - 1) * sf_h * 0.95, "left", D.BLACK)
+    for i, line in ipairs(sf_lines) do
+        local cy = y + sf_h / 2 + (i - 1) * sf_h * 0.95
+        for _, r in ipairs(line) do D.text(bb, r[2], r[1], left + r[3], cy, "left", D.BLACK) end
     end
-    st.e4_bottom = y + (nsf - 1) * sf_h * 0.95 + sf_h   -- (checked by the preview tests)
 
-    -- Body copy as grey bars, two columns.
-    D.rect(bb, left, floor(1150 * sy), wide, max(4, floor(4 * sy)), D.BLACK)
-    local mid = W / 2 - 2 * sx
-    D.rect(bb, floor(mid), floor(1186 * sy), max(4, floor(4 * sx)), floor(1528 * sy) - floor(1186 * sy), D.BLACK)
-    local col_w = mid - 20 * sx - left
-    local bar_h = max(3, floor(12 * sy))
-    local indent = 36 * sx
+    -- Body copy as grey bars, two columns, when there is room for it.
+    if not L.body_top then return end
+    local y0, y1 = L.body_top, ctx.H - left
+    D.rect(bb, left, y0, wide, max(2, floor(0.0032 * S + 0.5)), D.BLACK)
+    local mid = W / 2 - 0.002 * S
+    local pitch = 0.026 * S
+    local first = y0 + 0.035 * S
+    local n = floor((y1 - first) / pitch) + 1
+    if n < 1 then return end
+    local bar_h = max(3, floor(0.01 * S))
+    D.rect(bb, floor(mid), floor(first - 0.01 * S), max(2, floor(0.0032 * S + 0.5)),
+        floor((n - 1) * pitch + bar_h + 0.01 * S), D.BLACK)
+    local col_w = mid - 0.016 * S - left
+    local indent = 0.03 * S
     local tex = D.grey(TEXTURE)
     for ci = 0, 1 do
-        local x = ci == 0 and left or (mid + 24 * sx)
+        local x = ci == 0 and left or (mid + 0.02 * S)
         local after_short = false
-        for i = 0, 10 do
+        for i = 0, n - 1 do
             local short = (i + ci * 2) % 4 == 3
             local bw = short and (col_w * (220 + ((i * 97 + ci * 53) % 200)) / 500) or col_w
             local bx = x
             if after_short then bx, bw = x + indent, bw - indent end   -- paragraph indent
-            D.rect(bb, bx, floor((1196 + i * 32) * sy), bw, bar_h, tex)
+            D.rect(bb, floor(bx), floor(first + i * pitch), floor(bw), bar_h, tex)
             after_short = short
         end
     end
@@ -798,114 +1008,229 @@ local E5_REG = { "CourierPrime-Regular.ttf" }
 local E5_BOLD = { "CourierPrime-Bold.ttf" }
 local E5_FB = "DroidSansMono.ttf"
 
-local function paint_typewriter(bb, ctx)
-    local D, W, H, t, st = ctx.D, ctx.W, ctx.H, ctx.t, ctx.store
-    local sx, sy = W / 1236, H / 1648
-    local left = 96 * sx
-    local wide = W - 2 * left
-    st.e5 = st.e5 or {}
-    local L = st.e5[ctx.twelve and 12 or 24]
-    if not L then
-        -- Size by measuring a safe bound for the widest line + a space + the
-        -- cursor: widest timestamp + widest hour word + widest minute word
-        -- (27 cells in 12 h, 33 in 24 h for Courier; also right for a
-        -- proportional override font).
-        local hparts, hwords = {}, {}
-        if ctx.twelve then
-            for h = 1, 12 do hparts[#hparts + 1] = string.format("%2d:", h); hwords[#hwords + 1] = ONES[h] end
-        else
-            for h = 0, 23 do hparts[#hparts + 1] = string.format("%02d:", h); hwords[#hwords + 1] = num_words(h) end
-        end
-        local mwords = { ctx.twelve and "o'clock" or "hundred" }
-        for m = 1, 59 do mwords[#mwords + 1] = m < 10 and ("oh-" .. ONES[m]) or num_words(m) end
-        local function widest(f, list)
-            local w = 0
-            for _, s in ipairs(list) do w = max(w, (D.text_size(f, s))) end
-            return w
-        end
-        local function space(f) return D.text_size(f, "M M") - D.text_size(f, "MM") end
-        local function measure(px)
-            local f = D.face(E5_REG, E5_FB, px, ctx.font)
-            local fb = D.face(E5_BOLD, E5_FB, px, ctx.font)
-            local digit = 0
-            for d = 0, 9 do digit = max(digit, (D.text_size(fb, tostring(d)))) end
-            local tsw = max(widest(fb, hparts) + 2 * digit, (D.text_size(fb, ctx.twelve and "12:00" or "00:00")))
-            local sp, spb = space(f), space(fb)
-            local cw = D.text_size(f, "M")
-            local need = tsw + spb + widest(f, hwords) + sp + widest(f, mwords) + sp + cw
-            return need, f, fb, tsw, sp, spb, cw
-        end
-        local px = floor(80 * sy)
-        local need, f, fb, tsw, sp, spb, cw
-        for _ = 1, 6 do
-            need, f, fb, tsw, sp, spb, cw = measure(px)
-            if need <= wide or px <= 10 then break end
-            px = max(10, floor(px * min(0.98, wide / need)))
-        end
-        local _, lh = D.text_size(f, "M")
-        local bold_name = D.font_name(E5_BOLD, E5_FB, ctx.font)
-        L = { f = f, fb = fb, cw = cw, lh = lh, sp = sp, fake_bold = (bold_name == E5_FB) or ctx.font ~= nil }
-        L.wx = left + tsw + spb                          -- where the words start
-        L.cap = lh * (ctx.font and 0.55 or 0.52)         -- cursor height (cap height)
-        L.head = D.face(E5_BOLD, E5_FB, floor(50 * sy), ctx.font)
-        L.headr = D.face(E5_REG, E5_FB, floor(50 * sy), ctx.font)
-        L.folio = D.face(E5_REG, E5_FB, floor(46 * sy), ctx.font)
-        st.e5[ctx.twelve and 12 or 24] = L
+--[[
+The page, fixed per area, clock mode and date option:
+  header   DESK LOG (tier 3)  .........  Thu 10 Dec 2026 (tier 2; the year
+           only when it fits)
+  history  the three minutes before, one log line each, tier-3 grey
+  the clock  the time big (cap about 15 % S, as wide as the width allows
+           with AM/PM beside it), then the words at tier 2 and the block
+           cursor. Courier is wide, so the words break after the hour word
+           when the line would not fit; two lines are always reserved, so
+           nothing below moves.
+  folio    -- page 131 of 144 -- (tier 3)
+The history and the clock form one block, centred between header and folio.
+]]
+local function typewriter_layout(ctx)
+    local D, W, H, st = ctx.D, ctx.W, ctx.H, ctx.store
+    local twelve = ctx.twelve
+    local key = W .. "x" .. H .. (twelve and "t" or "") .. (ctx.show_date and "d" or "") .. "|" .. tostring(ctx.font)
+    local L = st.e5
+    if L and L.key == key then return L end
+    local S = S_of(ctx)
+    local mg = margin(ctx)
+    local wide = W - 2 * mg
+    local function cap_px(file, target, ch) return px_for(ctx, file, E5_FB, target, ch, ctx.font) end
+    local function fit_px(px, need)   -- shrink px so a line `need` wide at px fits
+        return need > wide and max(8, floor(px * wide / need)) or px
     end
-    local emb = max(1, floor(2 * sx + 0.5))   -- fake-bold offset when no bold font
+    local function space(f) return D.text_size(f, "M M") - D.text_size(f, "MM") end
+    L = { key = key, S = S, mg = mg, wide = wide }
+    local bold_name = D.font_name(E5_BOLD, E5_FB, ctx.font)
+    L.fake_bold = (bold_name == E5_FB) or ctx.font ~= nil
+    L.emb = max(1, floor(0.0016 * S + 0.5))       -- fake-bold offset when no bold font
 
-    local function bold_text(f, s, x, y, align, color)
-        D.text(bb, f, s, x, y, align, color)
-        if L.fake_bold then D.text(bb, f, s, x + emb, y, align, color) end
+    -- Every hour and minute word of this mode (to size once).
+    local hparts, hwords = {}, {}
+    if twelve then
+        for h = 1, 12 do hparts[#hparts + 1] = string.format("%2d:59", h); hwords[#hwords + 1] = ONES[h] end
+    else
+        for h = 0, 23 do hparts[#hparts + 1] = string.format("%02d:59", h); hwords[#hwords + 1] = num_words(h) end
+    end
+    local mwords = { twelve and "o'clock" or "hundred" }
+    for m = 1, 59 do mwords[#mwords + 1] = m < 10 and ("oh-" .. ONES[m]) or num_words(m) end
+    local function widest(f, list)
+        local w = 0
+        for _, x in ipairs(list) do w = max(w, (D.text_size(f, x))) end
+        return w
+    end
+
+    -- Header: DESK LOG (tier 3) and the date (tier 2), on one baseline.
+    L.head = D.face(E5_BOLD, E5_FB, cap_px(E5_BOLD, TIER3_CAP * S), ctx.font)
+    local head_w = D.text_size(L.head, "DESK LOG")
+    if ctx.show_date then
+        local px = cap_px(E5_REG, TIER2_X * S, "x")
+        local f = D.face(E5_REG, E5_FB, px, ctx.font)
+        local room = wide - head_w - 0.04 * S
+        L.year = D.text_size(f, "Wed 30 Sep 2026") <= room
+        L.headr = D.face(E5_REG, E5_FB, fit_px(px, D.text_size(f, L.year and "Wed 30 Sep 2026" or "Wed 30 Sep") * wide / max(1, room)), ctx.font)
+    end
+    local y = 0.06 * S + max(ink_top(ctx, L.head, "H"), L.headr and ink_top(ctx, L.headr, "H") or 0)
+    L.head_base = y
+    L.rule = y + 0.03 * S
+
+    -- Folio (tier 3, grey).
+    L.folio = D.face(E5_REG, E5_FB, cap_px(E5_REG, TIER3_CAP * S), ctx.font)
+    L.folio_base = H - mg
+
+    -- History lines (tier 3): widest timestamp + widest words must fit.
+    do
+        local px = cap_px(E5_REG, 0.034 * S)
+        local f = D.face(E5_REG, E5_FB, px, ctx.font)
+        local need = widest(f, hparts) + space(f) + widest(f, hwords) + space(f) + widest(f, mwords)
+        if need > wide then
+            -- Too wide at tier 3 (24 h in portrait: "23:27 twenty-three
+            -- twenty-seven" is 31 cells): the log drops the hour word, which
+            -- the timestamp already gives, except on the hour.
+            L.hist_short = true
+            local whole = {}
+            for _, w in ipairs(hwords) do whole[#whole + 1] = w .. (twelve and " o'clock" or " hundred") end
+            need = widest(f, hparts) + space(f) + max(widest(f, mwords), widest(f, whole))
+        end
+        L.hist = D.face(E5_REG, E5_FB, fit_px(px, need), ctx.font)
+        L.hist_wx = mg + widest(L.hist, hparts) + space(L.hist)
+        local _, lh = D.text_size(L.hist, "M")
+        L.hist_pitch = lh * 1.6
+        L.hist_cap = ink_top(ctx, L.hist, "H")
+    end
+
+    -- The words (tier 2 x-height), at most two lines: hour word / minute words + cursor.
+    do
+        local px = cap_px(E5_REG, TIER2_X * S, "x")
+        local f = D.face(E5_REG, E5_FB, px, ctx.font)
+        local cw = D.text_size(f, "M")
+        local need = max(widest(f, hwords), widest(f, mwords) + space(f) + cw)
+        L.words = D.face(E5_REG, E5_FB, fit_px(px, need), ctx.font)
+        L.cw = D.text_size(L.words, "M")
+        L.sp = space(L.words)
+        local _, lh = D.text_size(L.words, "M")
+        L.words_pitch = lh * 1.1
+        L.words_cap = ink_top(ctx, L.words, "H")
+    end
+
+    -- The big time, with AM/PM (tier 2 and up) beside it in 12-hour mode.
+    do
+        local px = cap_px(E5_BOLD, 0.15 * S)
+        local f = D.face(E5_BOLD, E5_FB, px, ctx.font)
+        local reserve = 0
+        if twelve then
+            L.ampm = D.face(E5_BOLD, E5_FB, cap_px(E5_BOLD, 0.055 * S), ctx.font)
+            L.ampm_gap = 0.025 * S
+            reserve = L.ampm_gap + widest(L.ampm, { "AM", "PM" })
+        end
+        local need = widest(f, { twelve and "12:59" or "23:59", "00:00" })
+        if need > wide - reserve then px = max(8, floor(px * (wide - reserve) / need)) end
+        L.big = D.face(E5_BOLD, E5_FB, px, ctx.font)
+        L.big_cap = ink_top(ctx, L.big, "8")
+    end
+
+    -- The block: history, gap, big time, gap, two word lines; then centre it.
+    local g1, g2 = 0.07 * S, 0.05 * S
+    local clock_h = L.big_cap + g2 + L.words_cap + L.words_pitch
+    local top, bottom = L.rule + 0.05 * S, L.folio_base - ink_top(ctx, L.folio, "H") - 0.05 * S
+    local room = bottom - top
+    -- Short areas (landscape): the big time gives up height before the
+    -- history drops below two lines, down to a cap of 10 % S.
+    local short = 2 * L.hist_pitch + g1 + clock_h - room
+    if short > 0 then
+        local cap = max(0.10 * S, L.big_cap - short - 0.02 * S)   -- (sizes round)
+        if cap < L.big_cap then
+            local px = cap_px(E5_BOLD, cap)
+            L.big = D.face(E5_BOLD, E5_FB, px, ctx.font)
+            L.big_cap = ink_top(ctx, L.big, "8")
+            clock_h = L.big_cap + g2 + L.words_cap + L.words_pitch
+        end
+    end
+    local n = 3
+    while n > 0 and n * L.hist_pitch + g1 + clock_h > room do n = n - 1 end
+    L.n = n
+    local block = (n > 0 and (n * L.hist_pitch + g1) or 0) + clock_h
+    local y0 = top + max(0, 0.45 * (room - block))
+    L.hist_base = y0 + L.hist_cap                 -- first history line's baseline
+    L.big_base = y0 + (n > 0 and (n * L.hist_pitch + g1) or 0) + L.big_cap
+    L.words_base = L.big_base + g2 + L.words_cap
+    st.e5 = L
+    return L
+end
+
+local function paint_typewriter(bb, ctx)
+    local D, W, t = ctx.D, ctx.W, ctx.t
+    local L = typewriter_layout(ctx)
+    local S, left = L.S, L.mg
+
+    local function bold_base(f, s, x, b, align, color)
+        D.text_baseline(bb, f, s, x, b, align, color)
+        if L.fake_bold then D.text_baseline(bb, f, s, x + L.emb, b, align, color) end
     end
 
     -- Header.
-    bold_text(L.head, ctx.twelve and ("DESK LOG \194\183 " .. (t.hour < 12 and "AM" or "PM")) or "DESK LOG",
-        left, 112 * sy, "left", D.BLACK)
+    local hb = floor(L.head_base + 0.5)
+    bold_base(L.head, "DESK LOG", left, hb, "left", D.BLACK)
     if ctx.show_date then
-        local ds = day_name(t):sub(1, 3) .. " " .. t.day .. " " .. month_name(t):sub(1, 3) .. " " .. t.year
-        D.text(bb, L.headr, ds, W - left, 112 * sy, "right", D.BLACK)
+        local ds = day_name(t):sub(1, 3) .. " " .. t.day .. " " .. month_name(t):sub(1, 3)
+        if L.year then ds = ds .. " " .. t.year end
+        D.text_baseline(bb, L.headr, ds, W - left, hb, "right", D.BLACK)
     end
-    D.rect(bb, left, floor(162 * sy), wide, max(2, floor(4 * sy + 0.5)), D.BLACK)
+    D.rect(bb, left, floor(L.rule), L.wide, max(2, floor(0.0032 * S + 0.5)), D.BLACK)
 
-    -- This page's lines: minutes floor(min/10)*10 .. min, double-spaced.
-    local m0 = t.min - t.min % 10
+    -- History: the minutes just before, oldest first (across the hour too).
+    local now_m = t.hour * 60 + t.min
     local grey = D.grey(MID)
-    for k = m0, t.min do
-        local b = floor((266 + (k - m0) * 120) * sy + 0.2 * L.lh)
-        local ts
-        if ctx.twelve then ts = string.format("%2d:%02d", h12(t.hour), k)
-        else ts = string.format("%02d:%02d", t.hour, k) end
-        local words = typed_words(t.hour, k, not ctx.twelve)
-        if k == t.min then
-            D.text_baseline(bb, L.fb, ts, left, b, "left", D.BLACK)
-            if L.fake_bold then D.text_baseline(bb, L.fb, ts, left + emb, b, "left", D.BLACK) end
-            local ww = D.text_baseline(bb, L.f, words, L.wx, b, "left", D.BLACK)
-            -- Solid block cursor, one space after the words, standing on the baseline.
-            local ch = floor(L.cap)
-            D.rect(bb, floor(L.wx + ww + L.sp), b - ch, max(4, floor(L.cw)), ch, D.BLACK)
-        else
-            D.text_baseline(bb, L.f, ts, left, b, "left", grey)
-            D.text_baseline(bb, L.f, words, L.wx, b, "left", grey)
-        end
+    for i = 1, L.n do
+        local k = (now_m - (L.n - i + 1)) % 1440
+        local h, m = floor(k / 60), k % 60
+        local ts = ctx.twelve and string.format("%2d:%02d", h12(h), m) or string.format("%02d:%02d", h, m)
+        local b = floor(L.hist_base + (i - 1) * L.hist_pitch + 0.5)
+        D.text_baseline(bb, L.hist, ts, left, b, "left", grey)
+        local words = typed_words(h, m, not ctx.twelve)
+        if L.hist_short and m > 0 then words = words:sub(#hour_word(h, not ctx.twelve) + 2) end
+        D.text_baseline(bb, L.hist, words, L.hist_wx, b, "left", grey)
     end
+
+    -- The clock: big time, AM/PM top-aligned beside it, the words, the cursor.
+    local bb_base = floor(L.big_base + 0.5)
+    local ts = hour_digits(t.hour, ctx.twelve) .. ":" .. string.format("%02d", t.min)
+    local tw = D.text_size(L.big, ts)
+    bold_base(L.big, ts, left, bb_base, "left", D.BLACK)
+    if ctx.twelve then
+        local ab = floor(L.big_base - L.big_cap + ink_top(ctx, L.ampm, "M") + 0.5)
+        bold_base(L.ampm, t.hour < 12 and "AM" or "PM", left + tw + L.ampm_gap, ab, "left", D.BLACK)
+    end
+    local hw = hour_word(t.hour, not ctx.twelve)
+    local words = typed_words(t.hour, t.min, not ctx.twelve)
+    local lines = { words }
+    -- (the cursor may stand in the right margin, as a carriage runs past it)
+    if D.text_size(L.words, words) + L.sp + L.cw > L.wide + 0.5 * left then
+        lines = { hw, words:sub(#hw + 2) }
+    end
+    local wb, ww = L.words_base, 0
+    for i, l in ipairs(lines) do
+        wb = floor(L.words_base + (i - 1) * L.words_pitch + 0.5)
+        ww = D.text_baseline(bb, L.words, l, left, wb, "left", D.BLACK)
+    end
+    -- Solid block cursor, one space after the words, standing on the baseline.
+    local ch = floor(L.words_cap)
+    D.rect(bb, floor(left + ww + L.sp), wb - ch, max(4, floor(L.cw)), ch, D.BLACK)
 
     -- Folio.
     local page = floor((t.hour * 60 + t.min) / 10) + 1
-    D.text_baseline(bb, L.folio, "-- page " .. page .. " of 144 --", W / 2, floor(1540 * sy), "center", D.grey(LABEL))
+    D.text_baseline(bb, L.folio, "-- page " .. page .. " of 144 --", W / 2, floor(L.folio_base), "center", grey)
 end
 
 -- ================================================================ E6 lanky
 
 --[[
-One row, HH:MM, edge to edge: Six Caps digits stretched to the full screen
+One row, H:MM, edge to edge: Six Caps digits stretched to the full screen
 height (about 1:6 in portrait; landscape stretches less), with a colon of two
 tall ovals. The stretched glyphs are made once per layout (see
 D.stretch_bb) and kept in the store, where the screen frees them.
-The date and AM/PM live in the colon's column, in small tall caps: weekday
-and day above the ovals, AM/PM between them, the month below. 12-hour
-hours keep a leading zero, so the row never changes shape. Positions depend
-only on the screen size, font and options: nothing moves between minutes.
+The colon's column also carries the date, as one stack (THU / 10 / DEC)
+above the ovals, and AM/PM alone below them. Six Caps is thin, so they are
+set at a cap height of 10 % S, and the column widens to fit them (the
+digits give up a few per cent of their width). 12-hour hours have no
+leading zero: from 1 to 9 o'clock the row has four cells and is centred,
+with the same glyphs. Positions depend only on the area, font, options and
+the hour's digit count: nothing moves between minutes.
 ]]
 
 local E6_FONT = { "SixCaps.ttf", "Anton-Regular.ttf" }
@@ -913,15 +1238,15 @@ local E6_FB = "NotoSans-Bold.ttf"
 local E6_DAYS = { "MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN" }
 local E6_MONTHS = { "JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC" }
 
--- A tall oval between y0 and y1, centred on x, w wide. Spans.
-local function oval(out, x, y0, y1, w)
+-- A tall oval between y0 and y1, centred on x = 0, w wide. Spans.
+local function oval(out, y0, y1, w)
     local h = y1 - y0
     for y = floor(y0), floor(y1) do
         local t = (y + 0.5 - y0) / h
         if t > 0 and t < 1 then
             local hw = w / 2 * math.sqrt(1 - (2 * t - 1) ^ 2)
-            local a = floor(x - hw + 0.5)
-            local b = floor(x + hw + 0.5)
+            local a = floor(-hw + 0.5)
+            local b = floor(hw + 0.5)
             if b > a then out[#out + 1] = a; out[#out + 1] = y; out[#out + 1] = b - a end
         end
     end
@@ -929,15 +1254,42 @@ end
 
 local function lanky_layout(ctx)
     local D, W, H, st = ctx.D, ctx.W, ctx.H, ctx.store
-    local key = W .. "x" .. H .. "|" .. tostring(ctx.font)
+    local key = W .. "x" .. H .. (ctx.show_date and "d" or "") .. (ctx.twelve and "t" or "") .. "|" .. tostring(ctx.font)
     local L = st.e6
     if L and L.key == key then return L end
-    if st.e6s then D.free_glyphs(st.e6s) end
-    local u = min(W, H) / 1236
+    if st.e6s then D.free_glyphs(st.e6s); st.e6s = nil end
+    local S = S_of(ctx)
+    local u = S / 1236
     local mgx, mgy = floor(10 * u), floor(14 * u)
-    -- cells: digit, digit, colon (k wide), digit, digit; four small gaps
-    local k, gp = 0.34, 0.045
-    local c = (W - 2 * mgx) / (4 + k + 4 * gp)
+    local gp = 0.045                                   -- gap between cells, of a cell
+    local row_w = W - 2 * mgx
+
+    -- The column's words, measured first: they set the column's width.
+    local samples = {}
+    if ctx.show_date then
+        for _, d in ipairs(E6_DAYS) do samples[#samples + 1] = d end
+        for _, d in ipairs({ "28", "30", "08", "10" }) do samples[#samples + 1] = d end
+        for _, d in ipairs(E6_MONTHS) do samples[#samples + 1] = d end
+    end
+    if ctx.twelve then samples[#samples + 1] = "AM"; samples[#samples + 1] = "PM" end
+    local px = px_for(ctx, E6_FONT, E6_FB, 0.102 * S, "H", ctx.font)
+    local need = 0
+    if #samples > 0 then
+        local f = face(ctx, "e6_probe:" .. floor(px), E6_FONT, E6_FB, px, ctx.font)
+        for _, s in ipairs(samples) do need = max(need, (D.text_size(f, s))) end
+    end
+    -- cells: digit, digit, colon (x wide), digit, digit; four small gaps.
+    -- The column is at least 0.34 of a cell, and at most a fifth of the row.
+    local x = max(0.34 * row_w / (4.34 + 4 * gp), need / 0.92)
+    x = min(x, 0.2 * row_w)
+    local c = (row_w - x) / (4 + 4 * gp)
+    L = { key = key, c = c, colw = x * 0.92 }
+    if #samples > 0 then
+        -- (shrinks only if the column hit its limit: a narrow box)
+        L.f_col = fit_face(ctx, "e6_col:" .. key, E6_FONT, E6_FB, px, samples, L.colw, 0, ctx.font)
+        L.cap = ink_top(ctx, L.f_col, "H")
+    end
+
     local name = D.font_name(E6_FONT, E6_FB, ctx.font)
     local m = D.fit_digits(name, E6_FB, 1, false, c, 100000)
     local ink = max(1, m.top + m.bottom)
@@ -949,62 +1301,46 @@ local function lanky_layout(ctx)
         local ch = tostring(d)
         local g = D.own_glyph(m, ch)
         if g then
-            local bb = D.stretch_bb(g.bb, max(g.bb:getWidth(), c * 0.96), g.bb:getHeight() * f)
-            set.owned[#set.owned + 1] = bb
-            set.glyphs[ch] = { bb = bb, t = floor(g.t * f + 0.5) }
+            local sbb = D.stretch_bb(g.bb, max(g.bb:getWidth(), c * 0.96), g.bb:getHeight() * f)
+            set.owned[#set.owned + 1] = sbb
+            set.glyphs[ch] = { bb = sbb, t = floor(g.t * f + 0.5) }
         end
     end
     D.free_glyphs(m)
     st.e6s = set
-    L = { key = key, u = u, c = c }
     L.base = mgy + floor(m.top * f + 0.5)
+
+    -- Cell centres: five cells edge to edge, or four (12 h, 1-9 o'clock) centred.
     local gap = gp * c
-    local x = mgx
-    L.cx = {}
-    for i = 1, 5 do
-        local w = (i == 3) and k * c or c
-        L.cx[i] = x + w / 2
-        x = x + w + gap
+    local function centres(widths, x0)
+        local out, xx = {}, x0
+        for i, w in ipairs(widths) do out[i] = xx + w / 2; xx = xx + w + gap end
+        return out
     end
-    -- the colon: two tall ovals, each 30 % of the height
+    L.cx5 = centres({ c, c, x, c, c }, mgx)
+    L.cx4 = centres({ c, x, c, c }, (W - (3 * c + x + 3 * gap)) / 2)
+
+    -- Vertical: date stack above the ovals, AM/PM below; without them the
+    -- ovals keep their classic 15 % margins.
     local span = H - 2 * mgy
-    local cw = k * c
+    local pad = 0.025 * S
+    local r0, r1 = mgy + 0.15 * span, H - mgy - 0.15 * span
+    if ctx.show_date then
+        L.pitch = L.cap * 1.3
+        local ht = L.cap + 2 * L.pitch
+        r0 = mgy + ht + 2 * pad
+        L.date_top = mgy + pad + L.cap               -- first baseline
+    end
+    if ctx.twelve then
+        r1 = H - mgy - L.cap - 2 * pad
+        L.ampm_base = H - mgy - pad
+    end
+    local oh = 0.42 * (r1 - r0)
     L.colon = {}
-    L.t1 = { mgy + 0.15 * span, mgy + 0.45 * span }
-    L.t2 = { mgy + 0.55 * span, mgy + 0.85 * span }
-    oval(L.colon, L.cx[3], L.t1[1], L.t1[2], cw)
-    oval(L.colon, L.cx[3], L.t2[1], L.t2[2], cw)
-    L.colw = cw * 0.92
-    L.mgy = mgy
+    oval(L.colon, r0, r0 + oh, x)
+    oval(L.colon, r1 - oh, r1, x)
     st.e6 = L
     return L
-end
-
--- Cap height of a face (ink top of "H"), cached per face.
-local function cap_height(ctx, f)
-    local ch = ctx.store.e6_caps
-    if not ch then ch = {}; ctx.store.e6_caps = ch end
-    if not ch[f] then
-        local tmp = { face = f, glyphs = {}, owned = {} }
-        local g = ctx.D.own_glyph(tmp, "H")
-        local _, h = ctx.D.text_size(f, "H")
-        ch[f] = g and g.t or h * 0.6
-        ctx.D.free_glyphs(tmp)
-    end
-    return ch[f]
-end
-
--- Lines of small caps centred in the colon column between y0 and y1.
-local function column_lines(bb, ctx, L, key, samples, lines, y0, y1)
-    local D = ctx.D
-    local n = #lines
-    local f = fit_face(ctx, key, E6_FONT, E6_FB, (y1 - y0) / n * 0.95, samples, L.colw, 0, ctx.font)
-    local cap = cap_height(ctx, f)
-    local pitch = cap * 1.3
-    local top = (y0 + y1) / 2 - (cap + pitch * (n - 1)) / 2
-    for i = 1, n do
-        tracked_b(bb, ctx, f, lines[i], L.cx[3], floor(top + cap + pitch * (i - 1) + 0.5), "center", 0, D.BLACK)
-    end
 end
 
 local function paint_lanky(bb, ctx)
@@ -1012,32 +1348,32 @@ local function paint_lanky(bb, ctx)
     local L = lanky_layout(ctx)
     local set = st.e6s
     local hh, mm = ctx.logic.clock_parts(ctx.now, ctx.twelve)
-    if #hh < 2 then hh = "0" .. hh end            -- 12-hour: keep the row's shape
-    local digits = { hh:sub(1, 1), hh:sub(2, 2), nil, mm:sub(1, 1), mm:sub(2, 2) }
-    for i = 1, 5 do
+    local digits, cx, col
+    if #hh < 2 then
+        digits, cx, col = { hh, nil, mm:sub(1, 1), mm:sub(2, 2) }, L.cx4, 2
+    else
+        digits, cx, col = { hh:sub(1, 1), hh:sub(2, 2), nil, mm:sub(1, 1), mm:sub(2, 2) }, L.cx5, 3
+    end
+    for i = 1, #cx do
         local g = digits[i] and set.glyphs[digits[i]]
         if g then
             local w, h = g.bb:getWidth(), g.bb:getHeight()
-            bb:colorblitFrom(g.bb, floor(L.cx[i] - w / 2), L.base - g.t, 0, 0, w, h, D.BLACK)
+            bb:colorblitFrom(g.bb, floor(cx[i] - w / 2), L.base - g.t, 0, 0, w, h, D.BLACK)
         end
     end
+    local ccx = floor(cx[col] + 0.5)
     local sp = L.colon
-    for i = 1, #sp, 3 do D.rect(bb, sp[i], sp[i + 1], sp[i + 2], 1, D.BLACK) end
+    for i = 1, #sp, 3 do D.rect(bb, ccx + sp[i], sp[i + 1], sp[i + 2], 1, D.BLACK) end
 
-    -- date and AM/PM, small, in the colon's column
-    local pad = 18 * L.u
+    -- The date stack and AM/PM in the colon's column.
     if ctx.show_date then
-        local dsamples = {}
-        for _, d in ipairs(E6_DAYS) do dsamples[#dsamples + 1] = d end
-        for _, d in ipairs({ "28", "30", "08", "10" }) do dsamples[#dsamples + 1] = d end
-        column_lines(bb, ctx, L, "e6_day", dsamples,
-            { E6_DAYS[(t.wday + 5) % 7 + 1], tostring(t.day) }, L.mgy + pad, L.t1[1] - pad)
-        column_lines(bb, ctx, L, "e6_mon", E6_MONTHS,
-            { E6_MONTHS[t.month] }, L.t2[2] + pad, ctx.H - L.mgy - pad)
+        local lines = { E6_DAYS[(t.wday + 5) % 7 + 1], tostring(t.day), E6_MONTHS[t.month] }
+        for i = 1, 3 do
+            tracked_b(bb, ctx, L.f_col, lines[i], ccx, floor(L.date_top + (i - 1) * L.pitch + 0.5), "center", 0, D.BLACK)
+        end
     end
     if ctx.twelve then
-        column_lines(bb, ctx, L, "e6_ampm", { "AM", "PM" },
-            { t.hour < 12 and "AM" or "PM" }, L.t1[2] + pad, L.t2[1] - pad)
+        tracked_b(bb, ctx, L.f_col, t.hour < 12 and "AM" or "PM", ccx, floor(L.ampm_base + 0.5), "center", 0, D.BLACK)
     end
 end
 

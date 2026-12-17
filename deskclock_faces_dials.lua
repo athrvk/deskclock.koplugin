@@ -1,18 +1,21 @@
 --[[
 Desk clock faces, family "Dials": the time is read from position, not digits.
 
-  d1_quiet     Quiet     minimal analog with a lamp-cast shadow
+  d1_quiet     Quiet     minimal analog, one heavy bar at 12
   d3_sixty     Sixty     60 minute pearls round a big hour numeral
-  d6_funhouse  Funhouse  full-screen dial: numerals bent round an oval, the hour's
-                         cell black (ignores the side margin below)
 
-Layout comes from the mockup (mockups/D-dials.html), drawn for a 1236x1648
-screen and scaled by k = min(W/1236, H/1648) about the dial centre.
+The dial shapes come from the mockup (mockups/D-dials.html), drawn for a
+1236x1648 screen and scaled by k = min(W/1236, H/1648) about the dial centre.
+
+Text is NOT scaled by k: it is sized from S = min(W, H), so it reads from a
+desk. With k, a landscape screen (k = 0.75) shrank the date to ~1.5 mm. All
+text is solid black and upright (grey or hairline italic vanishes on e-ink).
 
 Family rules: ink stays at least 100 px (reference) from the side edges; the
 dial centre is at y=730 when the face has a foot line and y=800 when it has
-none; the foot line (date and/or AM/PM) is centred at
-y=1410 in grey G5 and shrunk to fit W - 220 px.
+none. The foot line (date and/or AM/PM) sits a fixed S-based gap under the
+dial's outer radius (505, the same for both faces), so its baseline does not
+move when you switch between the two; it is shrunk to fit W - 220 px.
 
 Static parts (ticks, rings, dot rows) are "baked" once into merged pixel-row
 spans and replayed each minute: the shapes are drawn through the toolkit into
@@ -42,11 +45,12 @@ local function geo(ctx, cy_ref)
         for k in pairs(st) do st[k] = nil end
         st.key = key
         st.k = min(ctx.W / 1236, ctx.H / 1648)
+        st.S = min(ctx.W, ctx.H)
         st.geo = {}
     end
     local g = st.geo[cy_ref]
     if not g then
-        g = { k = st.k, cx = ctx.W / 2, cy = ctx.H * cy_ref / 1648 }
+        g = { k = st.k, S = st.S, cx = ctx.W / 2, cy = ctx.H * cy_ref / 1648 }
         st.geo[cy_ref] = g
     end
     return st, g
@@ -155,9 +159,26 @@ local function replay(D, bb, baked)
     for i = 1, #r, 4 do D.rect(bb, r[i], r[i + 1], r[i + 2], r[i + 3], c) end
 end
 
--- "thu 10 dec"
+-- Text sizes, as fractions of S. D.face takes a LINE height, so each size is
+-- (wanted ink height / ink-per-em) * line-per-em of the face's own font:
+--   Inter Medium:              x 0.546 em, cap 0.728 em, line 1.211 em
+--   Instrument Serif Regular:  x 0.510 em, cap 0.720 em, line 1.300 em
+-- Tier 2 (date, AM/PM) is mixed case with an x-height of 4.0 % S (rule: at
+-- least 3.8 %; ~4 mm on a 6" screen, readable at arm's length).
+local X2 = 0.040
+local INTER_DATE = X2 / 0.546 * 1.211          -- line ~0.089 S (em ~0.073 S)
+local SERIF_DATE = X2 / 0.510 * 1.300          -- line ~0.102 S (em ~0.078 S)
+-- Sixty's ":45 PM" is part of the time, so a step above tier 2: cap 6 % S.
+local INTER_MIN = 0.060 / 0.728 * 1.211        -- line ~0.100 S (em ~0.082 S)
+-- The foot: its cap top sits FOOT_GAP under the dial's outer radius, and its
+-- baseline FOOT_CAP below that (the taller of the two fonts' caps), so both
+-- faces share one baseline whatever font each uses.
+local FOOT_GAP, FOOT_CAP = 0.045, 0.057
+local R_OUT = 505        -- mockup radius of the outermost dial ink (Quiet's batons; Sixty's pearls end at 507)
+
+-- "Thu 10 Dec" (never lower case: rule 4 of the design pass)
 local function date_text(ctx)
-    return ctx.logic.short_date_text(ctx.now):lower()
+    return ctx.logic.short_date_text(ctx.now)
 end
 
 -- " PM" after a time on the 12-hour clock, "" on the 24-hour clock.
@@ -166,15 +187,21 @@ local function ampm_suffix(ctx, hour)
     return (hour or ctx.t.hour) < 12 and " AM" or " PM"
 end
 
--- The foot line: "thu 10 dec  ·  PM" / "PM" / "thu 10 dec"; nil when empty.
+-- The foot line: "Thu 10 Dec  ·  PM" / "PM" / "Thu 10 Dec"; nil when empty.
 -- with_ampm: this face shows AM/PM in the foot (no digital readout).
+-- Also returns the strings to size it by: the line with "AM" and with "PM"
+-- (which is wider depends on the font), so a tight fit can't change the size
+-- at noon.
 local function foot(ctx, with_ampm)
     local s = ctx.show_date and date_text(ctx) or nil
+    local samples = { s }
     if with_ampm and ctx.twelve then
         local ap = ctx.logic.ampm(ctx.now)
-        s = s and (s .. "  \194\183  " .. ap) or ap
+        local pre = s and (s .. "  \194\183  ") or ""
+        samples = { pre .. "AM", pre .. "PM" }
+        s = pre .. ap
     end
-    return s
+    return s, samples
 end
 
 -- Text face cached per font override and size.
@@ -188,27 +215,41 @@ local function cached_face(ctx, slot, file, fallback, px, override)
     return st[slot]
 end
 
--- Face of px (device px) for `text`, shrunk so the text fits maxw. The user
--- font override (ctx.font) applies. Re-measured every frame (one TextWidget).
-local function fit_face(ctx, slot, file, fallback, px, text, maxw)
+-- Width of the widest of `samples` in face f.
+local function widest(D, f, samples)
+    local w = 0
+    for i = 1, #samples do w = max(w, (D.text_size(f, samples[i]))) end
+    return w
+end
+
+-- Face of px (device px, line height), shrunk so every string in `samples`
+-- fits maxw. The caller passes samples that don't change minute to minute
+-- (widest-case templates), so the size never jitters. The user font override
+-- (ctx.font) applies. Re-measured every frame (one or two TextWidgets).
+local function fit_face(ctx, slot, file, fallback, px, samples, maxw)
     local f = cached_face(ctx, slot, file, fallback, px, ctx.font)
-    local w = ctx.D.text_size(f, text)
+    local w = widest(ctx.D, f, samples)
     if w <= maxw then return f end
     local p = px
     for _ = 1, 3 do
         p = max(24, floor(p * maxw / w * 0.97))
         f = cached_face(ctx, slot .. "_fit", file, fallback, p, ctx.font)
-        w = ctx.D.text_size(f, text)
+        w = widest(ctx.D, f, samples)
         if w <= maxw or p <= 24 then break end
     end
     return f
 end
 
--- Draw the foot line (if any) centred at y=1410, fitted to W - 220 px.
-local function draw_foot(bb, ctx, g, text, slot, file, fallback, px)
+-- Draw the foot line (if any) in black, its baseline a fixed S-based distance
+-- under the dial (same for both faces), fitted to W - 220 px. line: the
+-- font's line height as a fraction of S.
+local function draw_foot(bb, ctx, g, text, samples, slot, file, fallback, line)
     if not text then return end
-    local f = fit_face(ctx, slot, file, fallback, sz(g, px), text, ctx.W - 2 * sz(g, 110))
-    ctx.D.text(bb, f, text, ctx.W / 2, ctx.H * 1410 / 1648, "center", G(ctx.D, 5))
+    local S = g.S
+    local f = fit_face(ctx, slot, file, fallback, line * S, samples, ctx.W - 2 * sz(g, 110))
+    -- keep the descenders on screen in a short box (a TRMNL strip)
+    local base = min(g.cy + sz(g, R_OUT) + (FOOT_GAP + FOOT_CAP) * S, ctx.H - 0.03 * S)
+    ctx.D.text_baseline(bb, f, text, ctx.W / 2, base, "center", ctx.D.BLACK)
 end
 
 -- Foot present -> dial centre at 730, else 800.
@@ -223,18 +264,19 @@ local INTER, SANS = { "Inter-Medium.ttf" }, "NotoSans-Regular.ttf"
 
 -- ================================================================ D1 Quiet
 
-local QUIET_FILE = { "InstrumentSerif-Italic.ttf", "Fraunces-SemiBold.ttf" }
+local QUIET_FILE = { "InstrumentSerif-Regular.ttf", "Fraunces-SemiBold.ttf" }
 
 local function paint_quiet(bb, ctx)
     local D, t = ctx.D, ctx.t
-    local ft = foot(ctx, true)
+    local ft, samples = foot(ctx, true)
     local _, g = geo(ctx, cy_for(ft))
     local cx, cy = g.cx, g.cy
     if not g.q_marks then
         g.q_marks = bake(ctx.W, ctx.H, function(b)
             local bw, bl = sz(g, 20), sz(g, 100)
-            D.rect(b, cx - sz(g, 31), cy - sz(g, 505), bw, bl, D.BLACK)   -- twin bar at 12
-            D.rect(b, cx + sz(g, 11), cy - sz(g, 505), bw, bl, D.BLACK)
+            -- 12 is one bar twice as wide: a twin bar read as the numeral "II"
+            local tw = sz(g, 40)
+            D.rect(b, cx - tw / 2, cy - sz(g, 505), tw, bl, D.BLACK)
             D.rect(b, cx + sz(g, 405), cy - bw / 2, bl, bw, D.BLACK)      -- 3
             D.rect(b, cx - bw / 2, cy + sz(g, 405), bw, bl, D.BLACK)      -- 6
             D.rect(b, cx - sz(g, 505), cy - bw / 2, bl, bw, D.BLACK)      -- 9
@@ -250,24 +292,23 @@ local function paint_quiet(bb, ctx)
     end
 
     local ha, ma = angles(t)
-    -- mlen: the shadow's minute hand is 14 shorter, so its offset tip never
-    -- reaches the 3 / 6 / 9 / 12 batons (inner ends at 405) at :00 :15 :30 :45
-    local function hands(off, c, mlen)
-        local hx, hy = pt(g, 270, ha)
-        local mx, my = pt(g, mlen, ma)
-        local tx, ty = pt(g, -60, ma)
-        D.line(bb, cx + off, cy + off, hx + off, hy + off, stroke(g, 42), c)
-        D.line(bb, tx + off, ty + off, mx + off, my + off, stroke(g, 26), c)
-    end
     replay(D, bb, g.q_dots)
-    hands(sz(g, 14), G(D, 11), 371)    -- the pale shadow, down-right, like a desk lamp
-    replay(D, bb, g.q_marks)           -- batons over the shadow: their black ends stay crisp
-    hands(0, D.BLACK, 385)
+    replay(D, bb, g.q_marks)
+    -- No drop shadow under the hands: on e-ink a pale copy reads as ghosting.
+    -- The minute hand reaches the marker ring (455, where the dots sit and
+    -- mid-way along the batons), so it points AT a marker rather than short
+    -- of it; the hour hand stays at 270 so the two are never confused.
+    local hx, hy = pt(g, 270, ha)
+    local mx, my = pt(g, 455, ma)
+    local tx, ty = pt(g, -60, ma)
+    D.line(bb, cx, cy, hx, hy, stroke(g, 42), D.BLACK)
+    D.line(bb, tx, ty, mx, my, stroke(g, 26), D.BLACK)
     D.disc(bb, cx, cy, sz(g, 38), D.BLACK)
     D.disc(bb, cx, cy, stroke(g, 11), D.WHITE)   -- pinhole
 
-    -- the face's only text: a small italic serif
-    draw_foot(bb, ctx, g, ft, "q_foot", { "InstrumentSerif-Italic.ttf" }, "NotoSerif-Italic.ttf", 68)
+    -- the face's only text: the date and AM/PM in the upright (roman) serif
+    draw_foot(bb, ctx, g, ft, samples, "q_foot", { "InstrumentSerif-Regular.ttf" }, "NotoSerif-Regular.ttf",
+        SERIF_DATE)
 end
 
 -- ================================================================ D3 Sixty
@@ -276,7 +317,7 @@ local SIXTY_FILE = { "Fraunces-SemiBold.ttf" }
 
 local function paint_sixty(bb, ctx)
     local D, t = ctx.D, ctx.t
-    local ft = foot(ctx, false)     -- the date only: AM/PM is in the minutes line
+    local ft, samples = foot(ctx, false)     -- the date only: AM/PM is in the minutes line
     local st, g = geo(ctx, cy_for(ft))
     local cx, cy = g.cx, g.cy
     if not g.s_px then
@@ -314,230 +355,35 @@ local function paint_sixty(bb, ctx)
     local hm = st.s_hour
     D.draw_cells(bb, hm, hh, cx, D.baseline_for(hm, cy - sz(g, 75)), D.BLACK)
 
-    D.line(bb, cx - sz(g, 60), cy + sz(g, 140), cx + sz(g, 60), cy + sz(g, 140), stroke(g, 8), G(D, 8))
+    local ry = cy + sz(g, 140)
+    D.line(bb, cx - sz(g, 60), ry, cx + sz(g, 60), ry, stroke(g, 8), G(D, 8))
+
+    -- ":45 PM" in black, cap 6 % S. Its size is fitted against a fixed
+    -- widest case (the font's widest digit twice, with " AM" and " PM"), so
+    -- it never changes from one minute to the next; it must stay inside the
+    -- ring (520 wide).
+    local S = g.S
+    local base_face = cached_face(ctx, "s_lab", INTER, SANS, INTER_MIN * S, ctx.font)
+    if st.s_wide_k ~= base_face then      -- once per font / size
+        local wd, wdw = "0", -1
+        for d = 0, 9 do
+            local w = D.text_size(base_face, tostring(d))
+            if w > wdw then wd, wdw = tostring(d), w end
+        end
+        st.s_wide, st.s_wide_k = ":" .. wd .. wd, base_face
+    end
+    local wide = ctx.twelve and { st.s_wide .. " AM", st.s_wide .. " PM" } or { st.s_wide }
+    local fl = fit_face(ctx, "s_lab", INTER, SANS, INTER_MIN * S, wide, sz(g, 520))
+    -- placed from the divider in S units, not k: the text grows faster than
+    -- the dial in landscape, and k offsets let it ride up onto the divider
     local ml = ":" .. mm .. ampm_suffix(ctx)
-    local fl = fit_face(ctx, "s_lab", INTER, SANS, sz(g, 84), ml, sz(g, 520))
-    D.text(bb, fl, ml, cx, cy + sz(g, 210), "center", G(D, 3))
-    draw_foot(bb, ctx, g, ft, "s_foot", INTER, SANS, 52)
-end
-
--- ================================================================ D6 Funhouse
-
---[[
-The whole screen is the dial. The twelve numerals are bent, like in a funhouse
-mirror, to fill twelve cells between the screen's edge and an egg-shaped
-opening in the middle. The current hour's cell is turned black. The hands live
-in the opening and telescope with it: the minute hand always ends on its rim,
-which carries the 60 minute marks.
-The bent numerals are drawn pixel by pixel once per layout, then reused.
-The one Dials face that ignores the family's 100 px side margin, on purpose.
-]]
-
-local FUN_FILE = { "Anton-Regular.ttf", "Inter-Black.ttf" }
-local FUN_FB = "NotoSans-Bold.ttf"
-
--- A numeral's ink as one picture, with a clear pixel all round, so the bender
--- below can read between pixels without checking bounds: pixels, width, height.
--- A lone "1" gets extra room at its sides, or it would be bent into a 7.
-local function numeral_ink(D, ffi, m, text)
-    local gap = floor(0.05 * m.cell)
-    local glyphs, w, h = {}, 0, 1
-    for i = 1, #text do
-        local g = D.own_glyph(m, text:sub(i, i))
-        if g then
-            glyphs[#glyphs + 1] = g.bb
-            w = w + g.bb:getWidth() + (#glyphs > 1 and gap or 0)
-            h = max(h, g.bb:getHeight())
-        end
-    end
-    local side = text == "1" and floor(w * 0.30) or 0
-    w = w + 2 * side
-    local ink = ffi.new("uint8_t[?]", (w + 3) * (h + 3))
-    local x = 1 + side
-    for _, b in ipairs(glyphs) do
-        local p, stride = ffi.cast("const uint8_t *", b.data), tonumber(b.stride)
-        for y = 0, b:getHeight() - 1 do
-            ffi.copy(ink + (y + 1) * (w + 3) + x, p + y * stride, b:getWidth())
-        end
-        x = x + b:getWidth() + gap
-    end
-    return ink, w, h
-end
-
--- Geometry, the bent numerals and the cells, for this screen size and font.
-local function fun_geo(ctx)
-    local st, D = ctx.store, ctx.D
-    local key = ctx.W .. "x" .. ctx.H .. "|" .. tostring(ctx.font)
-    local g = st.fh
-    if g and g.key == key then return g end
-    if st.fh_mask then D.free_glyphs(st.fh_mask) end
-    local ffi, Blitbuffer = require("ffi"), require("ffi/blitbuffer")
-    local W, H = ctx.W, ctx.H
-    local u = min(W, H) / 1236
-    local X, Y = W / 2, H / 2
-    g = { key = key, u = u, cx = X, cy = Y, rx = X * 0.56, ry = Y * 0.54 }
-    local rx, ry = g.rx, g.ry
-    local edge, gut, rim = 16 * u, 13 * u, 20 * u      -- clear space: screen edge, between cells, rim
-
-    local name = D.font_name(FUN_FILE, FUN_FB, ctx.font)
-    local m = D.fit_digits(name, FUN_FB, 1, false, 10000, 420 * u)
-    local ink, iw, ih, run = {}, {}, {}, {}
-    for i = 1, 12 do
-        ink[i], iw[i], ih[i] = numeral_ink(D, ffi, m, tostring(i))
-        run[i] = {}
-    end
-    D.free_glyphs(m)
-
-    -- Cells: the screen edge cut by the rays half-way between the hours, with
-    -- the corners as the 1|2, 4|5, 7|8 and 10|11 borders. So each edge has
-    -- three: one in the middle (+-bt or +-bs) and one on either side.
-    local bt, bs = math.tan(rad(15)) * Y, math.tan(rad(15)) * X
-    local mask = Blitbuffer.new(W, H, Blitbuffer.TYPE_BB8)
-    local out, stride = ffi.cast("uint8_t *", mask.data), tonumber(mask.stride)
-
-    -- One edge's share of row y, pixels a .. b-1. flat: top or bottom edge.
-    local function bend(y, a, b, flat, first, mid, last, outer_first)
-        if b <= a then return end
-        local dy = y + 0.5 - Y
-        local half, long, br = flat and Y or X, flat and X or Y, flat and bt or bs
-        local yy = (dy / ry) * (dy / ry)
-        local cur, from = 0, a
-        local P, w, h, e0, e1 = ink[mid], 1, 1, 0, 1
-        for x = a, b do
-            local k, t, q, e = 0, 1, 0, 0
-            if x < b then
-                local dx = x + 0.5 - X
-                q = (dx / rx) * (dx / rx) + yy
-                if q > 1 then
-                    t = (flat and abs(dy) or abs(dx)) / half
-                    e = (flat and dx or dy) / t
-                    k = e < -br and first or (e < br and mid or last)
-                end
-            end
-            if k ~= cur then
-                if cur > 0 then
-                    local r = run[cur]
-                    r[#r + 1] = from; r[#r + 1] = y; r[#r + 1] = x - from
-                end
-                cur, from = k, x
-                if k > 0 then
-                    P, w, h = ink[k], iw[k], ih[k]
-                    e0 = k == first and -long or (k == mid and -br or br)
-                    e1 = k == first and -br or (k == mid and br or long)
-                end
-            end
-            if k > 0 then
-                -- where in the numeral: along the edge, and from the rim (0)
-                -- to the screen edge (1) along the ray
-                local along = ((e - e0) * t - gut) / ((e1 - e0) * t - 2 * gut)
-                local tin = t / sqrt(q)
-                local across = ((t - tin) * half - rim) / ((1 - tin) * half - rim - edge)
-                if outer_first then across = 1 - across end
-                local sx, sy = across, along
-                if flat then sx, sy = along, across end
-                if sx >= 0 and sx <= 1 and sy >= 0 and sy <= 1 then
-                    sx, sy = sx * w + 0.5, sy * h + 0.5
-                    local ix, iy = floor(sx), floor(sy)
-                    local fx, fy = sx - ix, sy - iy
-                    local i = iy * (w + 3) + ix
-                    local v0 = P[i] + (P[i + 1] - P[i]) * fx
-                    local v1 = P[i + w + 3] + (P[i + w + 4] - P[i + w + 3]) * fx
-                    out[y * stride + x] = v0 + (v1 - v0) * fy
-                end
-            end
-        end
-    end
-    for y = 0, H - 1 do
-        -- the diagonals split the row: left edge | top or bottom | right edge
-        local dx = abs(y + 0.5 - Y) / Y * X
-        local a, b = floor(X - dx + 0.5), floor(X + dx + 0.5)
-        bend(y, 0, a, false, 10, 9, 8, true)
-        if y < Y then bend(y, a, b, true, 11, 12, 1, true) else bend(y, a, b, true, 7, 6, 5, false) end
-        bend(y, b, W, false, 2, 3, 4, false)
-    end
-    g.run = run
-    st.fh_mask = { glyphs = {}, owned = { mask } }      -- top level: freed with the store
-
-    -- minute marks on the rim, a fat one every five minutes
-    g.marks = bake(W, H, function(b)
-        for i = 0, 59 do
-            local t = rad(i * 6)
-            local s, c = sin(t), -cos(t)
-            local R = 1 / sqrt((s / rx) ^ 2 + (c / ry) ^ 2) - 12 * u
-            local five = i % 5 == 0
-            local len, w = (five and 44 or 24) * u, max(4, (five and 14 or 6) * u)
-            bar(D, b, X + s * (R - len), Y + c * (R - len), X + s * R, Y + c * R, w, D.BLACK)
-        end
-    end)
-    st.fh = g
-    return g
-end
-
--- Distance from the centre to the rim at angle a (degrees).
-local function fun_rim(g, a)
-    local t = rad(a)
-    return 1 / sqrt((sin(t) / g.rx) ^ 2 + (cos(t) / g.ry) ^ 2)
-end
-
--- A hand like a drop of syrup: thin at the hub (w0), fat and round at the end.
-local function drop(D, bb, g, a, len, w0, w1, c)
-    local n = ceil(len / max(2, 5 * g.u))
-    for i = 0, n do
-        local f = i / n
-        local x, y = D.polar(g.cx, g.cy, f * (len - w1 / 2), rad(a))
-        D.disc(bb, x, y, (w0 + (w1 - w0) * f * f) / 2, c)
-    end
-end
-
-local function paint_funhouse(bb, ctx)
-    local D, t, st = ctx.D, ctx.t, ctx.store
-    local g = fun_geo(ctx)
-    local u = g.u
-    local mask = st.fh_mask.owned[1]
-    bb:colorblitFrom(mask, 0, 0, 0, 0, ctx.W, ctx.H, D.BLACK)
-    local r = g.run[(t.hour - 1) % 12 + 1]              -- this hour: white on black
-    for i = 1, #r, 3 do bb:invertRect(r[i], r[i + 1], r[i + 2], 1) end
-    replay(D, bb, g.marks)
-
-    local ha, ma = angles(t)
-    local ml, hl = fun_rim(g, ma) - 66 * u, fun_rim(g, ha) * 0.60
-    drop(D, bb, g, ma, ml, 14 * u, 44 * u, D.BLACK)
-
-    -- date / AM/PM where neither hand is: under the hub if it fits there, else
-    -- over it, else to its right or left (or wherever there is most room)
-    local ft = foot(ctx, true)
-    if ft then
-        ft = ft:upper()
-        local f = fit_face(ctx, "fh_foot", FUN_FILE, FUN_FB, 84 * u, ft, min(g.rx, g.ry) * 0.62)
-        local tw, th = D.text_size(f, ft)
-        local bx, by, best = nil, nil, -huge
-        for _, at in ipairs({ { 0, 1 }, { 0, -1 }, { 1, 0 }, { -1, 0 } }) do
-            local x, y = g.cx + at[1] * g.rx * 0.50, g.cy + at[2] * g.ry * 0.52
-            local room = huge                           -- to the nearest hand, in px
-            for _, h in ipairs({ { ma, ml, 22 * u }, { ha, hl, 50 * u } }) do
-                for i = 1, 12 do
-                    local px, py = D.polar(g.cx, g.cy, h[2] * i / 12, rad(h[1]))
-                    local ex, ey = max(0, abs(px - x) - tw / 2), max(0, abs(py - y) - th * 0.36)
-                    room = min(room, sqrt(ex * ex + ey * ey) - h[3])
-                end
-            end
-            if room > best then bx, by, best = x, y, room end
-            if room >= 14 * u then break end
-        end
-        D.text(bb, f, ft, bx, by, "center", D.BLACK)
-    end
-
-    drop(D, bb, g, ha, hl + 10 * u, 44 * u, 110 * u, D.WHITE)   -- halo over the minute hand
-    drop(D, bb, g, ha, hl, 24 * u, 90 * u, D.BLACK)
-    D.disc(bb, g.cx, g.cy, 40 * u, D.BLACK)
-    D.disc(bb, g.cx, g.cy, 14 * u, D.WHITE)
+    D.text_baseline(bb, fl, ml, cx, ry + stroke(g, 8) / 2 + 0.035 * S + 0.060 * S, "center", D.BLACK)
+    draw_foot(bb, ctx, g, ft, samples, "s_foot", INTER, SANS, INTER_DATE)
 end
 
 return {
     { id = "d1_quiet", name = "Quiet",
-      file = QUIET_FILE, fallback = "NotoSerif-Italic.ttf", paint = paint_quiet },
+      file = QUIET_FILE, fallback = "NotoSerif-Regular.ttf", paint = paint_quiet },
     { id = "d3_sixty", name = "Sixty",
       file = SIXTY_FILE, fallback = "NotoSerif-Bold.ttf", paint = paint_sixty },
-    { id = "d6_funhouse", name = "Funhouse",
-      file = FUN_FILE, fallback = FUN_FB, paint = paint_funhouse },
 }

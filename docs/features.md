@@ -6,7 +6,7 @@
 
 It turns your Kindle into an e-ink clock that shows the time and one thing more: what's next. *Supper 7:30.* When it's time to go, it tells you. There's nothing to scroll and nothing to check.
 
-- **25 clock faces** on a paper-like screen that doesn't glow.
+- **24 clock faces** on a paper-like screen that doesn't glow.
 - **[What's next](whats-next.md):** one line with the next thing in your day, and reminders you can't miss.
 - **[Your TRMNL screen](trmnl.md)** beside the clock, all day or when your list says (Kindle only).
 - **A timer and a focus timer,** one tap away.
@@ -20,7 +20,7 @@ Everything but the clock is optional. It works without an account and without Wi
 - 🔔 **Its reminders are hard to miss and easy to dismiss.** The whole screen turns black with a few words: *Pack up. Run in 20 min*. If you like, the screen flashes and the front light blinks. One tap and it's gone.
 - 📖 **It leads you back to your book.** In the evening, the cover of the book you're reading can stand beside the clock, with how far you are.
 - 🪧 **It can show your [TRMNL](https://trmnl.com) screen,** with the live clock in it, all day or when your list says (Kindle only). [How](trmnl.md). The plugin works with TRMNL, but isn't made by them.
-- 🕰 **It looks like a real object on your desk.** E-ink has no backlight and no flicker. The faces range from word clocks and a chalkboard to a newspaper front page and a funhouse-mirror dial.
+- 🕰 **It looks like a real object on your desk.** E-ink has no backlight and no flicker. The faces range from word clocks and a chalkboard to a newspaper front page.
 - 🔋 **It barely touches the battery.**
   - The Kindle sleeps between minutes and wakes itself on a hardware alarm.
   - It goes online only for what you set up, a few times a day. Without that, never.

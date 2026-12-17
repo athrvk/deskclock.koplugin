@@ -9,14 +9,14 @@ It turns your Kindle into an e-ink clock that shows the time and one thing more:
 <p align="center">
   <a href="https://github.com/athrvk/deskclock.koplugin/releases/latest"><b>Download the latest release</b></a>
   &nbsp;·&nbsp; <a href="#install">Install in a minute</a>
-  &nbsp;·&nbsp; <a href="docs/faces.md">See all 25 faces</a>
+  &nbsp;·&nbsp; <a href="docs/faces.md">See all 24 faces</a>
 </p>
 
 <a id="why-youll-like-it"></a><a id="whats-next"></a>
 
 ## What it does
 
-- **25 clock faces,** from big digits and word clocks to a chalkboard and a newspaper front page. [All faces](docs/faces.md).
+- **24 clock faces,** from big digits and word clocks to a chalkboard and a newspaper front page. [All faces](docs/faces.md).
 - **What's next:** one line under the clock with the next thing in your day, and full-screen reminders you can't miss. You write your day once, in a small file: [how](docs/whats-next.md), with [an example](docs/my-day-example.json).
 - **A timer and a 25/5 focus timer,** one tap away. [Timers](docs/timers.md).
 - **Your book beside the clock,** if you like: the cover of what you're reading, with how far you are.
@@ -38,7 +38,7 @@ Everything but the clock is optional. It works without an account and without Wi
 | **Which screens** | Any screen your server sends | Only screens with that box, so the clock is never hidden |
 | **Between updates** | KOReader stays awake (Keep alive, auto-suspend off); Wi-Fi can turn off between fetches | The Kindle deep-sleeps between minutes |
 | **Updates** | At the refresh rate your server sets; a tap or page-turn can fetch the next screen | On a schedule: at least 15 min apart, at most 24 checks a day, none in quiet hours |
-| **Extras** | Playlist paging (`Special-Function` header), gesture actions, refresh-type choice | What's next, reminders, timers, 25 faces, book cover |
+| **Extras** | Playlist paging (`Special-Function` header), gesture actions, refresh-type choice | What's next, reminders, timers, 24 faces, book cover |
 | **Devices** | Kindle, Kobo and other KOReader devices | TRMNL on Kindle only; the clock also on Kobo, PocketBook, Android and desktop |
 
 **Use TRMNL's plugin** if you want only a dashboard, any TRMNL screen as your server draws it with no part given to a clock, a Kobo or another non-Kindle device, refreshes more often than every 15 minutes, or tapping to the next screen. **Use this one** for a clock on your desk that also shows your day, and a TRMNL screen beside it.
@@ -86,7 +86,7 @@ Portrait and landscape both work: the clock opens in whichever way KOReader is t
 <a id="all-25-faces"></a><a id="timers-and-focus"></a><a id="battery-measured-not-guessed"></a>
 
 - [Everything it does](docs/features.md)
-- [All 25 faces](docs/faces.md)
+- [All 24 faces](docs/faces.md)
 - [Timers and focus](docs/timers.md)
 - [What's next and reminders](docs/whats-next.md)
 - [TRMNL](docs/trmnl.md)

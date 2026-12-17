@@ -130,7 +130,7 @@ After a change, the clock picks it up at its next check, or at once with **Sync 
 | Family | Names, with how they look |
 |---|---|
 | Digits | `classic` (one line), `classic-stacked`, `serif`, `bold`, `handwritten`, `calligraphy` (all stacked), `serif-left`, `calligraphy-right` (stacked, flush left or right), `handwritten-staggered` (hours left, minutes right), `bold-corners`, `words` (the time spelled out) |
-| Dials | `quiet` (hairline dial), `sixty` (ring of 60 ticks), `funhouse` (bent numerals) |
+| Dials | `quiet` (hairline dial), `sixty` (ring of 60 ticks) |
 | Type | `letter-grid` (word clock), `fuzzy-time` ("nearly ten past ten"), `poster` (giant minutes), `desk-gazette` (newspaper), `typewriter`, `lanky` (stretched digits) |
 | Ambient | `day-grid` (the day in 10-minute cells), `horizon` (sun over a horizon), `tally-wall`, `chalkboard`, `field-watch` (digits with weather, book and reading streak) |
 

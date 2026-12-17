@@ -34,7 +34,7 @@ M.FACES = {
     ["handwritten"] = "hand", ["calligraphy"] = "callig", ["serif-left"] = "serif_left",
     ["calligraphy-right"] = "callig_right", ["handwritten-staggered"] = "hand_stagger",
     ["bold-corners"] = "bold_corners", ["words"] = "words",
-    ["quiet"] = "d1_quiet", ["sixty"] = "d3_sixty", ["funhouse"] = "d6_funhouse",
+    ["quiet"] = "d1_quiet", ["sixty"] = "d3_sixty",
     ["letter-grid"] = "e1_grid", ["fuzzy-time"] = "e2_fuzzy", ["poster"] = "e3_poster",
     ["desk-gazette"] = "e4_gazette", ["typewriter"] = "e5_typewriter", ["lanky"] = "e6_lanky",
     ["day-grid"] = "f1_daygrid", ["horizon"] = "f4_horizon", ["tally-wall"] = "f5_tally", ["chalkboard"] = "f6_chalk",
