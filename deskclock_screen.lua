@@ -44,24 +44,26 @@ local floor, max, min = math.floor, math.max, math.min
 -- digit_w: digit width as a part of the screen width (default: the frame);
 -- row_gap: ink gap between stacked rows as a part of the height (default: the
 -- frame margin); cap_file/cap_fallback: font of the date/AM-PM line (default:
--- the face's own); cap_upper: that line in capitals; jitter: hand-lettered
--- baseline (each digit sits a little up or down, always the same way).
+-- the face's own; AM/PM beside the time uses it too); cap_upper: that line in
+-- capitals; jitter: hand-lettered baseline (each digit sits a little up or
+-- down, always the same way).
 local FACES = {
     { id = "classic", name = "Classic", file = "Inter-Medium.ttf", fallback = "NotoSans-Regular.ttf", layout = "single", sep = "none" },
     { id = "classic_stack", name = "Classic Stacked", file = "Inter-Medium.ttf", fallback = "NotoSans-Regular.ttf", layout = "stacked", sep = "none" },
     { id = "serif", name = "Serif", file = "Fraunces-SemiBold.ttf", fallback = "NotoSerif-Regular.ttf", layout = "stacked", sep = "bar",
-        row_gap = 0.075, cap_file = "InstrumentSerif-Italic.ttf", cap_fallback = "NotoSerif-Italic.ttf" },
+        row_gap = 0.075, cap_file = "InstrumentSerif-Regular.ttf", cap_fallback = "NotoSerif-Regular.ttf" },
     { id = "bold", name = "Bold", file = "Inter-Black.ttf", fallback = "NotoSans-Bold.ttf", layout = "stacked", sep = "rule",
         row_gap = 0.07, cap_file = "Inter-Medium.ttf", cap_fallback = "NotoSans-Regular.ttf", cap_upper = true },
     { id = "hand", name = "Handwritten", file = "Caveat-Medium.ttf", fallback = "NotoSans-Regular.ttf", layout = "stacked", sep = "none",
         jitter = true },
-    { id = "callig", name = "Calligraphy", file = "KaushanScript-Regular.ttf", fallback = "NotoSerif-BoldItalic.ttf", layout = "stacked", sep = "dots",
-        row_gap = 0.08 },
+    -- Kaushan's small capitals read wrongly ("PM" as "PN"): date and AM/PM in Inter.
+    { id = "callig", name = "Calligraphy", file = "KaushanScript-Regular.ttf", fallback = "NotoSerif-BoldItalic.ttf", layout = "stacked", sep = "none",
+        row_gap = 0.08, cap_file = "Inter-Medium.ttf", cap_fallback = "NotoSans-Regular.ttf", cap_upper = true },
     -- Alignment variants of the stacked faces (align: left, right, stagger, corners).
     { id = "serif_left", name = "Serif Left", file = "Fraunces-SemiBold.ttf", fallback = "NotoSerif-Regular.ttf", layout = "stacked", sep = "bar", align = "left",
-        digit_w = 0.78, row_gap = 0.075, cap_file = "InstrumentSerif-Italic.ttf", cap_fallback = "NotoSerif-Italic.ttf" },
-    { id = "callig_right", name = "Calligraphy Right", file = "KaushanScript-Regular.ttf", fallback = "NotoSerif-BoldItalic.ttf", layout = "stacked", sep = "dots", align = "right",
-        digit_w = 0.78, row_gap = 0.08 },
+        digit_w = 0.78, row_gap = 0.075, cap_file = "InstrumentSerif-Regular.ttf", cap_fallback = "NotoSerif-Regular.ttf" },
+    { id = "callig_right", name = "Calligraphy Right", file = "KaushanScript-Regular.ttf", fallback = "NotoSerif-BoldItalic.ttf", layout = "stacked", sep = "none", align = "right",
+        digit_w = 0.78, row_gap = 0.08, cap_file = "Inter-Medium.ttf", cap_fallback = "NotoSans-Regular.ttf", cap_upper = true },
     { id = "hand_stagger", name = "Handwritten Staggered", file = "Caveat-Medium.ttf", fallback = "NotoSans-Regular.ttf", layout = "stacked", sep = "none", align = "stagger",
         digit_w = 0.72, row_gap = 0.03, jitter = true },
     { id = "bold_corners", name = "Bold Corners", file = "Inter-Black.ttf", fallback = "NotoSans-Bold.ttf", layout = "stacked", sep = "none", align = "corners",
@@ -170,33 +172,79 @@ local function edge_overhang(face, s, align)
     return max(0, min(oh, w / 2))
 end
 
--- The info line (date and/or AM/PM): font, size by measured x-height (cap
--- height for an all-caps line), cap height and descent. Sets L.f_info,
--- L.info_upper, L.cap_h, L.info_desc.
-local function info_setup(L, face_def, override, W, H, show_date, twelve)
+-- Text sizes come from S = min(W, H) of the area the face draws in, never from
+-- the height alone: a desk clock is read from arm's length, and landscape must
+-- not make the small text smaller than upright. Tier 2 (date, AM/PM): cap
+-- height 4.5 % of S, or x-height 3.8 % of S for mixed case (about 2-3 mm on
+-- a 6" screen read at 70 cm is too small to glance at).
+local T2_CAP, T2_X = 0.045, 0.038
+-- AM/PM beside the digits: about a third of the digit height where it fits,
+-- never under a fifth (the digits shrink a little first) nor under tier 2.
+local AMPM_F, AMPM_MIN = 0.32, 0.20
+
+-- A face of font `name` whose "H" ink (or "x" ink when x_height) is at least
+-- px tall: sized from a probe, then nudged up, because rounding at small
+-- sizes can leave it a pixel under the floor. Returns face, size (nil if the
+-- font lacks the letter).
+local function ink_face(name, fb, px, x_height)
+    local code = x_height and 120 or 72
+    local g = font_glyph(get_face(name, PROBE, fb), code)
+    if not g then return nil end
+    local size = max(8, math.ceil(PROBE * px / g.t))
+    local face = get_face(name, size, fb)
+    for _ = 1, 4 do
+        local h = font_glyph(face, code)
+        if not h or h.t >= px then break end
+        size = size + max(1, floor(size * 0.02))
+        face = get_face(name, size, fb)
+    end
+    return face, size
+end
+
+-- Font of the date and AM/PM: the face's cap_file, else its own.
+local function info_font(face_def, override)
     local file, cfb = face_def.file, face_def.fallback
     if face_def.cap_file then file, cfb = face_def.cap_file, face_def.cap_fallback or cfb end
-    local cname = D.font_name(file, cfb, override)
+    return D.font_name(file, cfb, override), cfb
+end
+
+-- The info line under the digits (the date; Words adds AM/PM, having no
+-- digits to put it beside): tier 2 of S, smaller only if it would not fit
+-- maxw. Sets L.f_info, L.info_upper, L.cap_h, L.info_desc.
+local function info_setup(L, face_def, override, S, maxw, show_date, with_ampm)
+    local cname, cfb = info_font(face_def, override)
     local upper = face_def.cap_upper and true or false
-    local sample = (show_date and twelve and ("Wed 30 Sep" .. SEP .. "PM")) or (show_date and "Wed 30 Sep") or "PM"
+    local sample = (show_date and with_ampm and ("Wed 30 Sep" .. SEP .. "PM")) or (show_date and "Wed 30 Sep") or "PM"
     if upper then sample = sample:upper() end
-    local maxw = W - 2 * floor(W * 0.07)
-    local pf = get_face(cname, PROBE, cfb)
-    local g = font_glyph(pf, upper and 72 or 120)   -- "H" or "x"
-    local face
-    if g then
-        local size = max(8, min(200, floor(PROBE * H * (upper and 0.022 or 0.019) / g.t)))
-        face = get_face(cname, size, cfb)
+    local face, size = ink_face(cname, cfb, (upper and T2_CAP or T2_X) * S, not upper)
+    if face then
         local tw = D.text_size(face, sample)
         if tw > maxw then face = get_face(cname, max(8, floor(size * maxw / tw)), cfb) end
     else
-        face = fit_text(cname, { sample }, W * (show_date and 0.5 or 0.12), H * 0.045, cfb)
+        face = fit_text(cname, { sample }, maxw, S * 0.07, cfb)
     end
     local hgt, asc = face.ftsize:getHeightAndAscender()
     local hg = font_glyph(face, 72)
     L.f_info, L.info_upper = face, upper
     L.cap_h = hg and hg.t or floor(asc * 0.75)
     L.info_desc = upper and 0 or max(0, hgt - asc)
+end
+
+-- AM/PM beside the digits, in the info font, capitals, cap height `cap`
+-- (measured). Returns face, measured cap height, width of the wider of the two.
+local function ampm_face(face_def, override, cap)
+    local cname, cfb = info_font(face_def, override)
+    local f = ink_face(cname, cfb, cap) or fit_text(cname, { "PM" }, cap * 4, cap * 1.4, cfb)
+    local hg = font_glyph(f, 72)
+    -- (+ the ink a slanted "M" hangs past its advance)
+    local w = max(D.text_size(f, "AM"), D.text_size(f, "PM")) + edge_overhang(f, "M", "right")
+    return f, hg and hg.t or cap, w
+end
+
+-- Space between the digit ink and AM/PM.
+local AMPM_GAP = 0.45
+local function ampm_gap(cap)
+    return floor(AMPM_GAP * cap)
 end
 
 -- ---------------------------------------------------------------- widget
@@ -244,11 +292,14 @@ function ClockScreen:setSize(W, H)
     local pf = get_face("cfont", PROBE)
     local lh = pf.ftsize:getHeightAndAscender()
     local function ui_face(font, px) return get_face(font, max(8, floor(PROBE * px / lh))) end
-    self.f_label = ui_face("cfont", H * 0.034)
-    self.f_button = ui_face("tfont", min(W, H) * 0.046)   -- the control strip: the same size upright
-    self.f_arrow = ui_face("tfont", min(W, H) * 0.085)
-    self.f_note = ui_face("cfont", min(W, H) * 0.04)
-    self.f_clock_small = ui_face("cfont", H * 0.045)
+    local S = min(W, H)
+    self.f_button = ui_face("tfont", S * 0.046)   -- the control strip: the same size upright
+    self.f_arrow = ui_face("tfont", S * 0.085)
+    self.f_note = ui_face("cfont", S * 0.04)
+    -- "tap to dismiss": a hint (tier 3, cap 3 % of S); the wall clock under
+    -- the countdown: tier 2 and a little more (see T2_CAP).
+    self.f_label = ink_face("cfont", nil, S * 0.032) or ui_face("cfont", S * 0.05)
+    self.f_clock_small = ink_face("cfont", nil, S * 0.05) or ui_face("cfont", S * 0.07)
     self.ges_events = {
         Tap = { GestureRange:new{ ges = "tap", range = Geom:new{ x = 0, y = 0, w = W, h = H } } },
     }
@@ -280,33 +331,44 @@ function ClockScreen:layout(face_def, show_date, override, area)
     local S = self:ringSize()
     L.tm = fit_digits(name, fb, 2, false, S * 0.56, S * 0.34)
     L.f_done = fit_text(name, { "Done" }, W * 0.70, H * 0.22, fb)
-    L.f_phase = fit_text(name, { "LONG BREAK" }, W * 0.70, H * 0.075, fb)
+    L.f_phase = fit_text(name, { "LONG BREAK", "POMODORO" }, W * 0.80, min(W, H) * 0.10, fb)
+    -- paused: one size for every phase, so the widest sets it
+    L.f_paused = fit_text(name, { "LONG BREAK" .. SEP .. "PAUSED" }, W * 0.90, min(W, H) * 0.10, fb)
     self.cache[key] = L
     return L
 end
 
 --[[
 Clock layout of the Digits faces. One frame: margin M = 7 % of the width on
-every side. The info line (date and/or AM/PM) sits G = 4.5 % of the height
-under the lowest digit ink, on the face's alignment axis; digits + info line
-are centred as one group, lifted 1 % above the middle. Words and Bold Corners
-pin the info line to the bottom of the frame instead.
+every side. The date line sits G = 5 % of S under the lowest digit ink, on the
+face's alignment axis; digits + date line are centred as one group, lifted 1 %
+above the middle. Words and Bold Corners pin the date line to the bottom of
+the frame instead.
+In 12-hour mode AM/PM belongs to the time, not the date line: after the
+minutes on Classic (baseline-aligned), beside the hour row on the stacked
+faces (top-aligned with the digit ink, on the open side). Words has no digits
+and keeps it on its line. It is about a third of the digit height where there
+is room beside the widest hour ("10".."12"), never under tier 2; if even that
+does not fit, the digits shrink.
 Every position depends only on the layout key (face, date, 12h, font), so
 nothing moves from minute to minute: rows use the ink box of all ten digits.
+(The hour row and AM/PM may move on the hour.)
 ]]
 function ClockScreen:clockLayout(L, face_def, name, fb, override, show_date, twelve)
     local W, H = L.W, L.H
+    local S = min(W, H)
     local M = floor(W * 0.07)
-    local G = H * 0.045
+    local G = S * 0.05
     local fw = W - 2 * M
     local mid = H / 2 - H * 0.01
     local a = face_def.align
-    local strip = show_date or twelve
+    local words = face_def.layout == "words"
+    local strip = show_date or (words and twelve)
     L.M, L.align = M, a
     local info_h, desc = 0, 0
     if strip then
-        info_setup(L, face_def, override, W, H, show_date, twelve)
-        L.show_date, L.twelve = show_date, twelve
+        info_setup(L, face_def, override, S, fw, show_date, words and twelve)
+        L.show_date, L.info_ampm = show_date, words and twelve
         info_h, desc = G + L.cap_h, L.info_desc
         if a == nil then L.info_x, L.info_align = W / 2, "center"
         elseif a == "left" then L.info_x, L.info_align = M, "left"
@@ -318,17 +380,25 @@ function ClockScreen:clockLayout(L, face_def, name, fb, override, show_date, twe
     local function group_top(h)
         return max(M, min(mid - h / 2, H - M - desc - h))
     end
+    local t2 = T2_CAP * S
 
     if face_def.layout == "single" then
-        -- HH:MM on one line. The colon is narrow and optically centred, so fit
-        -- to a little more than the frame, then shrink until "00:00" fits.
+        -- HH:MM on one line (+ AM/PM). The colon is narrow and optically
+        -- centred, so fit to a little more than the frame, then shrink until
+        -- "00:00" (and AM/PM) fits. Up to 40 % of the height: in landscape the
+        -- width is the limit, not a fixed share of the height.
         local m, wtry = nil, fw * 1.06
-        for i = 1, 6 do
-            m = fit_digits(name, fb, 4, true, wtry, min(H * 0.22, avail))
+        for i = 1, 8 do
+            m = fit_digits(name, fb, 4, true, wtry, min(H * 0.40, avail))
             local cg = own_glyph(m, ":")
             m.colon_cell = floor((cg and cg.bb:getWidth() or m.cell * 0.25) + 0.20 * m.cell)
             local w = D.cells_width(m, "00:00")
-            if w <= fw or i == 6 then break end
+            if twelve then
+                local f, cap, aw = ampm_face(face_def, override, max(t2, AMPM_F * m.top))
+                L.f_ampm, L.ampm_cap, L.ampm_w, L.ampm_gap = f, cap, aw, ampm_gap(cap)
+                w = w + L.ampm_gap + aw
+            end
+            if w <= fw or i == 8 then break end
             free_glyphs(m)
             wtry = wtry * fw / w * 0.99
         end
@@ -341,21 +411,54 @@ function ClockScreen:clockLayout(L, face_def, name, fb, override, show_date, twe
         L.info_base = floor(y0 + ink + info_h)
     elseif face_def.layout == "stacked" then
         local dw = face_def.digit_w and W * face_def.digit_w or fw
+        local bottom = strip and (H - M - L.cap_h - G) or (H - M)   -- corners
+        local gap = face_def.row_gap and H * face_def.row_gap or M
+        local function fit_rows(w)
+            if a == "corners" then
+                -- hours top-left, minutes bottom-right, date line pinned under them
+                return fit_digits(name, fb, 2, false, w, (bottom - M - H * 0.08) / 2)
+            end
+            local row_h = (avail - gap) / 2
+            -- the jitter reaches 2 units above and below the ink box
+            if face_def.jitter then row_h = row_h / (1 + 4 * JIT_F) end
+            return fit_digits(name, fb, 2, false, w, row_h)
+        end
+        local m
+        for i = 1, 5 do
+            m = fit_rows(dw)
+            if not twelve then break end
+            -- AM/PM beside the widest hour row: as big as the room left in
+            -- the frame allows, up to AMPM_F of the digit height, at least tier 2.
+            local hour = 0
+            for _, hh in ipairs({ "10", "11", "12" }) do
+                hour = max(hour, D.cells_width(m, hh) - inset(m, hh:sub(1, 1)) - inset(m, hh:sub(-1)))
+            end
+            local f, cap, aw = ampm_face(face_def, override, t2)
+            -- a cap height c takes c x per of the width (AM/PM and its gap)
+            local per = aw / cap + AMPM_GAP
+            local c_min = max(t2, AMPM_MIN * m.top)
+            local room = fw - hour
+            if room >= c_min * per or i == 5 then
+                local want = max(t2, min(AMPM_F * m.top, room / per * 0.97))
+                if want > cap * 1.03 then f, cap, aw = ampm_face(face_def, override, want) end
+                L.f_ampm, L.ampm_cap, L.ampm_w, L.ampm_gap = f, cap, aw, ampm_gap(cap)
+                break
+            end
+            -- Shrink the digits by r: the hour takes hour x r, AM/PM at least
+            -- max(t2, AMPM_MIN x top x r) x per. (From the width the digits
+            -- have now: they may be held by the height.)
+            local a_min = AMPM_MIN * m.top * per
+            local r = fw / (hour + a_min)
+            if a_min * r < t2 * per then r = (fw - t2 * per) / hour end
+            dw = D.cells_width(m, "00") * r * 0.99
+            free_glyphs(m)
+        end
+        L.m = m
         if a == "corners" then
-            -- hours top-left, minutes bottom-right, info line pinned under them
-            local bottom = strip and (H - M - L.cap_h - G) or (H - M)
-            local m = fit_digits(name, fb, 2, false, dw, (bottom - M - H * 0.08) / 2)
-            L.m = m
             L.base1 = floor(M + m.top)
             L.base2 = floor(bottom - m.bottom)
             L.info_base = H - M
         else
-            local gap = face_def.row_gap and H * face_def.row_gap or M
-            local row_h = (avail - gap) / 2
-            -- the jitter reaches 2 units above and below the ink box
-            if face_def.jitter then row_h = row_h / (1 + 4 * JIT_F) end
-            local m = fit_digits(name, fb, 2, false, dw, row_h)
-            L.m = m
             local j2 = 0
             if face_def.jitter then
                 L.jit = JIT_F * (m.top + m.bottom)
@@ -368,10 +471,8 @@ function ClockScreen:clockLayout(L, face_def, name, fb, override, show_date, twe
             L.base1 = floor(y0 + et)
             L.base2 = floor(y0 + ink + gap + et)
             L.sep_y = y0 + ink + gap / 2
-            L.gap = gap
             L.info_base = floor(y0 + group)
         end
-        local m = L.m
         -- Minutes rows flush to a side use one inset for every minute (the
         -- smallest of the digits that can stand at that edge: the widest ink
         -- touches the frame), so the row never shifts when a digit changes.
@@ -386,38 +487,10 @@ function ClockScreen:clockLayout(L, face_def, name, fb, override, show_date, twe
             local x = (a == "left") and M or floor(W / 2 - w / 2)
             L.sep_rect = { x, floor(L.sep_y - t / 2), w, t }
         elseif sep == "rule" then
-            -- as wide as the digit column
-            local w, t = floor(D.cells_width(m, "00")), max(10, floor(0.028 * m.cell))
+            -- a short bar, one digit cell wide: a rule across both digits
+            -- made "9 / 45" read like a fraction
+            local w, t = floor(m.cell), max(10, floor(0.028 * m.cell))
             L.sep_rect = { floor(W / 2 - w / 2), floor(L.sep_y - t / 2), w, t }
-        elseif sep == "dots" then
-            -- Two small brush dots in the gap, with clear air to both rows:
-            -- the font's own colon, small (a side-by-side pair of full stops
-            -- read as an umlaut on the slanted script digits). No colon in
-            -- the font: two full stops side by side.
-            local dsize = m.face.orig_size or m.face.size
-            local big = own_glyph(m, ":")
-            local df, dg, code
-            if dsize and big and font_glyph(m.face, 58) then
-                code = 58
-                -- colon ink 70 % of the gap: 15 % (over half a dot) of air each side
-                local s = max(8, floor(dsize * 0.70 * L.gap / big.bb:getHeight()))
-                df = get_face(name, s, fb)
-                dg = font_glyph(df, code)
-            else
-                code = 46
-                local s = dsize and max(8, floor(dsize * 0.40))
-                for _ = 1, 5 do
-                    df = s and get_face(name, s, fb) or fit_text(name, { "." }, W, H * 0.03, fb)
-                    dg = font_glyph(df, code)
-                    if not (s and dg) or L.gap >= 2.2 * dg.bb:getHeight() or s <= 8 then break end
-                    s = max(8, floor(s * 0.8))
-                end
-            end
-            if dg then
-                L.dot_face, L.dot_code = df, code
-                L.dot_dx = (code == 58) and 0 or 0.10 * m.cell
-                L.dot_cx = (a == "right") and (W - M + L.inset0 - D.cells_width(m, "00") / 2) or W / 2
-            end
         end
     else -- words
         -- 2-3 lines ("eleven / forty / seven"). The minute lines share one
@@ -500,9 +573,20 @@ function ClockScreen:paintFace(bb, L, face_def, now)
         return
     end
     local twelve = self.controller:twelveHour()
+    local ampm = twelve and L.f_ampm and logic.ampm(now)
     if L.layout == "single" then
         local hh, mm = logic.clock_parts(now, twelve)
-        draw_row(bb, L.m, hh .. ":" .. mm, W / 2, L.base1, L.colon_dy)
+        local text = hh .. ":" .. mm
+        if ampm then
+            -- "9:45 PM" centred as a group (the wider of AM/PM, so the
+            -- digits don't shift at noon), AM/PM on the digits' baseline
+            local tw = D.cells_width(L.m, text)
+            local x0 = W / 2 - (tw + L.ampm_gap + L.ampm_w) / 2
+            draw_row(bb, L.m, text, x0 + tw / 2, L.base1, L.colon_dy)
+            D.text_baseline(bb, L.f_ampm, ampm, x0 + tw + L.ampm_gap, L.base1, "left")
+        else
+            draw_row(bb, L.m, text, W / 2, L.base1, L.colon_dy)
+        end
     elseif L.layout == "stacked" then
         local hh, mm = logic.clock_parts(now, twelve)
         local m, a, M = L.m, L.align, L.M
@@ -513,6 +597,21 @@ function ClockScreen:paintFace(bb, L, face_def, now)
         if a == "left" or a == "stagger" or a == "corners" then x1 = M - inset(m, hh:sub(1, 1)) + w1 / 2
         elseif a == "right" then x1 = W - M + inset(m, hh:sub(-1)) - w1 / 2
         else x1 = W / 2 + (ink_w(m, hh:sub(1, 1)) - ink_w(m, hh:sub(-1))) / 4 end
+        if ampm then
+            -- AM/PM on the open side of the hour, its capitals' top on the
+            -- digits' ink top. A centred two-digit hour moves left just
+            -- enough to make room (layout made sure there is).
+            local ab = floor(L.base1 - m.top + L.ampm_cap)
+            local ink_l = x1 - w1 / 2 + inset(m, hh:sub(1, 1))
+            local ink_r = x1 + w1 / 2 - inset(m, hh:sub(-1))
+            if a == "right" then
+                D.text_baseline(bb, L.f_ampm, ampm, ink_l - L.ampm_gap, ab, "right")
+            else
+                local over = (a == nil) and max(0, ink_r + L.ampm_gap + L.ampm_w - (W - M)) or 0
+                x1, ink_r = x1 - over, ink_r - over
+                D.text_baseline(bb, L.f_ampm, ampm, ink_r + L.ampm_gap, ab, "left")
+            end
+        end
         -- Minutes row: fixed position (see inset0).
         local x2 = W / 2
         if a == "left" then x2 = M - L.inset0 + w2 / 2
@@ -521,13 +620,6 @@ function ClockScreen:paintFace(bb, L, face_def, now)
         draw_row(bb, m, mm, x2, L.base2, nil, L.jit)
         local r = L.sep_rect
         if r then bb:paintRect(r[1], r[2], r[3], r[4], BLACK) end
-        local g = L.dot_face and font_glyph(L.dot_face, L.dot_code)
-        if g then
-            local gw, gh = g.bb:getWidth(), g.bb:getHeight()
-            for _, s in ipairs(L.dot_dx > 0 and { -1, 1 } or { 0 }) do
-                bb:colorblitFrom(g.bb, floor(L.dot_cx + s * L.dot_dx - gw / 2), floor(L.sep_y - gh / 2), 0, 0, gw, gh, BLACK)
-            end
-        end
     else
         local lines = logic.word_lines(now, not twelve)
         for i, line in ipairs(lines) do
@@ -537,7 +629,7 @@ function ClockScreen:paintFace(bb, L, face_def, now)
     end
     if L.f_info then
         local s = L.show_date and logic.short_date_text(now) or nil
-        if L.twelve then s = s and (s .. SEP .. logic.ampm(now)) or logic.ampm(now) end
+        if L.info_ampm then s = s and (s .. SEP .. logic.ampm(now)) or logic.ampm(now) end
         if L.info_upper then s = s:upper() end
         local oh = edge_overhang(L.f_info, s, L.info_align)
         local x = L.info_x + ((L.info_align == "right") and -oh or oh)
@@ -612,7 +704,8 @@ Countdown: a ring of ticks, one per minute of the timer (or focus phase),
 starting at 12 o'clock and running clockwise. Used-up minutes shrink to small
 grey dots, so the ring keeps its shape; each minute one tick changes. The
 minutes left sit inside in the face's font (grey while paused). Under the
-ring: the phase word in focus mode, a small clock for a plain timer. Breaks
+ring: the phase word in focus mode ("FOCUS · PAUSED" while paused), the wall
+clock for a plain timer. Both are sized from min(W, H), like the faces. Breaks
 are drawn inverted (see paintUnsafe), so they read as a break at a glance.
 ]]
 -- Size the countdown ring is drawn for: the width in portrait; in landscape
@@ -651,10 +744,10 @@ function ClockScreen:paintTimer(bb, L, now)
         end
     end
     draw_cells(bb, L.tm, tostring(mins), cx, baseline_for(L.tm, cy), paused and D.grey(0.45) or BLACK)
-    local below = cy + R + H * 0.075
+    local below = cy + R + min(W, H) * 0.10
     if phase then
-        draw_text(bb, L.f_phase, phase, W / 2, below)
-        if paused then draw_text(bb, self.f_label, "paused", W / 2, below + H * 0.065) end
+        if paused then draw_text(bb, L.f_paused, phase .. SEP .. "PAUSED", W / 2, below)
+        else draw_text(bb, L.f_phase, phase, W / 2, below) end
     else
         draw_text(bb, self.f_clock_small, self:smallClock(now), W / 2, below)
     end

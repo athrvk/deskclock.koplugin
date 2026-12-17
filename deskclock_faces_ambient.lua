@@ -7,7 +7,11 @@ Desk clock faces, family F: "Ambient". Time read through shapes and patterns.
   f6_chalk    Chalkboard hatched chalk numerals, the month up the side
   f7_field    Field Watch stacked digits, the weather and your reading
 
-Layout is authored in device pixels (1236 x 1648) and scaled by W and H.
+Shapes are authored in device pixels (1236 x 1648) and scaled by W and H.
+Text that must be read from across a desk (the date, AM/PM, the footer time)
+is sized from S, the short side of the area the face draws in, so turning
+the Kindle or drawing in a small TRMNL box never shrinks it below the
+design's floor (date and AM/PM: cap 4.7 % of S, 5 mm on a Kindle).
 Everything that varies (birds, stars, the lean of tally bars) comes from a
 small arithmetic hash (the tally leans from the hour; Horizon's birds and
 stars from a random seed drawn once a minute), so a face never shimmers
@@ -72,7 +76,8 @@ local function cells_left(D, bb, m, text, x, baseline, color)
     return w
 end
 
--- Text with extra letter spacing `ls` (px), on a baseline.
+-- Text with extra letter spacing `ls` (px), on a baseline. With no bb it
+-- only measures. Returns the width.
 local function spaced(D, bb, f, text, x, baseline, align, color, ls)
     local chars, widths, total = {}, {}, 0
     for ch in text:gmatch("[%z\1-\127\194-\244][\128-\191]*") do
@@ -81,6 +86,7 @@ local function spaced(D, bb, f, text, x, baseline, align, color, ls)
         total = total + w
     end
     total = total + ls * max(0, #chars - 1)
+    if not bb then return total end
     if align == "center" then x = x - total / 2 elseif align == "right" then x = x - total end
     for i, ch in ipairs(chars) do
         D.text_baseline(bb, f, ch, x, baseline, "left", color)
@@ -95,22 +101,28 @@ end
 
 local function ampm(t) return t.hour < 12 and "AM" or "PM" end
 
--- Family LABEL style (date and AM/PM): Inter Medium 44 px, upper case,
--- tracked 4 px. Never grey.
+-- S: the short side of the area the face draws in.
+local function short(ctx) return min(ctx.W, ctx.H) end
+
+-- Family LABEL style (date and AM/PM): Inter Medium, upper case, tracked,
+-- black (white on a dark ground), never grey. Its line is 7.8 % of S and an
+-- Inter cap is 0.6 of the line, so the cap is ~4.7 % of S: 58 px (5 mm) on a
+-- Kindle, readable at a glance from across a desk, in either orientation.
+local LABEL = 0.078
+local function label_px(ctx) return LABEL * short(ctx) end
+
 local function label_face(ctx)
-    local _, _, s = scale(ctx)
-    return face(ctx, INTER_M, SANS, 44 * s)
+    return face(ctx, INTER_M, SANS, label_px(ctx))
 end
 
+-- Draws (or, with no bb, measures) a LABEL. Returns its width.
 local function label(ctx, bb, text, x, baseline, align, color)
-    local _, _, s = scale(ctx)
-    return spaced(ctx.D, bb, label_face(ctx), text, x, baseline, align, color, floor(4 * s))
+    return spaced(ctx.D, bb, label_face(ctx), text, x, baseline, align, color, floor(0.004 * short(ctx)))
 end
 
--- Cap height of the LABEL face (Inter caps are 0.727 em; the em is 44/1.21).
+-- Cap height of the LABEL face (Inter caps are 0.727 em; the em is line/1.21).
 local function label_cap(ctx)
-    local _, _, s = scale(ctx)
-    return floor(0.6 * 44 * s)
+    return floor(0.6 * label_px(ctx))
 end
 
 -- AM/PM as a "superscript" LABEL: its cap top sits on the digits' ink top.
@@ -118,17 +130,94 @@ local function ampm_sup(ctx, bb, t, x, digit_top, color)
     return label(ctx, bb, ampm(t), x, digit_top + label_cap(ctx), "left", color)
 end
 
--- hh:mm in tabular cells with a tight colon (the colon cell from fit_digits
--- leaves the colon floating). Fixed layout per hour-digit count, so nothing
--- jitters from minute to minute. Returns the total width.
-local function clock_line(D, bb, m, hh, mm, x, baseline, color)
-    local wh = cells_left(D, bb, m, hh, x, baseline, color)
+-- Width of hh:mm in tabular cells with a tight colon (the colon cell from
+-- fit_digits leaves the colon floating), and the colon cell.
+local function clock_width(D, m, hh, mm)
     local cc = floor(0.36 * m.cell)
     local g = D.own_glyph(m, ":")
     if g then cc = max(cc, g.bb:getWidth() + 2 * m.gap) end   -- heavy override colons
+    return D.cells_width(m, hh) + 2 * m.gap + cc + D.cells_width(m, mm), cc
+end
+
+-- hh:mm drawn with its left edge at x. Fixed layout per hour-digit count, so
+-- nothing jitters from minute to minute. Returns the total width.
+local function clock_line(D, bb, m, hh, mm, x, baseline, color)
+    local w, cc = clock_width(D, m, hh, mm)
+    local wh = cells_left(D, bb, m, hh, x, baseline, color)
     D.draw_cells(bb, m, ":", x + wh + m.gap + cc / 2, baseline, color)
-    local wm = cells_left(D, bb, m, mm, x + wh + 2 * m.gap + cc, baseline, color)
-    return wh + 2 * m.gap + cc + wm
+    cells_left(D, bb, m, mm, x + wh + 2 * m.gap + cc, baseline, color)
+    return w
+end
+
+-- ---------------------------------------------------------------- footer readout
+-- Day Grid, Tally Wall and Horizon end in the same readout: the time, AM/PM
+-- as a superscript right after the minutes, and the date. When all of it fits
+-- on one line the date sits on the right edge, on the time's baseline. When
+-- it does not (a portrait Kindle: a 5 mm date is ~540 px wide), the date gets
+-- its own line under the time, on the same left edge.
+--
+-- The choice is made from the widest time ("12:45 PM", "22:45") and the date
+-- (or a wide reference date, if wider), never from the current minute, so the
+-- date never jumps between lines when the hour gains a digit.
+
+local ROW_GAP = 0.04                -- time baseline to date cap top, of S
+local SIDE = 0.06                   -- least gap between the time and the date on one line
+
+-- A wide date in the clock's own language: Wednesday 30 September.
+local WIDE_DATE = os.time{ year = 2026, month = 9, day = 30, hour = 12 }
+
+-- Plan for a readout whose time has a cap of about `cap`, inside x0..x1.
+-- Kept in the store; it only changes with the day (the date's width).
+local function readout_plan(ctx, key, cap, x0, x1)
+    local date = ctx.show_date and upper_date(ctx) or nil
+    local k = table.concat({ ctx.W, ctx.H, tostring(ctx.twelve), tostring(date), floor(cap), floor(x0), floor(x1) }, "|")
+    local P = ctx.store["ro|" .. key]
+    if P and P.k == k then return P end
+    local D, S = ctx.D, short(ctx)
+    P = { k = k, gap = floor(0.022 * S) }              -- minutes to AM/PM
+    local ap = 0
+    if ctx.twelve then
+        ap = P.gap + max(label(ctx, nil, "AM", 0, 0, "left"), label(ctx, nil, "PM", 0, 0, "left"))
+    end
+    local avail = x1 - x0
+    -- the time may not be wider than the readout: in a narrow box it shrinks
+    local m = digits(ctx, key .. "|" .. floor(cap) .. "|" .. floor(avail - ap), INTER_M, SANS, 4, true,
+        max(1, avail - ap), cap / 0.98, ctx.font)
+    P.m = m
+    P.time_w = clock_width(D, m, ctx.twelve and "12" or "22", "45") + ap   -- the widest
+    P.date_w = 0
+    if date then
+        P.date_w = max(label(ctx, nil, date, 0, 0, "left"),
+            label(ctx, nil, ctx.logic.short_date_text(WIDE_DATE):upper(), 0, 0, "left"))
+    end
+    P.side = floor(SIDE * S)
+    P.rows = (date and not (P.time_w + P.side + P.date_w <= avail)) and 2 or 1
+    P.row_gap = floor(ROW_GAP * S)
+    P.height = m.top + (P.rows == 2 and P.row_gap + label_cap(ctx) or 0)
+    ctx.store["ro|" .. key] = P
+    return P
+end
+
+-- Does the one-line readout fit between x0 and x1?
+local function readout_fits(P, x0, x1)
+    return P.time_w + (P.date_w > 0 and P.side + P.date_w or 0) <= x1 - x0
+end
+
+-- Draw the readout: time on the left edge xl; `base` is the baseline of the
+-- lowest line (the date's line when there are two).
+local function readout_draw(ctx, bb, P, xl, xr, base, color)
+    local D, m = ctx.D, P.m
+    local hh, mm = ctx.logic.clock_parts(ctx.now, ctx.twelve)
+    local tb = P.rows == 2 and base - label_cap(ctx) - P.row_gap or base
+    local w = clock_line(D, bb, m, hh, mm, xl, tb, color)
+    if ctx.twelve then ampm_sup(ctx, bb, ctx.t, xl + w + P.gap, tb - m.top, color) end
+    if ctx.show_date then
+        if P.rows == 2 then
+            label(ctx, bb, upper_date(ctx), xl, base, "left", color)
+        else
+            label(ctx, bb, upper_date(ctx), xr, base, "right", color)
+        end
+    end
 end
 
 -- Row spans: consecutive rows with the same left edge and width are merged
@@ -211,13 +300,20 @@ end
 -- splits the day into quarters. Sleep hours (fixed 22:00-06:00) are grey.
 
 local function paint_daygrid(bb, ctx)
-    local D, t = ctx.D, ctx.t
-    local sx, sy, s = scale(ctx)
+    local D, t, W, H = ctx.D, ctx.t, ctx.W, ctx.H
     local BLACK, WHITE, GREY = D.BLACK, D.WHITE, D.grey(0.47)
-    local C, P, GUT = floor(70 * s), floor(90 * s), floor(30 * s)
-    local gx = floor((ctx.W - (11 * P + C)) / 2)
+    local S = short(ctx)
+    local top, mx, bottom = floor(0.078 * S), floor(0.071 * S), floor(0.08 * S)
+    -- the readout first (time cap 13.5 % of S): the grid gets what is left
+    local RO = readout_plan(ctx, "dg", 0.135 * S, mx, W - mx)
+    local foot = RO.height + bottom + floor(0.05 * S)
+    -- a cell pitch P: the grid is 11 P + C wide, 11 P + C + 3 gutters tall
+    local P = max(4, floor(min((W - 2 * mx) / (11 + 7 / 9), (H - top - foot) / (11 + 7 / 9 + 1))))
+    local C, GUT = floor(P * 7 / 9), floor(P / 3)
+    local gx = floor((W - (11 * P + C)) / 2)
     local GR = gx + 11 * P + C                         -- grid right edge
-    local gy = floor(96 * sy)
+    local gy = top + max(0, floor((H - top - foot - (11 * P + C + 3 * GUT)) / 2))
+    local s = P / 90
     local cur = t.hour * 6 + floor(t.min / 10)
     local b = max(4, floor(9 * s))
     local dot = max(4, 6.5 * s)
@@ -238,14 +334,13 @@ local function paint_daygrid(bb, ctx)
         end
     end
 
-    -- the readout: time on the grid's left edge, date on its right edge,
-    -- one shared baseline
-    local hh, mm = ctx.logic.clock_parts(ctx.now, ctx.twelve)
-    local m = digits(ctx, "dg", INTER_M, SANS, 4, true, 600 * sx, 168 * sy, ctx.font)
-    local base = floor(1548 * sy)
-    local w = clock_line(D, bb, m, hh, mm, gx, base, BLACK)
-    if ctx.twelve then ampm_sup(ctx, bb, t, gx + w + 24 * s, base - m.top, BLACK) end
-    if ctx.show_date then label(ctx, bb, upper_date(ctx), GR, base, "right", BLACK) end
+    -- the readout: time on the grid's left edge, the date on its right edge
+    -- (one shared baseline) or under the time. When one line is wider than
+    -- the grid (landscape), it spans the face's margins instead.
+    local xl, xr = gx, GR
+    if RO.rows == 1 and not readout_fits(RO, gx, GR) then xl, xr = mx, W - mx end
+    xl = max(mx, min(xl, W - mx - RO.time_w))          -- a narrow grid: keep "12:45 PM" inside
+    readout_draw(ctx, bb, RO, xl, xr, H - bottom, BLACK)
 end
 
 -- ---------------------------------------------------------------- F4 Horizon
@@ -299,10 +394,21 @@ end
 
 local function paint_horizon(bb, ctx)
     local D, t, W, H = ctx.D, ctx.t, ctx.W, ctx.H
-    local sx, sy, s = scale(ctx)
     local BLACK, WHITE = D.BLACK, D.WHITE
     local GREY = D.grey(8 / 15)                        -- future arc dots, the tree
-    local GROUND = D.grey(10 / 15)                     -- dark enough for white text
+    -- dark enough for white text to read at a glance; not black, so the
+    -- horizon still shows under a night sky
+    local GROUND = D.grey(12 / 15)
+    -- the readout (time cap 15 % of S) sits in the ground, its last line on
+    -- the same baseline and margin as Day Grid's and Tally Wall's (the date
+    -- stays put when you switch faces); the ground keeps its authored third
+    -- of the face unless the readout needs more
+    local S = short(ctx)
+    local mx, bottom = floor(0.071 * S), floor(0.08 * S)
+    local RO = readout_plan(ctx, "hz", 0.15 * S, mx, W - mx)
+    local HY = min(floor(1100 * H / 1648), H - RO.height - bottom - floor(0.1 * S))
+    local sx, sy = W / 1236, HY / 1100                 -- the sky's own scale
+    local s = min(sx, sy)
     local rise, set = sun_for(ctx)
     local tt = t.hour + t.min / 60
     local night = tt < rise or tt >= set
@@ -313,14 +419,15 @@ local function paint_horizon(bb, ctx)
         el = 12 * (tt - rise) / (set - rise)
     end
     el = max(0, min(12, el))
-    local HY, cx, R0 = floor(1100 * sy), floor(W / 2), 470 * s
+    local cx, R0 = floor(W / 2), 470 * s
     local sky, fg = night and BLACK or WHITE, night and WHITE or BLACK
     D.rect(bb, 0, 0, W, HY, sky)
 
     -- the disc and the minute label positions
     local a = pi * (1 - el / 12)
     local bx, by = cx + R0 * cos(a), HY - R0 * sin(a)
-    local fm = face(ctx, INTER_B, SANS_B, 72 * s, ctx.font)
+    -- the minute label: 72 px on a Kindle in either orientation (from S)
+    local fm = face(ctx, INTER_B, SANS_B, 72 * S / 1236, ctx.font)
     local mm_txt = string.format("%02d", t.min)
     local lw = D.text_size(fm, mm_txt)
     local off = 205 * s
@@ -398,14 +505,8 @@ local function paint_horizon(bb, ctx)
 
     D.text(bb, fm, mm_txt, lx, ly, "center", fg)
 
-    -- the full time, centred in the ground; the date on the same baseline
-    local hh, mm = ctx.logic.clock_parts(ctx.now, ctx.twelve)
-    local m = digits(ctx, "hz", INTER_M, SANS, 4, true, 600 * sx, 168 * sy, ctx.font)
-    local base = D.baseline_for(m, (HY + H) / 2)
-    local left = floor(84 * sx)
-    local tw = clock_line(D, bb, m, hh, mm, left, base, WHITE)
-    if ctx.twelve then ampm_sup(ctx, bb, t, left + tw + 24 * s, base - m.top, WHITE) end
-    if ctx.show_date then label(ctx, bb, upper_date(ctx), W - left, base, "right", WHITE) end
+    -- the full time and the date
+    readout_draw(ctx, bb, RO, mx, W - mx, H - bottom, WHITE)
 end
 
 -- ---------------------------------------------------------------- F5 Tally Wall
@@ -413,9 +514,16 @@ end
 -- bar's small lean is fixed by its hour. Minutes are 60 dots in rows of ten.
 
 local function paint_tally(bb, ctx)
-    local D, t = ctx.D, ctx.t
-    local sx, sy, s = scale(ctx)
+    local D, t, W, H = ctx.D, ctx.t, ctx.W, ctx.H
     local BLACK, GREY = D.BLACK, D.grey(0.47)
+    -- the readout first (time cap 13.5 % of S); the bars and dots, authored
+    -- in y 0..1340, are fitted into the height above it
+    local S = short(ctx)
+    local mx, bottom = floor(0.071 * S), floor(0.08 * S)
+    local RO = readout_plan(ctx, "tally", 0.135 * S, mx, W - mx)
+    local sx = W / 1236
+    local sy = (H - RO.height - bottom - floor(0.05 * S)) / 1340
+    local s = min(sx, sy)
     local bw, sw = 16 * s, 14 * s
     local L = 250 * sy                                 -- bar length
     local fr = max(4, 9 * s)                           -- "future" dot, hours and minutes alike
@@ -434,7 +542,7 @@ local function paint_tally(bb, ctx)
         end
     end
     local P = 96 * s
-    local x0 = ctx.W / 2 - (9 * P + 30 * s) / 2
+    local x0 = W / 2 - (9 * P + 30 * s) / 2
     for i = 0, 59 do
         local r, c = floor(i / 10), i % 10
         local x = x0 + c * P + (c >= 5 and 30 * s or 0)
@@ -447,15 +555,13 @@ local function paint_tally(bb, ctx)
             disc(D, bb, x, y, fr, GREY)
         end
     end
-    -- footer clock, on the ink edges of the dot grid
+    -- footer readout, on the ink edges of the dot grid; a line wider than the
+    -- grid (landscape) spans the face's margins instead
     local XL = floor(x0 - 30 * s)
-    local XR = ctx.W - XL
-    local hh, mm = ctx.logic.clock_parts(ctx.now, ctx.twelve)
-    local m = digits(ctx, "tally", INTER_M, SANS, 4, true, 480 * sx, 96 * sy, ctx.font)
-    local base = floor(1548 * sy)
-    local w = clock_line(D, bb, m, hh, mm, XL, base, BLACK)
-    if ctx.twelve then ampm_sup(ctx, bb, t, XL + w + 24 * s, base - m.top, BLACK) end
-    if ctx.show_date then label(ctx, bb, upper_date(ctx), XR, base, "right", BLACK) end
+    local XR = W - XL
+    if RO.rows == 1 and not readout_fits(RO, XL, XR) then XL, XR = mx, W - mx end
+    XL = max(mx, min(XL, W - mx - RO.time_w))
+    readout_draw(ctx, bb, RO, XL, XR, H - bottom, BLACK)
 end
 
 -- ---------------------------------------------------------------- F6 Chalkboard
@@ -579,19 +685,35 @@ local function paint_chalk(bb, ctx)
             local pc = D.own_glyph({ face = probe, glyphs = {}, owned = words.owned }, "H")
             local k = min(w / (D.text_size(probe, text) + track / cap * (#text - 1) * (pc and pc.t or 70)),
                 cap / max(1, pc and pc.t or 70))
-            return D.get_face(name, max(8, floor(D.PROBE * k)), fb)
+            return D.get_face(name, max(8, floor(D.PROBE * k)), fb), k * (pc and pc.t or 70)   -- face, cap
         end
         local month = MONTHS[t.month]
         local track = 14 * s
         words.month = keep(Chalk.text(fit(month, L.my1 - L.my0, L.mcap, INTER_B, SANS_B, track), month,
             { rotate = true, track = track, pressure = 0.80, seed = 3 }))
         local day = DAYS[t.wday] .. " " .. ordinal(t.day)
-        local dw = L.x1 - L.x0 - 40 * s - (ctx.twelve and floor(250 * s) or 0)
-        local f = fit(day, dw, 84 * s, INTER_B, SANS_B, 3 * s)
+        -- AM/PM has its own size: at least a 5 % S cap (tier 2 is 4.5 %; the
+        -- chalk texture eats ~3 px of the edges), or the weekday's if bigger.
+        -- Its room is reserved at that size (the wider of AM and PM, so the
+        -- weekday does not change size at noon).
+        local T2, gap = 0.05 * min(ctx.W, ctx.H), floor(60 * s)
+        local total = L.x1 - L.x0 - 40 * s
+        local function room_for(c)                     -- AM/PM at cap c, and its gap
+            if not ctx.twelve then return 0 end
+            local f2 = fit("AM", 10 * total, max(T2, c), INTER_B, SANS_B, 3 * s)
+            return max(D.text_size(f2, "AM"), D.text_size(f2, "PM")) + 3 * s + gap
+        end
+        local f, cap = fit(day, total - room_for(T2), 84 * s, INTER_B, SANS_B, 3 * s)
+        if ctx.twelve and cap > T2 then                -- room for an AM/PM as big as the weekday
+            f, cap = fit(day, total - room_for(cap), 84 * s, INTER_B, SANS_B, 3 * s)
+        end
         words.day, words.day_top = Chalk.text(f, day, { track = 3 * s, pressure = 0.82, seed = 5 })
         keep(words.day)
         if ctx.twelve then
-            words.ap, words.ap_top = Chalk.text(f, ampm(t), { track = 3 * s, pressure = 0.82, seed = 6 })
+            local ap = ampm(t)
+            local room = total - gap - (D.text_size(f, day) + 3 * s * (#day - 1))   -- what the weekday left
+            local fa = fit(ap, room, max(cap, T2), INTER_B, SANS_B, 3 * s)
+            words.ap, words.ap_top = Chalk.text(fa, ap, { track = 3 * s, pressure = 0.82, seed = 6 })
             keep(words.ap)
         end
         words.rule = keep(Chalk.stroke(L.x1 - L.x0 - 40 * s, 8 * s, nil, 7))
@@ -784,7 +906,13 @@ local function paint_field(bb, ctx)
     local words = st.f7_date
     if not words or words.text ~= text then
         if words then D.free_glyphs(words) end
-        local f = face(ctx, INTER_B, SANS_B, (L.wide and 120 or 84) * s)
+        -- cap 60 px on a portrait Kindle (tier 2: read at a glance), 72 in landscape
+        -- In a tall, narrow box it gives way to the weather below it.
+        local px = (L.wide and 120 or 100) * s
+        local f = face(ctx, INTER_B, SANS_B, px)
+        local run = L.wide and (L.v1 - L.v0) or (L.v1 - floor(428 * s) - L.v0)
+        local len = D.text_size(f, text) + 5 * s * (#text - 1)
+        if len > run then f = face(ctx, INTER_B, SANS_B, px * run / len) end
         local mask = require("deskclock_chalk").text(f, text, { rotate = true, plain = true, track = 5 * s })
         words = { text = text, bb = mask, owned = { mask }, glyphs = {} }
         st.f7_date = words
@@ -793,12 +921,22 @@ local function paint_field(bb, ctx)
     local dx = L.vx + L.line + floor(52 * s)
     bb:colorblitFrom(words.bb, dx, L.wide and floor((L.v0 + L.v1 - dh) / 2) or L.v0, 0, 0, dw, dh, BLACK)
 
-    local fl = face(ctx, INTER_M, SANS, 54 * s)
+    -- data labels (BOOK, RAIN, ...): cap 38 px, above the 3 % S floor for
+    -- text that is decoration rather than the time or date
+    local fl = face(ctx, INTER_M, SANS, 64 * s)
     local function value(text, px, x, base, align)
         D.text_baseline(bb, face(ctx, INTER_B, SANS_B, px * s), text, x, base, align, BLACK)
     end
-    local function name(text, x, base, align)
-        spaced(D, bb, fl, text, x, base, align, BLACK, floor(3 * s))
+    local function name(text, x, base, align, room)
+        local f, ls = fl, floor(3 * s)
+        if room then                                   -- "OVERCAST" in the narrow column
+            if spaced(D, nil, f, text, 0, 0, align, BLACK, ls) > room then
+                ls = 0                                 -- first drop the tracking, then shrink
+                local w = spaced(D, nil, f, text, 0, 0, align, BLACK, 0)
+                if w > room then f = face(ctx, INTER_M, SANS, 64 * s * room / w) end
+            end
+        end
+        spaced(D, bb, f, text, x, base, align, BLACK, ls)
     end
 
     -- the sky: the weather now, or else the next sunset or sunrise
@@ -841,7 +979,8 @@ local function paint_field(bb, ctx)
         local x1 = ctx.W - L.M
         local cx = floor((L.vx + L.line + x1) / 2) + floor(8 * s)
         sky_icon(D, bb, icon, day, cx, L.v1 - 84 * s, 84 * s)
-        name(word, cx, L.v1 - floor(206 * s), "center")
+        -- the word may reach a little into the right margin, never the rule
+        name(word, cx, L.v1 - floor(206 * s), "center", 2 * (cx - L.vx - L.line - floor(16 * s)))
         value(big, px, cx, L.v1 - floor(276 * s), "center")
         D.rect(bb, L.M, L.hy, x1 - L.M, L.line, BLACK)
         local b0, b1 = L.hy + floor(48 * s), ctx.H - L.M
