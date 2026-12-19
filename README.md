@@ -62,8 +62,8 @@ The plugin is also tagged `koreader-plugin`, so you can find and install it with
 
 - **Tap the screen** to show the control strip for 10 seconds: timers (`5`, `10`, `20` min, `Focus`), `‹ face ›` to switch faces, **Sync** (when connected to TRMNL) and **Close clock**.
 - **Power button** while it sleeps: wakes it and shows the controls. Power, then a tap, dismisses a reminder.
+- **Use as lock screen** in the menu: the clock replaces the screensaver, on idle and on a power button press (Kindle). Press power again to go back to your page.
 - **Close clock** (or exiting, a crash or a reboot) puts every setting back the way it was.
-- **Show the clock instead of sleeping** in the menu makes it your lock screen.
 
 All controls and menus: [docs/using-it.md](docs/using-it.md).
 

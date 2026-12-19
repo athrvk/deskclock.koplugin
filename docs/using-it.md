@@ -11,10 +11,11 @@
 | **Close clock** | Closes the clock and restores every setting it changed |
 | Power button (while it deep-sleeps) | Wakes it and shows the controls; touch works for about 60 s |
 | Power button, then a tap (while a reminder shows) | Dismisses the reminder |
+| Power button (as the lock screen) | Back to where you were, awake or asleep. A waiting reminder shows first; with a timer running, the controls show instead |
 
 The **Desk clock** menu:
 
-- **Show the clock instead of sleeping** (when KOReader would idle-sleep);
+- **Use as lock screen** (the clock instead of idle sleep, and on a power button press; about 3 % battery a day, the cover still gives a full sleep);
 - **TRMNL:** connecting, **Show TRMNL screen**, the quiet hours, and **Sync with TRMNL**;
 - **Look:** clock face (by family), font and date line;
 - **Weather and sun:** your location (for real sunrise and sunset), and the weather in °C or °F (for the Field Watch face);

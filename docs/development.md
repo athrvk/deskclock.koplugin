@@ -9,7 +9,7 @@ cd tests && TZ=UTC luajit test_logic.lua   # the logic tests
 for t in test_*.lua; do TZ=UTC luajit $t; done   # all of them
 ```
 
-`test_myday.lua` runs the real `main.lua` on a pretend Kindle with virtual time (`sim.lua`).
+`test_power.lua` covers the power-button hook. `test_myday.lua` runs the real `main.lua` on a pretend Kindle with virtual time (`sim.lua`).
 
 | File | Role |
 |---|---|

@@ -34,7 +34,12 @@
 - **Times are wall-clock.** All times use `os.time()`, because the monotonic clock stops during suspend.
 - **Power button:**
   - A press wakes it early. The clock spots this, cancels the alarm and stays awake for about 60 s so touch works.
-  - KOReader's own power-button suspend is respected: the clock steps aside.
+  - Without *Use as lock screen*, KOReader's own power-button suspend is respected: the clock steps aside.
+- **As the lock screen** (Kindle):
+  - A power press starts the clock instead of KOReader's screensaver. powerd has already left "active" for its screensaver state and would suspend the Kindle by itself about 2 min later, freezing the clock. So the clock asks it back (`lipc-set-prop com.lab126.powerd wakeUp 1`) and skips the "outOfScreenSaver" that answers. If powerd doesn't come back within 5 s, KOReader's own screensaver and sleep follow.
+  - While the clock runs, powerd ignores the power button (`preventScreenSaver` is 1). So the clock reads the key itself, from its input device (`bd71828-pwrkey` on a Paperwhite 5): a press goes back to the page, awake or asleep.
+  - Woken by anything else (a charger, a Qi stand), it goes back to sleep. The cover closes it.
+  - Cost: about 2 mA on average, about 3 % a day, instead of almost nothing for a real sleep. With *Deep sleep between minutes* off it doesn't take over at all.
 - **When suspend is refused,** it retries after 0.5 s, then every 2 s. After 5 refusals in a row it stays awake for 5 min.
   - On a Paperwhite 5 the kernel refuses about 1 wake in 3 with "Device or resource busy", about 2 s after the RTC wake, without logging a reason.
   - The quick retry always works.

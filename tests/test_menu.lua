@@ -35,7 +35,7 @@ local function find(list, name) for _, it in ipairs(list) do if text(it):find(na
 
 local TOP = [[
 Start desk clock
-Show the clock instead of sleeping [ ]
+Use as lock screen [ ]
 ]]
 local LOOK = [[
 Look: Classic

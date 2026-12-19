@@ -70,7 +70,7 @@ local DEFAULTS = {
     auto_location = false,    -- weekly IP-based location lookup for real sun times
     weather = false,          -- fetch a forecast at clock start (needs auto_location)
     fahrenheit = false,       -- show the temperature in F instead of C
-    idle_clock = false,       -- show the clock instead of KOReader's idle sleep
+    idle_clock = false,       -- "Use as lock screen": the clock instead of KOReader's idle sleep and of its screensaver on the power button
     quiet_from = 0,           -- no line and no alert between these hours
     quiet_to = 7,             -- (the same hour twice: no quiet hours)
     -- myday_state = today's dismissed reminders and given alerts (see deskclock_day)
@@ -894,8 +894,12 @@ end
 
 -- ------------------------------------------------------------------ start / stop
 
-function Ctl:start()
+-- opts.lock: as the lock screen (idle or power button): a power press, or a wake from sleep,
+-- goes back to where the user was (see Ctl:unlock). opts.quick: shown for a power press, so
+-- no location or weather lookup first (they show a message and take seconds).
+function Ctl:start(opts)
     if self.active then return end
+    opts = opts or {}
     self.rejoin = false
     UIManager:unschedule(self.rejoin_fn)
     local s = settings()
@@ -903,7 +907,7 @@ function Ctl:start()
 
     -- Optional location lookup (weekly; at most one try a day), if Wi-Fi is
     -- connected: the clock never turns it on for this.
-    if s.auto_location and Location.stale(s.location, now)
+    if s.auto_location and not opts.quick and Location.stale(s.location, now)
         and not (s.location_tried and now >= s.location_tried and now - s.location_tried < 24 * 3600)
         and Location.online() then
         s.location_tried = now
@@ -917,7 +921,7 @@ function Ctl:start()
         save_settings(s)
     end
     -- Optional forecast, on the same terms: only while Wi-Fi is already on.
-    if s.auto_location and s.weather and type(s.location) == "table"
+    if s.auto_location and s.weather and not opts.quick and type(s.location) == "table"
         and Weather.stale(s.forecast, s.location, now) and Location.online() then
         local InfoMessage = require("ui/widget/infomessage")
         local msg = InfoMessage:new{ text = _("Getting the weather…") }
@@ -1008,7 +1012,88 @@ function Ctl:start()
     self:logBattery("start", now)
     self.next_log = math.floor(now / LOG_EVERY) * LOG_EVERY + LOG_EVERY
     logger.info("deskclock: started, touch irqs", IS_KINDLE and sleeper.touch_irqs() or "-")
+    if opts.lock then
+        self.idle_started = true
+        self:listenPowerKey()
+        self.cover_open = IS_KINDLE and sleeper.cover_state(self:hallFile()) or nil   -- open now
+    end
     UIManager:nextTick(self.tick_fn)
+end
+
+-- The lock screen clock. While it runs, powerd ignores the power button (preventScreenSaver),
+-- so the clock reads the key itself: KOReader opens only the touch screen. A press then goes
+-- back to where the user was, whether the clock is awake or (sleepUntil) asleep.
+local KEY_POWER, POWER_KEY_NAME = 116, "DeskClockPower"
+function Ctl:listenPowerKey()
+    local input = Device.input
+    if not IS_KINDLE or self.power_key or not input or type(input.open) ~= "function"
+        or type(input.event_map) ~= "table" then return end
+    local path = sleeper.power_key_device()
+    if not path then return end
+    local owned = not (input.opened_devices and input.opened_devices[path])
+    if owned then
+        local ok, err = pcall(function() input:open(path) end)
+        if not ok then logger.warn("deskclock: couldn't open the power key:", path, err); return end
+    end
+    input.event_map_adapter = input.event_map_adapter or {}
+    self.power_key = { path = path, owned = owned, prev = input.event_map[KEY_POWER] }
+    input.event_map[KEY_POWER] = POWER_KEY_NAME
+    -- KOReader hands the event here and sends nothing on (nil).
+    input.event_map_adapter[POWER_KEY_NAME] = function(ev)
+        -- pressed (0 released, 2 held); not the press that just woke it from sleep (sleepUntil)
+        if ev.value == 1 and not (self.key_skip_until and self:now() <= self.key_skip_until) then
+            UIManager:nextTick(function() self:guard(function()
+                local did = self:unlock("power button")
+                if did == "reminder" then UIManager:nextTick(self.tick_fn)
+                elseif not did then self:touched(true) end   -- a timer runs: show its controls
+            end) end)
+        end
+    end
+end
+
+function Ctl:unlistenPowerKey()
+    local pk, input = self.power_key, Device.input
+    if not pk then return end
+    self.power_key = nil
+    input.event_map[KEY_POWER] = pk.prev
+    input.event_map_adapter[POWER_KEY_NAME] = nil
+    if pk.owned then input:close(pk.path) end
+end
+
+-- KOReader's hall sensor file on this Kindle (nil elsewhere).
+function Ctl:hallFile()
+    local ok, pd = pcall(function() return Device:getPowerDevice() end)
+    return ok and pd and pd.hall_file or nil
+end
+
+-- The cover was closed while the lock screen clock runs. powerd ignores the cover then (the
+-- clock sets preventScreenSaver; "Ignoring mag sensor" in its log), so the clock would go on
+-- under it: close the clock and let KOReader put the Kindle to sleep for real, as the cover
+-- would have. Opening the cover then wakes it on the page.
+function Ctl:coverClosed()
+    if not (self.active and self.idle_started and self.cover_open) or self:timerBusy() then return false end
+    local ok, on = pcall(function() return Device:getPowerDevice():isHallSensorEnabled() end)
+    if ok and on == false then return false end   -- switched off in KOReader (a magnetic stand, ...)
+    local now = sleeper.cover_state(self:hallFile())
+    return now ~= nil and now ~= self.cover_open
+end
+
+function Ctl:sleepForReal()
+    logger.info("deskclock: cover closed, closing the lock screen clock and sleeping")
+    self:stop()
+    self.real_sleep_until = os.time() + 10   -- the power hook lets this one through
+    UIManager:suspend()
+end
+
+-- Leave the lock screen clock, back to the page: a power press, or a wake from sleep. Not while a
+-- reminder waits (this press shows it: "reminder") or a timer runs (the user started it: nil).
+-- "closed" when it closes (next tick). The caller ticks if it doesn't.
+function Ctl:unlock(why)
+    if not (self.active and self.idle_started) or self:timerBusy() then return nil end
+    if self:lightReminder(self:now()) then return "reminder" end
+    logger.info("deskclock: " .. why .. ", closing the lock screen clock")
+    UIManager:nextTick(function() self:guard(function() self:stop() end) end)
+    return "closed"
 end
 
 -- failed: after an error. Then the idle clock stays away until the next touch: one that
@@ -1017,6 +1102,8 @@ function Ctl:stop(failed)
     if not self.active then return end
     self.active = false
     self.idle_started = false
+    local okk, errk = pcall(function() self:unlistenPowerKey() end)
+    if not okk then logger.err("deskclock: restore step failed: power key", errk) end
     Idle.last = os.time()   -- leaving the clock counts as activity
     Idle.failed = failed
     -- Each undo step runs on its own (pcall): one failing step must never
@@ -1186,6 +1273,7 @@ function Ctl:tick()
     UIManager:unschedule(self.tick_fn)
     UIManager:unschedule(self.sleep_fn)
     UIManager:unschedule(self.retry_fn)
+    if self:coverClosed() then return self:sleepForReal() end
 
     local now = self:now()
     local alert = self:dayTick(now)
@@ -1291,14 +1379,20 @@ function Ctl:sleepUntil(target)
             if irq_before[k] and v > irq_before[k] then logger.info("deskclock: early wake irq", k, v - irq_before[k]) end
         end
         logger.info("deskclock: touch irqs after early wake", sleeper.touch_irqs())
-        if self:lightReminder(t_ret) then return UIManager:nextTick(self.tick_fn) end
-        -- The idle clock stands in for sleep: waking it (power button, cover)
-        -- goes straight back to where the user was, like waking from sleep.
+        -- The lock screen clock stands in for sleep: the power key or the cover goes back to
+        -- where the user was. Anything else (a charger, a Qi stand) leaves it asleep.
         if self.idle_started and not self:timerBusy() then
-            logger.info("deskclock: idle clock woken by hand, closing it")
-            UIManager:nextTick(function() self:guard(function() self:stop() end) end)
-            return
+            self.key_skip_until = t_ret + 2   -- this press may still come in as a key event
+            local cause = sleeper.wake_cause(irq_before, irq_after)
+            if self:coverClosed() then return UIManager:nextTick(function() self:guard(function() self:sleepForReal() end) end) end
+            if cause == "other" and self.power_key then
+                logger.info("deskclock: woken by something else, the lock screen clock sleeps on")
+                return UIManager:nextTick(self.tick_fn)
+            end
+            if self:unlock(cause == "cover" and "cover" or "woken by hand") == "closed" then return end
+            return UIManager:nextTick(self.tick_fn)   -- a reminder shows
         end
+        if self:lightReminder(t_ret) then return UIManager:nextTick(self.tick_fn) end
         self.touch_until = t_ret + self.s.touch_window
         -- Woken by hand: show the controls straight away.
         self.controls_until = t_ret + CONTROLS_SECS
@@ -1426,11 +1520,7 @@ function Ctl:onHostResume()
     -- cover), waking goes back to where the user was: close the clock. Next
     -- tick, so the Resume event finishes going round the windows first.
     -- (Not while a reminder waits: the first wake shows it.)
-    if self.idle_started and not self:lightReminder(self:now()) and not self:timerBusy() then
-        logger.info("deskclock: woke from a real sleep, closing the idle clock")
-        UIManager:nextTick(function() self:guard(function() self:stop() end) end)
-        return
-    end
+    if self:unlock("woke from a real sleep") == "closed" then return end
     -- KOReader already queues a full refresh on resume: don't add a second one.
     self.last_draw, self.last_flash = self:now(), self:now()
     self.touch_until = self:now() + self.s.touch_window
@@ -1516,17 +1606,108 @@ function DeskClock:idleCheck()
         return self:scheduleIdle(after - idle)
     end
     if not on or Idle.failed then return self:scheduleIdle(after) end   -- KOReader's sleep comes next
+    -- Without deep sleep the clock would keep the Kindle fully awake: KOReader's own sleep instead.
+    if IS_KINDLE and settings().deep_sleep == false then return self:scheduleIdle(after) end
     -- Something asked KOReader to stay awake (Keep-alive, USB tablet, ...): respect it.
     if PluginShare.keepalive or PluginShare.pause_auto_suspend or busy_window() or connect:busy() then
         return self:scheduleIdle(after)
     end
     logger.info("deskclock: idle for", idle, "s, starting the clock instead of sleeping")
-    Ctl:guard(function() Ctl:start() end)
-    Ctl.idle_started = Ctl.active or false
+    Ctl:guard(function() Ctl:start{ lock = true } end)
     self:scheduleIdle(after)
 end
 
+-- The power button on a Kindle. A press makes powerd leave "active" for "screenSaver" and send
+-- "IntoSS": KOReader draws its screensaver (Device:intoScreenSaver) and sends its Suspend event.
+-- About 2 min later powerd suspends the Kindle by itself, whatever KOReader does. With "Use as
+-- lock screen" (idle_clock) on, the clock takes the screensaver's place instead:
+--   * it starts as the lock screen, then asks powerd to wake up again ("wakeUp"). Back in
+--     "active", with preventScreenSaver set by the clock, powerd stays out of the way and the
+--     clock runs its own loop: a minute tick, then deep sleep on a timer. Left in "screenSaver",
+--     powerd would suspend the Kindle and freeze the clock (seen on the device, 2026-12-20).
+--   * powerd answers with "OutOfSS". There was no Suspend event, so there is no Resume either:
+--     that answer is skipped (expect_out).
+--   * the next press closes it (Ctl:listenPowerKey, Ctl:unlock).
+-- If powerd doesn't come back to "active" within HANDOFF_SECS, the clock gives up and KOReader's
+-- own screensaver and sleep follow, as with the setting off. Without deep sleep the clock would
+-- keep the Kindle fully awake: then too KOReader's own sleep.
+local BUTTON_SUSPEND = 2   -- powerd's source for the power button (cover and hall sensor differ)
+local HANDOFF_SECS = 5
+local function hook_power_button()
+    if not IS_KINDLE or type(Device.intoScreenSaver) ~= "function" or type(Device.outofScreenSaver) ~= "function"
+        or Device.deskclock_power_hook then return end
+    local orig_in, orig_out = Device.intoScreenSaver, Device.outofScreenSaver
+    Device.deskclock_power_hook = true
+    local expect_out = false   -- we asked powerd to wake up: its OutOfSS is ours to skip
+    local pending              -- { dev, source } for the fallback
+
+    local function fallback()
+        local p = pending
+        pending = nil
+        if not p or p.dev.screen_saver_mode then return end
+        local st = sleeper.powerd_state()
+        if not (st and st ~= "" and st ~= "active") then return end   -- back (or unknown: as sleepStep)
+        logger.warn("deskclock: powerd stayed in", st, "- KOReader's own screensaver instead")
+        if Ctl.active then Ctl:guard(function() Ctl:stop() end) end
+        expect_out = false
+        orig_in(p.dev, p.source)
+    end
+
+    -- powerd has left "active" for our press: ask it back.
+    local function back_to_active(dev, source)
+        expect_out = true
+        pending = { dev = dev, source = source }
+        sleeper.powerd_wake()
+        UIManager:unschedule(fallback)
+        UIManager:scheduleIn(HANDOFF_SECS, fallback)
+    end
+
+    Device.intoScreenSaver = function(dev, source, ...)
+        local real = Ctl.real_sleep_until and os.time() <= Ctl.real_sleep_until
+        Ctl.real_sleep_until = nil
+        if source == BUTTON_SUSPEND and not dev.screen_saver_mode and not real then
+            if Ctl.active and Ctl.idle_started and not Ctl:timerBusy() then
+                -- powerd passed a press on while the lock screen clock runs (not seen on a PW5 SE,
+                -- which ignores the button then): back to the page.
+                Ctl:guard(function() Ctl:unlock("power button") end)
+                back_to_active(dev, source)
+                return
+            elseif not Ctl.active and settings().idle_clock and settings().deep_sleep ~= false
+                and not PluginShare.keepalive and not Idle.failed then
+                Ctl:guard(function() Ctl:start{ lock = true, quick = true } end)
+                if Ctl.active then
+                    logger.info("deskclock: power button, showing the clock instead of the screensaver")
+                    UIManager:forceRePaint()
+                    back_to_active(dev, source)
+                    return
+                end
+            end
+        end
+        -- KOReader takes this one: its own OutOfSS follows, and no fallback of ours.
+        expect_out, pending = false, nil
+        UIManager:unschedule(fallback)
+        return orig_in(dev, source, ...)
+    end
+
+    Device.outofScreenSaver = function(dev, source, ...)
+        if expect_out and not dev.screen_saver_mode then
+            expect_out = false
+            logger.dbg("deskclock: powerd is back to active")
+            -- No Resume: KOReader never got a Suspend. Without the clock up (a press closed it),
+            -- powerd's screensaver timer may have run out meanwhile: start it again, and redraw
+            -- in case the framework painted on the way out.
+            if not Ctl.active then
+                pcall(function() Device:getPowerDevice():resetT1Timeout() end)
+                UIManager:scheduleIn(1, function() UIManager:setDirty("all", "full") end)
+            end
+            return
+        end
+        return orig_out(dev, source, ...)
+    end
+end
+
 function DeskClock:init()
+    hook_power_button()
     -- An earlier run that crashed may have left the light blinking or apps paused,
     -- and one of an earlier version Wi-Fi off.
     if IS_KINDLE and not Ctl.active then
@@ -1861,8 +2042,10 @@ function DeskClock:addToMainMenu(menu_items)
                 end,
             },
             {
-                text = _("Show the clock instead of sleeping"),
-                help_text = _("When KOReader would go to sleep because you stopped using it, the desk clock appears instead, like a lock screen that always shows the right time.\n\nPress the power button to go straight back to where you were. In the clock's first minute you can also tap it, e.g. to start a timer; it then stays open until you exit.\n\nThe power button and the cover still put the Kindle to sleep as usual. Skipped while Keep-alive is on."),
+                text = _("Use as lock screen"),
+                help_text = IS_KINDLE
+                    and _("The desk clock takes the place of the screensaver: when KOReader would go to sleep because you stopped using it, and when you press the power button.\n\nPress the power button again to go straight back to where you were. While a timer runs, the clock stays.\n\nIt uses a little battery, about 3 % a day. The cover still puts the Kindle fully to sleep. Skipped while Keep-alive is on or Deep sleep is off.")
+                    or _("The desk clock takes the place of the screensaver when KOReader would go to sleep because you stopped using it.\n\nIt keeps the screen awake, so it is best on a charger. Skipped while Keep-alive is on."),
                 checked_func = function() return settings().idle_clock end,
                 callback = function()
                     local s = settings()
