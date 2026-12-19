@@ -1528,8 +1528,7 @@ end
 
 -- The power button on a Kindle: KOReader gets "IntoSS" from powerd and draws its screensaver
 -- (Device:intoScreenSaver), then powerd:beforeSuspend() sends the Suspend event. With
--- "idle_clock" (the lock screen setting) on, the clock takes the screensaver's place: it is drawn, then the Kindle
--- sleeps as usual. Waking it closes the clock again (idle_started), like any real sleep.
+-- "idle_clock" (the lock screen setting) on, the clock takes the screensaver's place: it is drawn and keeps running: it updates every minute. A power press while it shows closes it (idle_started).
 local BUTTON_SUSPEND = 2   -- powerd's source for the power button (cover and hall sensor differ)
 local function hook_power_button()
     if not IS_KINDLE or type(Device.intoScreenSaver) ~= "function" or Device.deskclock_power_hook then return end
@@ -1543,8 +1542,9 @@ local function hook_power_button()
             if Ctl.active then
                 Ctl.idle_started = true
                 logger.info("deskclock: power button, showing the clock instead of the screensaver")
-                UIManager:forceRePaint()   -- the picture must be on the screen before the Kindle sleeps
-                dev:getPowerDevice():beforeSuspend()
+                -- No Suspend event: the clock keeps its own loop (a minute tick, then deep sleep
+                -- on a timer) and a later power press wakes it, like a clock started by hand.
+                UIManager:forceRePaint()
                 return
             end
         end
@@ -1889,7 +1889,7 @@ function DeskClock:addToMainMenu(menu_items)
             },
             {
                 text = _("Use as lock screen"),
-                help_text = _("The desk clock takes the place of KOReader's screensaver. It appears when KOReader would go to sleep because you stopped using it, and when you press the power button (Kindle).\n\nPress the power button to go straight back to where you were. In the clock's first minute you can also tap it, e.g. to start a timer; it then stays open until you exit.\n\nAfter a power button press the clock shows the time of the press and does not update while the Kindle sleeps. The cover still puts the Kindle to sleep as usual. Skipped while Keep-alive is on."),
+                help_text = _("The desk clock takes the place of KOReader's screensaver. It appears when KOReader would go to sleep because you stopped using it, and when you press the power button (Kindle).\n\nPress the power button to go straight back to where you were. In the clock's first minute you can also tap it, e.g. to start a timer; it then stays open until you exit.\n\nThe cover still puts the Kindle to sleep as usual. Skipped while Keep-alive is on."),
                 checked_func = function() return settings().idle_clock end,
                 callback = function()
                     local s = settings()
