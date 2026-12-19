@@ -185,6 +185,12 @@ function M.set_prevent_screensaver(v)
     lipc_set_int("com.lab126.powerd", "preventScreenSaver", v and v ~= 0 and 1 or 0)
 end
 
+-- Ask powerd to leave its screensaver state for "active" (it answers with
+-- outOfScreenSaver). Used when the clock takes the screensaver's place.
+function M.powerd_wake()
+    lipc_set_int("com.lab126.powerd", "wakeUp", 1)
+end
+
 -- powerd's state string: "active" when it is safe for us to suspend; anything
 -- else (screenSaver, readyToSuspend, suspended...) means powerd is busy.
 function M.powerd_state()
@@ -304,6 +310,66 @@ function M.irq_snapshot()
         end
     end
     return out
+end
+
+-- What woke an early wake, from two irq_snapshot()s: "power" (the power key),
+-- "cover" (hall sensor), "other" (charger, Qi, ...), or nil when it can't tell.
+-- Names seen on a PW5 SE: 196:gpio_keys and 199:bd71828-pwr-shortpush for the key,
+-- 90:bd71828_irq for the PMIC (fires with the key and with the charger).
+function M.wake_cause(before, after)
+    local seen, any = {}, false
+    for k, v in pairs(after or {}) do
+        local b = (before or {})[k]
+        if b and v > b then
+            any = true
+            local l = k:lower()
+            if l:find("pwrkey") or l:find("pwr%-") or l:find("power") or l:find("key") then seen.power = true
+            elseif l:find("hall") then seen.cover = true end
+        end
+    end
+    if seen.power then return "power" elseif seen.cover then return "cover" end
+    return any and "other" or nil
+end
+
+-- The cover's hall sensor, as one string (e.g. "0/0" on a PW5 SE with the cover open), from the
+-- folder of KOReader's hall_file: compare it with what it read when the cover was open.
+-- nil if there is nothing to read.
+function M.cover_state(hall_file)
+    local dir = type(hall_file) == "string" and hall_file:match("^(.*)/[^/]+$")
+    if not dir then return nil end
+    local a, b = read_file(dir .. "/hall_detect"), read_file(dir .. "/hall_hw_state")
+    if not a and not b then return nil end
+    return ((a or ""):gsub("%s+", "")) .. "/" .. ((b or ""):gsub("%s+", ""))
+end
+
+-- Does a sysfs key bitmap (hex words, most significant first) have this key? Hex digit by
+-- digit, for words of word_bits bits (the kernel's long, not ours: try 32 and 64).
+function M.has_key(caps, key, word_bits)
+    local words = {}
+    for w in (caps or ""):gmatch("%x+") do words[#words + 1] = w end
+    local word = words[#words - math.floor(key / word_bits)]
+    if not word then return false end
+    local bit = key % word_bits
+    local pos = math.floor(bit / 4)          -- hex digits from the right
+    if #word <= pos then return false end
+    local digit = tonumber(word:sub(#word - pos, #word - pos), 16)
+    return math.floor(digit / 2 ^ (bit % 4)) % 2 == 1
+end
+
+-- The input device with the power key (KEY_POWER, 116), e.g. "/dev/input/event0"
+-- ("bd71828-pwrkey" on a PW5 SE), or nil. A name with "pwr" or "power" wins over another
+-- device that also has the key.
+function M.power_key_device()
+    local KEY_POWER, found = 116, nil
+    for n = 0, 15 do
+        local caps = read_file("/sys/class/input/event" .. n .. "/device/capabilities/key")
+        if caps and (M.has_key(caps, KEY_POWER, 32) or M.has_key(caps, KEY_POWER, 64)) then
+            local name = (read_file("/sys/class/input/event" .. n .. "/device/name") or ""):lower()
+            if name:find("pwr") or name:find("power") then return "/dev/input/event" .. n end
+            found = found or "/dev/input/event" .. n
+        end
+    end
+    return found
 end
 
 -- ---------------------------------------------------------------- battery

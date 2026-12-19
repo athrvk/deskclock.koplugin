@@ -104,6 +104,10 @@ function Sim.run(o)
     function D.type(text, button) local w = D.dialog; w.typed = text; D.tap(button) end
     function D.tap(button) for _, row in ipairs(D.dialog.buttons) do for _, b in ipairs(row) do if b.text == button then return b.callback() end end end error("no button " .. button) end
     function UI:setDirty() end
+    -- KOReader's own sleep: on a Kindle it presses the power button for powerd (powerButton 1).
+    function UI:suspend() D.suspends = (D.suspends or 0) + 1
+        self:scheduleIn(0.1, function() local dev = package.loaded.device; if dev.intoScreenSaver then D.pst = "screenSaver"; dev:intoScreenSaver(2) end end)
+    end
     function UI:forceRePaint() if D.screen then D.record(D.mode) end end
     function UI:waitForVSync() D.wall = D.wall + 0.4; D.mono = D.mono + 0.4 end
     function D.record(mode)
@@ -121,6 +125,7 @@ function Sim.run(o)
     D.light, D.lights, D.states = o.light, {}, {}
     D.powerd = { fl_min = 0, fl_max = 24, fl_intensity = o.light,
         _decideFrontlightState = function(pd) pd.is_fl_on = D.light > 0 end,
+        beforeSuspend = function() D.before_suspend = (D.before_suspend or 0) + 1 end,
         isFrontlightOn = function() return D.light > 0 end,
         frontlightIntensityHW = function() return D.light end,
         setIntensityHW = function(_, v)
@@ -144,6 +149,13 @@ function Sim.run(o)
         ["ffi/blitbuffer"] = setmetatable({ gray = function(g) return g end }, { __index = function() return 0 end }),
         device = { isKindle = function() return not o.not_kindle end, hasFrontlight = function() return o.light ~= nil end,
             getPowerDevice = function() return D.powerd end,
+            -- KOReader's Kindle: the power button's way to its screensaver (see hook_power_button in main.lua)
+            intoScreenSaver = o.power_hook and function(dev) D.screensaver = (D.screensaver or 0) + 1; dev.screen_saver_mode = true end or nil,
+            outofScreenSaver = o.power_hook and function(dev) D.resumes = (D.resumes or 0) + 1; dev.screen_saver_mode = false end or nil,
+            -- KOReader's input: it opened the touch screen only (D.key_opens/D.key_closes count the rest)
+            input = { event_map = {}, event_map_adapter = {}, opened_devices = { ["/dev/input/event1"] = 3 },
+                open = function(inp, path) if o.open_fails then error("open failed") end D.key_opens = (D.key_opens or 0) + 1; inp.opened_devices[path] = 4 end,
+                close = function(inp, path) D.key_closes = (D.key_closes or 0) + 1; inp.opened_devices[path] = nil end },
             screen = { getWidth = function() return (D.upright or o.square) and 1236 or 1648 end, getHeight = function() return D.upright and 1648 or 1236 end } },
         pluginshare = {}, ["ui/uimanager"] = UI, ["ui/font"] = { getFace = function() return face end },
         ["ui/geometry"] = { new = new }, ["ui/gesturerange"] = { new = new }, ["ui/rendertext"] = {},
@@ -172,19 +184,36 @@ function Sim.run(o)
             wifi_enabled = function() return D.wifi end,
             wifi_back_on = function() D.switched = true end,   -- only for what a crashed run of an earlier version left
             prevent_screensaver = function() return D.pss or 0 end, set_prevent_screensaver = function(v) D.pss = v end,
-            powerd_state = function() return "active" end, restore_leftovers = function() return o.left end,
+            -- powerd: D.pst is its state ("active" unless a test sets it). Asked to wake up, it
+            -- goes back to "active" and sends OutOfSS (o.late s later, default 0.2), unless o.wake_fails.
+            powerd_state = function() return D.pst or "active" end, restore_leftovers = function() return o.left end,
+            powerd_wake = function()
+                D.wake_asks = (D.wake_asks or 0) + 1
+                if o.wake_fails then return end
+                D.pst = nil
+                UI:scheduleIn(o.late or 0.2, function() local dev = package.loaded.device; if dev.outofScreenSaver then dev:outofScreenSaver(1) end end)
+            end,
             start_watchdog = function() end, stop_watchdog = function() end, clear_alarm = function() end,
             alarm_armed = function() return false end, touch_irqs = function() return 0 end, irq_snapshot = function() return {} end,
+            -- an early wake: "press" was the power key, "charge" a charger (D.cause)
+            wake_cause = function() return D.cause end,
+            power_key_device = function() return not o.no_power_key and "/dev/input/event0" or nil end,
+            -- the cover: D.cover = "closed" (a "cover" event while it sleeps closes it and wakes it)
+            cover_state = function() return D.cover == "closed" and "1/1" or "0/0" end,
             resume_paused = function() end, pause_apps = function() end, suspend_failure_info = function() return "", "", "" end,
             battery_percent = function() return o.battery or 70 end, charging = function() return false end,
             battery_snapshot = function() return {} end, append_line = function() return true end,
             rtc_sleep = function(s)
                 if o.gives_up then D.stale, D.link = o.stale and D.mono + o.stale, false end
                 if D.child then D.slept_busy = math.floor(D.wall) end
-                local e = events[1]
                 local wake = D.wall + s
-                if e and e[1] < wake then                   -- something happens while it sleeps
-                    if e[2] == "press" then
+                while events[1] and events[1][1] < wake do  -- things happen while it sleeps
+                    local e = events[1]
+                    if e[2] == "press" or e[2] == "charge" or e[2] == "cover" then
+                        D.cause = e[2] == "press" and "power" or e[2] == "cover" and "cover" or "other"
+                        if e[2] == "cover" then D.cover = "closed" end
+                        -- the press that woke it can come in as a key event too, once awake
+                        if e[2] == "press" and o.key_after_wake then UI:scheduleIn(0.1, function() D.power_key() end) end
                         table.remove(events, 1); D.wall = math.max(D.wall + 4, e[1]); return
                     elseif type(e[2]) == "function" then
                         table.remove(events, 1); D.wall = math.max(D.wall, e[1]); e[2](D)
@@ -310,6 +339,17 @@ function Sim.run(o)
         D.screen.refresh = function(_, mode) D.mode = mode end
         return D.screen
     end
+    -- The power key, as KOReader's input reads it while the Kindle is awake: only from a
+    -- device KOReader opened, and only to whoever mapped key 116.
+    function D.power_key()
+        local inp = package.loaded.device.input
+        local name = inp.event_map[116]
+        if inp.opened_devices["/dev/input/event0"] and name and inp.event_map_adapter[name] then
+            D.keys_read = (D.keys_read or 0) + 1
+            inp.event_map_adapter[name]({ type = 1, code = 116, value = 1 })
+            inp.event_map_adapter[name]({ type = 1, code = 116, value = 0 })
+        end
+    end
     if o.before then o.before(package.loaded, D) end
 
     local Plugin = dofile("../main.lua")
@@ -328,7 +368,9 @@ function Sim.run(o)
             D.wall, D.mono = D.wall + gap, D.mono + gap
             table.remove(events, 1)
             if e[2] == "tap" then D.screen:onTap(nil, { pos = { x = 800, y = 600 } })
-            elseif e[2] == "press" then plugin:onInputEvent(); D.awake_press = true
+            elseif e[2] == "press" then plugin:onInputEvent(); D.awake_press = true; D.power_key()
+            elseif e[2] == "charge" then D.awake_charge = true
+            elseif e[2] == "cover" then D.cover = "closed"
             else e[2](D) end
         else
             table.remove(D.q, 1)
