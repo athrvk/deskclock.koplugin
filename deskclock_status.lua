@@ -17,7 +17,7 @@ Pure: files are read through `read(path)` -> text | nil.
 
 local M = {}
 
-M.VERSION = "1.12.0"   -- as in _meta.lua
+M.VERSION = "1.13.0"   -- as in _meta.lua
 local MAX_WHY = 80    -- bytes of a reason in the log line
 
 function M.read(read, batt)
