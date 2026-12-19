@@ -1,4 +1,4 @@
--- "Show the clock when I press power": the clock takes the screensaver's place.
+-- "Use as lock screen" on the power button: the clock takes the screensaver's place.
 -- Run: cd tests && TZ=UTC luajit test_power.lua
 package.path = "./?.lua;../?.lua;" .. package.path
 local Sim = require("sim")
@@ -13,7 +13,7 @@ local seen
 local function press(o)
     seen = {}
     local D = Sim.run{ name = "power", idle = true, suspend_after = 1200, start = START, hours = 0.05, power_hook = true,
-        settings = { power_clock = o.on },
+        settings = { idle_clock = o.on },
         before = function(m, D) if o.keepalive then m.pluginshare.keepalive = true end; D.dev = m.device end,
         at = { { START + 60, function(d)
             d.dev:intoScreenSaver(o.source or 2)

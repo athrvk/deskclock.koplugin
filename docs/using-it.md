@@ -14,8 +14,7 @@
 
 The **Desk clock** menu:
 
-- **Show the clock instead of sleeping** (when KOReader would idle-sleep);
-- **Show the clock when I press power** (Kindle: the clock replaces the screensaver when the power button sleeps it);
+- **Use as lock screen** (the clock instead of idle sleep, and on a power button press);
 - **TRMNL:** connecting, **Show TRMNL screen**, the quiet hours, and **Sync with TRMNL**;
 - **Look:** clock face (by family), font and date line;
 - **Weather and sun:** your location (for real sunrise and sunset), and the weather in °C or °F (for the Field Watch face);
