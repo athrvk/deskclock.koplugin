@@ -71,6 +71,7 @@ local DEFAULTS = {
     weather = false,          -- fetch a forecast at clock start (needs auto_location)
     fahrenheit = false,       -- show the temperature in F instead of C
     idle_clock = false,       -- show the clock instead of KOReader's idle sleep
+    power_clock = false,      -- show the clock, not the screensaver, when the power button puts the Kindle to sleep
     quiet_from = 0,           -- no line and no alert between these hours
     quiet_to = 7,             -- (the same hour twice: no quiet hours)
     -- myday_state = today's dismissed reminders and given alerts (see deskclock_day)
@@ -1526,7 +1527,34 @@ function DeskClock:idleCheck()
     self:scheduleIdle(after)
 end
 
+-- The power button on a Kindle: KOReader gets "IntoSS" from powerd and draws its screensaver
+-- (Device:intoScreenSaver), then powerd:beforeSuspend() sends the Suspend event. With
+-- "power_clock" on, the clock takes the screensaver's place: it is drawn, then the Kindle
+-- sleeps as usual. Waking it closes the clock again (idle_started), like any real sleep.
+local BUTTON_SUSPEND = 2   -- powerd's source for the power button (cover and hall sensor differ)
+local function hook_power_button()
+    if not IS_KINDLE or type(Device.intoScreenSaver) ~= "function" or Device.deskclock_power_hook then return end
+    local orig = Device.intoScreenSaver
+    Device.deskclock_power_hook = true
+    Device.intoScreenSaver = function(dev, source, ...)
+        local wanted = settings().power_clock and source == BUTTON_SUSPEND
+            and not Ctl.active and not dev.screen_saver_mode and not PluginShare.keepalive
+        if wanted then
+            Ctl:guard(function() Ctl:start() end)
+            if Ctl.active then
+                Ctl.idle_started = true
+                logger.info("deskclock: power button, showing the clock instead of the screensaver")
+                UIManager:forceRePaint()   -- the picture must be on the screen before the Kindle sleeps
+                dev:getPowerDevice():beforeSuspend()
+                return
+            end
+        end
+        return orig(dev, source, ...)
+    end
+end
+
 function DeskClock:init()
+    hook_power_button()
     -- An earlier run that crashed may have left the light blinking or apps paused,
     -- and one of an earlier version Wi-Fi off.
     if IS_KINDLE and not Ctl.active then
@@ -1870,6 +1898,16 @@ function DeskClock:addToMainMenu(menu_items)
                     save_settings(s)
                     Idle.last = os.time()
                     self:scheduleIdle()
+                end,
+            },
+            {
+                text = _("Show the clock when I press power"),
+                help_text = _("When the power button puts the Kindle to sleep, the screen shows the desk clock instead of KOReader's screensaver. Press the power button again to go back to where you were.\n\nThe clock shows the time of the press and does not update while the Kindle sleeps. Kindle only. Skipped while Keep-alive is on."),
+                checked_func = function() return settings().power_clock end,
+                callback = function()
+                    local s = settings()
+                    s.power_clock = not s.power_clock
+                    save_settings(s)
                 end,
             },
             first_section(IS_KINDLE and connect:menu{

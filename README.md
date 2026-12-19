@@ -64,6 +64,7 @@ The plugin is also tagged `koreader-plugin`, so you can find and install it with
 - **Power button** while it sleeps: wakes it and shows the controls. Power, then a tap, dismisses a reminder.
 - **Close clock** (or exiting, a crash or a reboot) puts every setting back the way it was.
 - **Show the clock instead of sleeping** in the menu makes it your lock screen.
+- **Show the clock when I press power** puts the clock on screen, in place of the screensaver, when the power button sleeps the Kindle (Kindle only).
 
 All controls and menus: [docs/using-it.md](docs/using-it.md).
 

@@ -121,6 +121,7 @@ function Sim.run(o)
     D.light, D.lights, D.states = o.light, {}, {}
     D.powerd = { fl_min = 0, fl_max = 24, fl_intensity = o.light,
         _decideFrontlightState = function(pd) pd.is_fl_on = D.light > 0 end,
+        beforeSuspend = function() D.before_suspend = (D.before_suspend or 0) + 1 end,
         isFrontlightOn = function() return D.light > 0 end,
         frontlightIntensityHW = function() return D.light end,
         setIntensityHW = function(_, v)
@@ -144,6 +145,8 @@ function Sim.run(o)
         ["ffi/blitbuffer"] = setmetatable({ gray = function(g) return g end }, { __index = function() return 0 end }),
         device = { isKindle = function() return not o.not_kindle end, hasFrontlight = function() return o.light ~= nil end,
             getPowerDevice = function() return D.powerd end,
+            -- KOReader's Kindle: the power button's way to its screensaver (see hook_power_button in main.lua)
+            intoScreenSaver = o.power_hook and function(_, source) D.screensaver = (D.screensaver or 0) + 1 end or nil,
             screen = { getWidth = function() return (D.upright or o.square) and 1236 or 1648 end, getHeight = function() return D.upright and 1648 or 1236 end } },
         pluginshare = {}, ["ui/uimanager"] = UI, ["ui/font"] = { getFace = function() return face end },
         ["ui/geometry"] = { new = new }, ["ui/gesturerange"] = { new = new }, ["ui/rendertext"] = {},

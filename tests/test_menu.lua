@@ -36,6 +36,7 @@ local function find(list, name) for _, it in ipairs(list) do if text(it):find(na
 local TOP = [[
 Start desk clock
 Show the clock instead of sleeping [ ]
+Show the clock when I press power [ ]
 ]]
 local LOOK = [[
 Look: Classic
@@ -72,7 +73,7 @@ TRMNL: not connected
 ]] .. LOOK .. REST, "a new Kindle")
 -- TRMNL sits in the first section: the line under the section is its own now
 local top = run{ name = "sections", plan = false }.menu()
-eq(top[2].separator, nil, "first section: no line under sleeping"); eq(top[3].separator, true, "first section: ends after TRMNL")
+eq(top[2].separator, nil, "first section: no line under sleeping"); eq(top[4].separator, true, "first section: ends after TRMNL")
 local net = { plan = function() return plan() end }
 local D = run{ name = "connected", plan = plan(), net = net, settings = { trmnl_on = true, myday_checks = { day = "2026-12-14", checks = 1, last = at("12:10"), ok_at = at("12:10"), fails = 0 } } }
 local t = find(D.menu(), "TRMNL"); eq(text(t), "TRMNL: connected", "connected: the menu")
@@ -127,7 +128,7 @@ local said = tapped("mistake, refused", { net = { plan = function() return plan(
 said = tapped("both files wrong", { first = function(x) local f = assert(io.open(x.dir .. "/deskclock-account.json", "wb")); f:write("{}"); f:close() end }); eq(said:find("lunch", 1, true) ~= nil and said:find("account file", 1, true) ~= nil, true, "both files wrong: both said: " .. said)
 -- not a Kindle: no TRMNL, just the list
 D = run{ name = "not a Kindle", not_kindle = true, plan = plan() }
-eq(find(D.menu(), "TRMNL"), nil, "not a Kindle: no TRMNL"); eq(text(D.menu()[3]):find("What's next", 1, true), 1, "not a Kindle: the list in the first section"); eq(D.menu()[3].separator, true, "not a Kindle: the section ends there"); t = find(D.menu(), "What's next"); eq(text(t), "What's next: 6 items", "not a Kindle: the list"); eq(table.concat(tree(t.sub_item_table), "|"), "Quiet at night: 0:00 to 7:00|  From: 0:00|  To: 7:00|About your list", "not a Kindle: its entries")
+eq(find(D.menu(), "TRMNL"), nil, "not a Kindle: no TRMNL"); eq(text(D.menu()[4]):find("What's next", 1, true), 1, "not a Kindle: the list in the first section"); eq(D.menu()[4].separator, true, "not a Kindle: the section ends there"); t = find(D.menu(), "What's next"); eq(text(t), "What's next: 6 items", "not a Kindle: the list"); eq(table.concat(tree(t.sub_item_table), "|"), "Quiet at night: 0:00 to 7:00|  From: 0:00|  To: 7:00|About your list", "not a Kindle: its entries")
 t.sub_item_table[2].callback(); eq(D.message:find(D.dir .. "/deskclock-plan.json", 1, true) ~= nil, true, "not a Kindle: says where the file is")
 
 -- a clock started by hand: only a Kindle keeps a timer for it (to say it is in use)
