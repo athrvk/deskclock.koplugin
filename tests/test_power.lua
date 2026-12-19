@@ -14,7 +14,7 @@ local function press(o)
     seen = {}
     local D = Sim.run{ name = "power", idle = true, suspend_after = 1200, start = START, hours = 0.05, power_hook = true,
         settings = { idle_clock = o.on },
-        before = function(m, D) if o.keepalive then m.pluginshare.keepalive = true end; D.dev = m.device end,
+        before = function(m, D) D.store.deskclock.idle_clock = o.on; if o.keepalive then m.pluginshare.keepalive = true end; D.dev = m.device end,
         at = { { START + 60, function(d)
             d.dev:intoScreenSaver(o.source or 2)
             seen.active, seen.screensaver, seen.sleeps = d.ctl and d.ctl.active or false, d.screensaver or 0, d.before_suspend or 0
