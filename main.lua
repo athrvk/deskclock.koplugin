@@ -112,6 +112,13 @@ local function save_settings(s)
     G_reader_settings:saveSetting(SETTINGS_KEY, s)
 end
 
+-- Switched off or deleted in KOReader's Plugin management? KOReader keeps loading the plugin
+-- for every view until it restarts. The setting alone, if there was no instance to tell.
+local stopped = false   -- see DeskClock:stopPlugin
+local function switched_off()
+    return stopped or (G_reader_settings:readSetting("plugins_disabled") or {}).deskclock == true
+end
+
 -- ===================================================================== idle clock
 
 -- "Clock instead of idle sleep": shared by every DeskClock instance (the
@@ -898,7 +905,7 @@ end
 -- goes back to where the user was (see Ctl:unlock). opts.quick: shown for a power press, so
 -- no location or weather lookup first (they show a message and take seconds).
 function Ctl:start(opts)
-    if self.active then return end
+    if self.active or switched_off() then return end
     opts = opts or {}
     self.rejoin = false
     UIManager:unschedule(self.rejoin_fn)
@@ -1593,6 +1600,7 @@ function DeskClock:scheduleIdle(delay)
 end
 
 function DeskClock:idleCheck()
+    if switched_off() then return end
     local on, t = settings().idle_clock, G_reader_settings:readSetting("auto_suspend_timeout_seconds", 15 * 60)
     -- Switched off: only if KOReader's auto-suspend is on, and until it wakes up again.
     if not on and not (Idle.ran and type(t) == "number" and t > 0) then return end
@@ -2029,6 +2037,7 @@ function DeskClock:addToMainMenu(menu_items)
     menu_items.deskclock = {
         text = _("Desk clock"),
         sorting_hint = "tools",
+        enabled_func = function() return not switched_off() end,
         sub_item_table = {
             {
                 text = _("Start desk clock"),
@@ -2281,5 +2290,15 @@ end
 -- empties the window stack, so restore everything here.
 function DeskClock:onExit() connect:drop(); Ctl:quit() end
 function DeskClock:onRestart() connect:drop(); Ctl:quit() end
+
+-- Plugin management switches the plugin off (or deleted its files already). A power press that
+-- is being handed over finishes: hook_power_button passes everything after it on to KOReader,
+-- because no clock starts any more.
+function DeskClock:stopPlugin()
+    stopped = true
+    Ctl:stop()
+    connect:drop()
+    drop_check()
+end
 
 return DeskClock
