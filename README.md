@@ -1,5 +1,7 @@
 # Desk clock for KOReader
 
+[![Downloads](https://img.shields.io/github/downloads/athrvk/deskclock.koplugin/total?label=downloads&color=black)](https://github.com/athrvk/deskclock.koplugin/releases)
+
 **A calm clock for your desk that knows your day, so you can leave your phone in another room.**
 
 It turns your Kindle into an e-ink clock that shows the time and one thing more: what's next. *Supper 7:30.* When it's time to go, it tells you.
