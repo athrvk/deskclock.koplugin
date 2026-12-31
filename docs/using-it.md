@@ -17,7 +17,7 @@ The **Desk clock** menu:
 
 - **Use as lock screen** (the clock instead of idle sleep, and on a power button press; about 4 % battery a day, the cover still gives a full sleep);
 - **TRMNL:** connecting, **Show TRMNL screen**, the quiet hours, and **Sync with TRMNL**;
-- **Look:** clock face (by family), font and date line;
+- **Look:** clock face (by family), font, date line and the battery indicator (Classic face);
 - **Weather and sun:** your location (for real sunrise and sunset), and the weather in °C or °F (for the Field Watch face);
 - **Battery:** frontlight off, and the charge limit (shows the Smart charge limit plugin's setting, or how to get it). Under **Advanced:** deep sleep and the battery log.
 

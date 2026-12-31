@@ -42,6 +42,7 @@ Look: Classic
   Clock face: Classic
   Font: face default
   Show the date [ ]
+  Show the battery [x]
 ]]
 local REST = [[
 Weather and sun

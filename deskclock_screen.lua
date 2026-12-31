@@ -178,6 +178,13 @@ end
 -- height 4.5 % of S, or x-height 3.8 % of S for mixed case (about 2-3 mm on
 -- a 6" screen read at 70 cm is too small to glance at).
 local T2_CAP, T2_X = 0.045, 0.038
+-- The date line under the digits is drawn at this multiple of its tier-2
+-- size: at tier 2 it is hard to read from arm's length.
+local DATE_SCALE = 2.0
+-- Classic (one-line) faces: a narrower side margin than the frame margin,
+-- and the digits may take up to 60 % of the height, so the clock is as
+-- large as the width allows.
+local SINGLE_MARGIN, SINGLE_HEIGHT_CAP = 0.03, 0.60
 -- AM/PM beside the digits: about a third of the digit height where it fits,
 -- never under a fifth (the digits shrink a little first) nor under tier 2.
 local AMPM_F, AMPM_MIN = 0.32, 0.20
@@ -216,7 +223,7 @@ local function info_setup(L, face_def, override, S, maxw, show_date, with_ampm)
     local upper = face_def.cap_upper and true or false
     local sample = (show_date and with_ampm and ("Wed 30 Sep" .. SEP .. "PM")) or (show_date and "Wed 30 Sep") or "PM"
     if upper then sample = sample:upper() end
-    local face, size = ink_face(cname, cfb, (upper and T2_CAP or T2_X) * S, not upper)
+    local face, size = ink_face(cname, cfb, (upper and T2_CAP or T2_X) * S * DATE_SCALE, not upper)
     if face then
         local tw = D.text_size(face, sample)
         if tw > maxw then face = get_face(cname, max(8, floor(size * maxw / tw)), cfb) end
@@ -385,11 +392,15 @@ function ClockScreen:clockLayout(L, face_def, name, fb, override, show_date, twe
     if face_def.layout == "single" then
         -- HH:MM on one line (+ AM/PM). The colon is narrow and optically
         -- centred, so fit to a little more than the frame, then shrink until
-        -- "00:00" (and AM/PM) fits. Up to 40 % of the height: in landscape the
-        -- width is the limit, not a fixed share of the height.
-        local m, wtry = nil, fw * 1.06
+        -- "00:00" (and AM/PM) fits. The side margin is narrower than the frame
+        -- margin and the height cap is 60 %: in landscape the width is the
+        -- limit, not a fixed share of the height.
+        local Ms = floor(W * SINGLE_MARGIN)
+        local fws = W - 2 * Ms
+        local avails = H - 2 * Ms - info_h - desc
+        local m, wtry = nil, fws * 1.06
         for i = 1, 8 do
-            m = fit_digits(name, fb, 4, true, wtry, min(H * 0.40, avail))
+            m = fit_digits(name, fb, 4, true, wtry, min(H * SINGLE_HEIGHT_CAP, avails))
             local cg = own_glyph(m, ":")
             m.colon_cell = floor((cg and cg.bb:getWidth() or m.cell * 0.25) + 0.20 * m.cell)
             local w = D.cells_width(m, "00:00")
@@ -398,15 +409,15 @@ function ClockScreen:clockLayout(L, face_def, name, fb, override, show_date, twe
                 L.f_ampm, L.ampm_cap, L.ampm_w, L.ampm_gap = f, cap, aw, ampm_gap(cap)
                 w = w + L.ampm_gap + aw
             end
-            if w <= fw or i == 8 then break end
+            if w <= fws or i == 8 then break end
             free_glyphs(m)
-            wtry = wtry * fw / w * 0.99
+            wtry = wtry * fws / w * 0.99
         end
         L.m = m
         local cg = own_glyph(m, ":")
         L.colon_dy = cg and ((cg.t - cg.bb:getHeight() / 2) - (m.top - m.bottom) / 2) or 0
         local ink = m.top + m.bottom
-        local y0 = group_top(ink + info_h)
+        local y0 = max(Ms, min(mid - (ink + info_h) / 2, H - Ms - desc - (ink + info_h)))
         L.base1 = floor(y0 + m.top)
         L.info_base = floor(y0 + ink + info_h)
     elseif face_def.layout == "stacked" then
@@ -634,6 +645,35 @@ function ClockScreen:paintFace(bb, L, face_def, now)
         local oh = edge_overhang(L.f_info, s, L.info_align)
         local x = L.info_x + ((L.info_align == "right") and -oh or oh)
         D.text_baseline(bb, L.f_info, s, x, L.info_base, L.info_align)
+    end
+    -- Battery indicator, top-right corner of the one-line faces (Classic):
+    -- a small battery outline with the fill level, and the percentage ("+72%"
+    -- while charging).
+    if L.layout == "single" and self.controller and self.controller:showBattery() then
+        local batt = self.controller:batteryText()
+        local pct = batt and tonumber(batt:match("(%d+)"))
+        if pct then
+            local charging = batt:match("^charging") ~= nil
+            local em = max(12, floor(min(W, H) * 0.075))
+            local f = D.get_face(D.font_name(face_def.file, face_def.fallback, L.override), em, face_def.fallback)
+            local text = (charging and "+" or "") .. tostring(pct) .. "%"
+            local tw = D.text_size(f, text)
+            local mx = L.M
+            local base = mx + floor(em * 0.72)
+            D.text_baseline(bb, f, text, W - mx, base, "right")
+            local ih = max(10, floor(em * 0.62))
+            local iw = floor(ih * 2.0)
+            local bw = max(2, floor(ih * 0.12))
+            local nub = max(2, floor(ih * 0.16))
+            local gap = max(6, floor(em * 0.25))
+            local ix = W - mx - tw - gap - iw
+            local iy = base - ih + floor(ih * 0.10)
+            D.frame(bb, ix, iy, iw, ih, bw, BLACK)
+            local inner_w = iw - 2 * bw
+            local fill = floor(inner_w * max(0, min(100, pct)) / 100)
+            if fill > 0 then D.rect(bb, ix + bw, iy + bw, fill, ih - 2 * bw, BLACK) end
+            D.rect(bb, ix + iw, iy + floor(ih * 0.28), nub, ih - 2 * floor(ih * 0.28), BLACK)
+        end
     end
 end
 
