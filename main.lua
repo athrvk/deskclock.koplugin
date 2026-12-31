@@ -2053,7 +2053,7 @@ function DeskClock:addToMainMenu(menu_items)
             {
                 text = _("Use as lock screen"),
                 help_text = IS_KINDLE
-                    and _("The desk clock takes the place of the screensaver: when KOReader would go to sleep because you stopped using it, and when you press the power button.\n\nPress the power button again to go straight back to where you were. While a timer runs, the clock stays.\n\nIt uses a little battery, about 3 % a day. The cover still puts the Kindle fully to sleep. Skipped while Keep-alive is on or Deep sleep is off.")
+                    and _("The desk clock takes the place of the screensaver: when KOReader would go to sleep because you stopped using it, and when you press the power button.\n\nPress the power button again to go straight back to where you were. While a timer runs, the clock stays.\n\nIt uses a little battery, about 4 % a day. The cover still puts the Kindle fully to sleep. Skipped while Keep-alive is on or Deep sleep is off.")
                     or _("The desk clock takes the place of the screensaver when KOReader would go to sleep because you stopped using it.\n\nIt keeps the screen awake, so it is best on a charger. Skipped while Keep-alive is on."),
                 checked_func = function() return settings().idle_clock end,
                 callback = function()

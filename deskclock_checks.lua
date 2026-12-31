@@ -16,6 +16,10 @@ Without a plan's address only a TRMNL picture is fetched: then, unless a plan
 file names times, shortly before each window for one and every half hour in it.
 The TRMNL screen switched on in the menu always gets such checks, next to the
 plan's own times.
+
+A check costs about as much battery as 15 minutes of clock. So while the server
+stays away (switched off, or the Kindle is somewhere else) there are fewer, until
+one works, or "Sync" does.
 ]]
 
 local logic = require("deskclock_logic")
@@ -27,6 +31,8 @@ M.USUAL = { "07:50", "12:30", "16:50", "20:30" }   -- if the plan doesn't say
 M.MIN_GAP = 15 * 60
 M.MAX_A_DAY = 24     -- with second tries; the plan itself has at most 24 times
 M.AGAIN = 5 * 60       -- a failed check gets one more try after this
+M.AWAY = 4             -- so many failures in a row (two checks with their second tries): the server is away
+M.AWAY_GAP = 3 * 3600  -- then planned times sooner than this after the last check are left out; no second tries
 M.BEFORE = 10 * 60     -- a picture is fetched this long before its window
 
 local USUAL = assert(Plan.check({ v = 1, items = {}, fetch = M.USUAL }, 0))
@@ -97,6 +103,7 @@ end
 function M.next(plan, st, now, opts)
     st = memory(st, now)
     local last = st.last or 0
+    local away = st.fails >= M.AWAY and last + M.AWAY_GAP or 0
     local function ahead(t) return math.max(t, last + M.MIN_GAP) end
     if st.checks < (opts.low and 1 or M.MAX_A_DAY) then
         local best = not opts.low and st.again or nil
@@ -104,15 +111,16 @@ function M.next(plan, st, now, opts)
         local times, pictures = M.times(plan, st.day, opts)
         local late = not quiet(now, opts) and (not pictures or plan and Plan.grid_between(plan, now, now + M.BEFORE))
         for _, t in ipairs(times) do
-            if t > last and (t > now or late) then
+            if t > last and t >= away and (t > now or late) then
                 best = math.min(best or math.huge, ahead(t))
                 break
             end
         end
         if best then return best end
     end
-    local t = M.times(plan, Plan.day_after(st.day, 1), opts)[1]
-    return t and ahead(t)
+    local times = M.times(plan, Plan.day_after(st.day, 1), opts)
+    for _, t in ipairs(times) do if t >= away then return ahead(t) end end
+    return times[1] and ahead(times[1])
 end
 
 -- Why there's no check left today: "limit", "low" (the battery), or nil.
@@ -139,14 +147,16 @@ function M.by_hand(st, now)
 end
 
 -- ok = nil: it was cut short, which says nothing about the server.
--- final: the server answered, so there's no second try.
+-- final: the server answered, so there's no second try. It still counts as a
+-- failure: a server with nothing for the clock isn't asked as often either.
 function M.ended(st, now, ok, final)
     st = memory(st, now)
     if ok then
         st.fails, st.ok_at = 0, now
     else
         if ok == false then st.fails = st.fails + 1 end
-        if not (st.second or final) then st.again = (st.last or now) + M.AGAIN end
+        local away = ok == false and st.fails >= M.AWAY
+        if not (st.second or final or away) then st.again = (st.last or now) + M.AGAIN end
     end
     return st
 end

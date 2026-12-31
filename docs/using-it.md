@@ -15,7 +15,7 @@
 
 The **Desk clock** menu:
 
-- **Use as lock screen** (the clock instead of idle sleep, and on a power button press; about 3 % battery a day, the cover still gives a full sleep);
+- **Use as lock screen** (the clock instead of idle sleep, and on a power button press; about 4 % battery a day, the cover still gives a full sleep);
 - **TRMNL:** connecting, **Show TRMNL screen**, the quiet hours, and **Sync with TRMNL**;
 - **Look:** clock face (by family), font and date line;
 - **Weather and sun:** your location (for real sunrise and sunset), and the weather in °C or °F (for the Field Watch face);

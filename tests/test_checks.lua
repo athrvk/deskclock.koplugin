@@ -123,14 +123,17 @@ do
     local many = {}; for h = 0, 23 do many[#many + 1] = ("%02d:40"):format(h) end
     eq(#C.times(on(fetch(many), 3, 3), MON, { quiet_from = 3, quiet_to = 3, pictures = true }), 24, "all day with a plan's 24: still 24")
     eq(#C.times(on(nil, 3, 3), MON, { quiet_from = 3, quiet_to = 3, pictures = true }) <= 24, true, "all day with the usual checks: at most 24")
-    -- the limit holds, also with second tries
-    local st, t, n = nil, at(MON, "04:00"), 0
-    while true do
-        local nx = C.next(all, st, t, FREE)
-        if not nx or P.day_of(nx) ~= MON then break end
-        t = nx; st = C.began(st, t); st = C.ended(st, t + 60, false); n = n + 1; t = t + 60
+    -- a day's checks, if check i works when works(i) says so
+    local function count(works)
+        local st, t, n = nil, at(MON, "04:00"), 0
+        while true do
+            local nx = C.next(all, st, t, FREE)
+            if not nx or P.day_of(nx) ~= MON then return n end
+            n = n + 1; t = nx; st = C.began(st, t); st = C.ended(st, t + 60, works(n)); t = t + 60
+        end
     end
-    eq(n, 24, "all day, every check failing: 24 a day, no more")
+    eq(count(function(i) return i % 2 == 0 end), 24, "all day, only second tries work: the limit of 24 holds")
+    eq(count(function() return false end), 11, "all day, every check failing: two with their second tries, then every 3 hours")
 end
 
 -- mistakes
@@ -163,6 +166,27 @@ st = tried(MON, "16:50:01", false, st); eq(st.fails, 3, "three"); eq(due(st, MON
 st = tried(MON, "16:55:01", true, st); eq(st.fails, 0, "worked again"); eq(os.date("%H:%M", st.ok_at), "16:55", "when it last worked"); eq(due(st, MON, "16:56"), "15 07:50", "tomorrow")
 st = tried(MON, "23:58", false); eq(due(st, MON, "23:59"), "15 07:50", "no second try in quiet hours")
 st = tried(MON, "16:50", false); st = C.began(st, at(TUE, "07:50")); eq(st.checks, 1, "a new day counts from zero"); eq(st.fails, 1, "failures in a row go on over days")
+-- the server stays away: from the fourth failure in a row, planned times 3 hours apart and no second try
+do
+    local HOURLY = fetch({ "07:00", "08:00", "09:00", "10:00", "11:00", "12:00", "13:00", "22:00" })
+    local function away(fails, t, date) return { day = date or MON, checks = 4, fails = fails, last = at(date or MON, t) } end
+    for _, c in ipairs({
+        { 3, "08:05", "08:06", "14 09:00", "three failures: as planned" },
+        { 4, "08:05", "08:06", "14 12:00", "four: the first planned time 3 hours on" },
+        { 4, "09:00", "09:01", "14 12:00", "3 hours exactly is enough" },
+        { 4, "08:05", "09:30", "14 12:00", "opened again in between: still not before" },
+        { 4, "08:05", "12:40", "14 12:00", "that one missed: due" },
+        { 4, "13:00", "13:01", "14 22:00", "never at an unplanned time" },
+        { 9, "22:00", "22:01", "15 07:00", "then the next morning" },
+    }) do eq(due(away(c[1], c[2]), MON, c[3], nil, HOURLY), c[4], "away, " .. c[5]) end
+    local NIGHT = { quiet_from = 0, quiet_to = 0 }
+    eq(due(away(4, "23:30"), MON, "23:31", NIGHT, fetch({ "04:00", "05:00", "23:30" })), "15 04:00", "away, over the end of the day")
+    eq(due(away(4, "03:30", MON), TUE, "03:31", NIGHT, fetch({ "04:00", "05:00", "07:00" })), "14 07:00", "away, nor too soon in the new day")
+    local s = tried(MON, "09:00", false, away(3, "08:05")); eq(s.fails, 4, "the fourth"); eq(s.again, nil, "gets no second try")
+    s = C.ended(C.began(away(4, "08:05"), at(MON, "12:00")), at(MON, "12:01"), nil); eq(due(s, MON, "12:02", nil, HOURLY), "14 12:05", "away, cut short: that one still does")
+    s = tried(MON, "12:00", true, away(9, "08:05")); eq(due(s, MON, "12:01", nil, HOURLY), "14 13:00", "it worked: as planned again")
+    eq(due(away(9, "07:50"), MON, "07:51"), "14 12:30", "the usual times are far enough apart already")
+end
 -- pictures alone: one that was missed is only made up for while it would still show
 do
     local plan = with(nil, 8, 9)

@@ -195,7 +195,7 @@ D = clock("quiet off", { settings = hours(8, 8), start = at("04:00"), hours = 24
 local most, mon = per_day(D); eq(mon, 24, "quiet off: hourly, all day"); eq(most <= 24, true, "quiet off: never more than 24 a day: " .. most)
 for _, t in ipairs({ at("04:00:30"), at("12:00"), at("23:59:30"), at("02:00", TUE), at("03:59:30", TUE), at("04:00:40", TUE) }) do eq(shows(D, t), "box", "quiet off: shown at " .. os.date("%d %H:%M", t)) end
 D = clock("quiet off, server away", { settings = hours(8, 8), start = at("04:00"), hours = 24.5, net = {} })
-most, mon = per_day(D); eq(mon, 24, "quiet off, away: second tries don't go past the limit"); eq(most <= 24, true, "quiet off, away: never more than 24 a day: " .. most)
+most, mon = per_day(D); eq(mon, 11, "quiet off, away: 11 checks, not 24")
 D = clock("quiet off, with a plan's address", { settings = hours(8, 8), plan = plan(), start = at("04:00"), hours = 24.5, net = { no_plan = false, plan = function() return plan() end, picture = PICTURE } })
 most, mon = per_day(D); eq(most <= 24, true, "quiet off, plan too: never more than 24 a day: " .. most); eq(mon > 20, true, "quiet off, plan too: about hourly: " .. mon)
 D = clock("battery low", { battery = 10, start = at("07:30"), hours = 2, net = { picture = PICTURE } }); eq(asked(D), "08:00", "battery low: one a day")

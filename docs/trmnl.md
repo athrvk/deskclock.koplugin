@@ -60,7 +60,7 @@ With a file of your own, your list's `grid`, if it has one, says when the TRMNL 
 - **A change reaches the clock at its next check.** A check takes up to a minute; the clock keeps showing the time.
 - **The list on the server is the one that counts.** Each check replaces the file on the Kindle, so edit the list on the server. To stop, save **Plugin ID** empty first, then delete the file.
 - **The clock's own limits always win:** at least 15 minutes between checks, none during **Quiet at night**, at most 24 a day, one a day below 15 % battery, and, with a plugin ID, never less than one a day. A list with more than 24 times in a day is refused as a mistake.
-- **If a check fails,** it tries once more 5 minutes later, then waits for the next time. The list it has keeps working.
+- **If a check fails,** it tries once more 5 minutes later, then waits for the next time. After four failures in a row it leaves out planned times until 3 hours have passed, and doesn't try twice, to save battery. When one works, or you tap **Sync** and it works, it goes on as planned. The list it has keeps working.
 - **The clock never switches Wi-Fi on or off.** Deep sleep cuts the connection, and the clock asks the Kindle to connect again for each check and when you exit. It asks for the network it was on before, or a saved one in range. If Wi-Fi was off when you started the clock, it never goes online.
 
 **`grid`** says when to show your TRMNL screen. A list that has it decides alone: the checkbox in the menu then doesn't count, and the menu says *Show TRMNL screen: when your list says*.

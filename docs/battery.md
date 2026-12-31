@@ -17,6 +17,19 @@
 - **Two savers are gone since 1.9:** updating every 10 minutes at night (it saves little, and the time could be 10 minutes wrong) and pausing background apps (no difference in these runs).
 - **Wi-Fi was off in these runs.** Since 1.9 the clock leaves it as it is, and the first daytime readings that way were about 3 mA, too.
 
+## In daily use
+
+13 to 31 December 2026, versions 1.7 to 1.13.1, Wi-Fi left on, updating every minute, lately mostly as the lock screen:
+
+| | Average draw | A day |
+|---|---|---|
+| Hours without an online check | 2.7–3.0 mA | about 4 % |
+| Hours with one or two checks (most of them failing) | about 4 mA | |
+| Long runs, night and day | 2.9–3.6 mA | 4 to 5 % |
+
+- **The face makes no clear difference.** In hours without a check, black Chalkboard drew 2.7 mA in one week and 3.0 mA in another; white Typewriter drew 2.7 mA.
+- **Failing checks cost battery, too.** So after four failures in a row the clock leaves about 3 hours between them, until one works.
+
 **Measure your own:** turn on **Battery › Advanced › Keep a battery log** (off by default). While the clock runs, it writes a CSV row to `/mnt/us/deskclock-battery.csv` every 10 minutes. Rows older than 30 days are removed when the clock starts, and **Clear battery log** deletes the file. The columns are:
 - battery %, charge, current, voltage and temperature;
 - the PMIC coulomb counter;
@@ -39,7 +52,7 @@
   - A power press starts the clock instead of KOReader's screensaver. powerd has already left "active" for its screensaver state and would suspend the Kindle by itself about 2 min later, freezing the clock. So the clock asks it back (`lipc-set-prop com.lab126.powerd wakeUp 1`) and skips the "outOfScreenSaver" that answers. If powerd doesn't come back within 5 s, KOReader's own screensaver and sleep follow.
   - While the clock runs, powerd ignores the power button (`preventScreenSaver` is 1). So the clock reads the key itself, from its input device (`bd71828-pwrkey` on a Paperwhite 5): a press goes back to the page, awake or asleep.
   - Woken by anything else (a charger, a Qi stand), it goes back to sleep. The cover closes it.
-  - Cost: about 2 mA on average, about 3 % a day, instead of almost nothing for a real sleep. With *Deep sleep between minutes* off it doesn't take over at all.
+  - Cost: about 3 mA on average, about 4 % a day (5 % with TRMNL checks), instead of almost nothing for a real sleep. With *Deep sleep between minutes* off it doesn't take over at all.
 - **When suspend is refused,** it retries after 0.5 s, then every 2 s. After 5 refusals in a row it stays awake for 5 min.
   - On a Paperwhite 5 the kernel refuses about 1 wake in 3 with "Device or resource busy", about 2 s after the RTC wake, without logging a reason.
   - The quick retry always works.
