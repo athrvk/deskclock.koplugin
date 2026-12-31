@@ -38,6 +38,19 @@ put("hall_detect", 1); put("hall_hw_state", 1)
 eq(M.cover_state(dir .. "/hall_enable") ~= open_state, true, "cover closed reads differently")
 os.execute("rm -f '" .. dir .. "/hall_detect' '" .. dir .. "/hall_hw_state'")
 eq(M.cover_state(dir .. "/hall_enable"), nil, "no hall files")
+
+-- The battery gauge: the first power_supply folder that has a capacity file
+local p2 = io.popen("mktemp -d"); local bdir = p2:read("*l"); p2:close()
+local function mk(name) os.execute("mkdir -p '" .. bdir .. "/" .. name .. "'"); local f = assert(io.open(bdir .. "/" .. name .. "/capacity", "w")); f:write("75\n"); f:close() end
+eq(M.battery_gauge(bdir):match("([^/]+)$"), "bd71827_bat", "gauge: PW5 default when no gauge exists")
+mk("max77696-battery")
+eq(M.battery_gauge(bdir):match("([^/]+)$"), "max77696-battery", "gauge: KT3 gauge found")
+mk("bd71827_bat")
+eq(M.battery_gauge(bdir):match("([^/]+)$"), "bd71827_bat", "gauge: the PW5 gauge wins when both exist")
+os.execute("rm -f '" .. bdir .. "/bd71827_bat/capacity' '" .. bdir .. "/max77696-battery/capacity'")
+mk("other-battery")
+eq(M.battery_gauge(bdir):match("([^/]+)$"), "other-battery", "gauge: any power_supply with a capacity file")
+os.execute("rm -rf '" .. bdir .. "'")
 eq(M.cover_state(nil), nil, "no hall_file")
 os.execute("rm -rf '" .. dir .. "'")
 

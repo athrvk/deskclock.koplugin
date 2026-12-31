@@ -16,7 +16,6 @@ local M = {}
 
 M.RTC_DEV = "/dev/rtc0"
 M.WAKEALARM = "/sys/class/rtc/rtc0/wakealarm"
-M.BATT = "/sys/class/power_supply/bd71827_bat"
 M.PAUSED_FILE = "/tmp/deskclock.paused"
 M.MAX_SLEEP = 3600   -- never ask for more than an hour in one go
 
@@ -45,6 +44,27 @@ local function capture(cmd)
     p:close()
     return (out:gsub("%s+$", ""))
 end
+
+-- The battery gauge path differs by device: bd71827_bat on the PW5,
+-- max77696-battery on the KT3. Return the first power_supply folder under
+-- base that has a capacity file.
+local KNOWN_BATT = { "bd71827_bat", "max77696-battery", "max77696_battery", "battery" }
+function M.battery_gauge(base)
+    base = base or "/sys/class/power_supply"
+    local function has_capacity(name)
+        local f = io.open(base .. "/" .. name .. "/capacity", "r")
+        if f then f:close(); return true end
+        return false
+    end
+    for _, name in ipairs(KNOWN_BATT) do
+        if has_capacity(name) then return base .. "/" .. name end
+    end
+    for name in (capture("ls " .. base) or ""):gmatch("%S+") do
+        if has_capacity(name) then return base .. "/" .. name end
+    end
+    return base .. "/bd71827_bat"
+end
+M.BATT = M.battery_gauge()
 
 -- ---------------------------------------------------------------- sleep
 
