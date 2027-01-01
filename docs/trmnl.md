@@ -70,7 +70,7 @@ With a file of your own, your list's `grid`, if it has one, says when the TRMNL 
 For your live clock inside the TRMNL screen, give it a box of its own: a TRMNL mashup with this markup in one of its parts. Sideways, that is the left or right half (layouts 1Lx1R, 1Lx2R, 2Lx1R) or any quarter of 2x2. The other parts take your own plugins.
 
 ```html
-<div style="position:absolute;inset:0;background:#000;padding:8px"><div style="width:100%;height:100%;background:#fff;padding:8px"><div style="width:100%;height:100%;background:#000"></div></div></div>
+<div style="position:absolute;top:0;right:0;bottom:0;left:0;background:#000;padding:8px"><div style="width:100%;height:100%;background:#fff;padding:8px"><div style="width:100%;height:100%;background:#000"></div></div></div>
 ```
 
 - The clock finds that black box and draws your face and the next item over it. Without a good box, the picture isn't shown and you get the normal view. **Sync with TRMNL** says so.

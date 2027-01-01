@@ -4,8 +4,16 @@
 
 This page is for an AI assistant that sets up or changes someone's desk clock, and for the person watching. It collects what the assistant must have at hand, and links to the details.
 
-- **On the user's own server** (such as [LaraPaper](https://github.com/usetrmnl/larapaper)): the assistant can send and change the day list through the plugin's webhook address. The screen, the mashup and the playlist are made in the server's own pages; an assistant can do that only by running commands on the server, and only with the user's go.
-- **On trmnl.com:** the day list goes to a Webhook plugin the same way. The screen, mashup and playlist are made on TRMNL's website, which this project has not tested; the user makes the account, adds the device and signs in.
+The clock works with any server that speaks TRMNL's device protocol. What an assistant can change by itself depends on the server, not on the clock:
+
+| The assistant wants to | What it needs from the server |
+|---|---|
+| Send or change the day list | An address that answers with the list as JSON. A Webhook plugin gives one; so does any small service of the user's own |
+| Change what a screen shows | A way to write a screen's markup: the server's pages, its API, or its connector (MCP) |
+| Change which screens show, and in what order | A playlist the assistant can edit |
+| Turn the picture for a Kindle standing the other way | A way to set the size the server draws at, with no rotation |
+
+What each server offers is in [section 8](#8-what-each-server-offers). Where a server has no call for something, the user does it in the server's own pages. The user makes the account, adds the device and signs in.
 
 ## 1. What the assistant does, and what it doesn't
 
@@ -20,22 +28,24 @@ The plugin ID works like a password: anyone who has it can read the list. Keep i
 
 ## 2. The pieces
 
-1. **A server:** trmnl.com, or the user's own, such as LaraPaper.
+1. **A server:** trmnl.com, or the user's own, such as LaraPaper or Terminus.
 2. **A device entry** on it for the Kindle. Its playlist holds screens that each contain **the clock's box**.
 3. **The Kindle plugin:** **Desk clock › TRMNL › Connect** links it to that device.
-4. **Optional:** a private plugin with the **Webhook** strategy, holding the day list as `merge_variables`. Its ID goes under **TRMNL › Advanced › Plugin ID** on the Kindle.
+4. **Optional:** a private plugin with the **Webhook** strategy, holding the day list as `merge_variables`. Its ID goes under **TRMNL › Advanced › Plugin ID** on the Kindle. A server without Webhook plugins needs another address for the list (step 4).
 
 The full user guide is [trmnl.md](trmnl.md). The list format is in [whats-next.md](whats-next.md), [my-day.schema.json](my-day.schema.json) and [my-day-example.json](my-day-example.json).
 
 ## 3. Set it up, step by step
 
-**1. Connect (the user does this).** With Wi-Fi on, the user taps **Desk clock › TRMNL › Connect**. For their own server, they first enter its address under **Advanced › Server**. If the server doesn't know the Kindle yet, the clock shows its address: on trmnl.com, the user enters it under **Developer Perks** of the device; on LaraPaper, they switch on **Permit Auto-Join**. The clock keeps asking for 5 minutes.
+**1. Connect (the user does this).** With Wi-Fi on, the user taps **Desk clock › TRMNL › Connect**. For their own server, they first enter its address under **Advanced › Server**. If the server doesn't know the Kindle yet, the clock shows its address: on trmnl.com, the user enters it under **Developer Perks** of the device; on LaraPaper, they switch on **Permit Auto-Join**. The clock keeps asking for 5 minutes. Some servers give a device's key only once, and send none to a Kindle they already know: then the user copies the key from the device's page on the server and enters it with **Advanced › Type the API key**.
 
 **2. Make a screen with the clock's box.** Use a mashup. Put this markup, exactly, in one of its parts; the other parts take the user's own plugins:
 
 ```html
-<div style="position:absolute;inset:0;background:#000;padding:8px"><div style="width:100%;height:100%;background:#fff;padding:8px"><div style="width:100%;height:100%;background:#000"></div></div></div>
+<div style="position:absolute;top:0;right:0;bottom:0;left:0;background:#000;padding:8px"><div style="width:100%;height:100%;background:#fff;padding:8px"><div style="width:100%;height:100%;background:#000"></div></div></div>
 ```
+
+Write the four sides out as shown. The short form `inset:0` means the same, but a server that cleans the markup can remove it, and then the box is gone. The same goes for anything else the server removes: look at the drawn picture, not only at the markup.
 
 | Kindle stands | Layouts that work | Box goes in |
 |---|---|---|
@@ -53,7 +63,7 @@ To switch which way one entry draws, change its size and swap a half layout (1Lx
 |---|---|---|
 | trmnl.com | a `byod_custom` device model, with `custom_width` and `custom_height` (`PATCH /api/devices/{id}`) | No. Unknown: the size limits, whether it uses the size the Kindle sends (always the upright size) over its own, whether it takes 16 greys (it has 2 colours by default), and how a mashup looks at that size |
 | LaraPaper | a device model of its own with rotation 0 and the size; it ignores the size the Kindle sends | No, read in its code only |
-| Terminus | a model of its own with rotation 0 | On a test server: both ways, the picture follows the model and each redraw gets a new name. With a Kindle: not yet |
+| Terminus | two models of its own with rotation 0, one for each way (wider than high, higher than wide), and a screen drawn for each. The picture follows the model the *screen* was drawn for, not the device's model, so the playlist holds the screen for the way the Kindle stands | On a test server (0.91.0), through its API: both ways, and each redraw gets a new name. With a Kindle: not yet |
 
 The rule the clock checks: the box is at least **40 %** of the screen's width and 40 % of its height, and its long side is at most **2.3 times** its short side. So a half along the screen's long side (a top half sideways, a left half upright) is refused. Thirds are too small. There must be exactly one box. The picture is fitted to the screen first, so a quarter passes only if the server's picture has about the screen's shape. The picture must be a PNG of at most 2 MB.
 
@@ -65,6 +75,7 @@ The rule the clock checks: the box is at least **40 %** of the screen's width an
   {"merge_variables": {"v": 1, "items": {"lunch": {"at": "12:45", "text": "Lunch"}}}}
   ```
   A key sent as `null` is left out of the list the clock keeps. Use that to remove an item when the server merges new data into the old. The user enters the plugin's ID on the Kindle, once.
+- **or, on a server with no Webhook plugin,** serve the same JSON from any address of the user's own. **Plugin ID** also takes a whole address, starting with `http://` or `https://`. The address works like a password, so make it long and random.
 - **or place the file** in KOReader's `settings` folder (on a Kindle, `koreader/settings/deskclock-plan.json`). That is a write on the device: the user does it, or asks the assistant to. With a Plugin ID set, each check replaces this file with the server's list, so edit the list on the server.
 
 **5. When it goes online.** In the list, `fetch` says when the clock checks (exact times, or `{"from", "to", "every"}` with `every` 15 to 720 minutes) and `grid` says when the TRMNL screen shows. With a plugin ID, put a check before the first `grid` window of the day: the picture is downloaded at the last check before a window and at each check during it. Details: [trmnl.md](trmnl.md#the-clock-in-the-picture).
@@ -140,4 +151,25 @@ If the user doesn't name a face, leave `face` out: the clock keeps the one they 
 
 - **Tested:** the box rule and the layouts, with a self-hosted LaraPaper server and a real Kindle (Paperwhite 5 Signature Edition, KOReader v2026.07.1). A sideways and an upright screen with the box showed on the Kindle. LaraPaper's pictures in 1Lx1R, 1Lx2R, 2Lx1R, 2Tx1B and 2x2 passed the clock's box check, and the 2x2 boxes are also covered by the tests.
 - **Not tested by the maintainer:** trmnl.com itself. Making the private plugin, the mashup and the playlist on trmnl.com is described from TRMNL's documentation. 1Tx1B and 1Tx2B follow the same rule but were not tried one by one.
+- **On a test server only, no Kindle:** Terminus 0.91.0. Through its API: screens made and changed, the playlist reordered, and a sideways and an upright picture from one device. Its pictures with the box markup above were looked at by eye, not run through the clock's box check.
 - This plugin isn't made by TRMNL. For TRMNL's own steps, their documentation is the authority.
+
+## 8. What each server offers
+
+Read on 2027-01-01. Servers change, so check the server's own documentation before relying on a row. "Not tried" means this project has not used it with the clock.
+
+| | trmnl.com | LaraPaper | Terminus |
+|---|---|---|---|
+| Day list address | Webhook plugin | Webhook plugin (`/api/custom_plugins/<id>`) | None; serve the list from an address of the user's own |
+| Write a screen's markup | Website; account API keys and a connector (MCP) exist. Not tried | Its pages; a built-in connector (MCP, in its Lab settings) that makes and edits recipes | Its pages; `POST` and `PATCH /api/screens` |
+| Edit the playlist | Website; API. Not tried | Its pages only: no call adds, removes or reorders items | `PATCH /api/playlists/{id}`: send the whole list of items, together with the playlist's name and label |
+| Ready-made plugins | All of TRMNL's, with sign-in ones (calendar, music) | Recipes from two catalogues; none that need a sign-in | Recipes and imports are listed as supported. Not tried |
+| A picture of the user's own | Not tried | A plugin that takes an uploaded picture | From a link only; a picture inside the page itself comes out blank |
+| What the assistant signs in with | An account API key | A token made for the connector | The admin's email and password: full access, so keep it in a connector and not in a chat |
+| A Kindle it already knows asks to connect | Not tried | Sends the key | Sends no key: type it on the Kindle |
+
+Rules that hold on every server:
+
+- Ask the server for the smallest access that does the job, and never put keys, passwords or addresses that work like passwords into a chat, a file or a commit.
+- A connector that writes screens should check for exactly one clock box before it sends a screen, and should have no tool that deletes a device or an account.
+- After any change, the check is the same: **Sync with TRMNL** on the Kindle (section 5).
