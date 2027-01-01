@@ -23,6 +23,7 @@ for t in test_*.lua; do TZ=UTC luajit $t; done   # all of them
 | `deskclock_connect.lua`, `deskclock_pair.lua` | The TRMNL menu, and the steps of connecting |
 | `deskclock_net.lua`, `deskclock_online.lua`, `deskclock_checks.lua` | Going online: the requests, one check from start to finish, and when |
 | `deskclock_wifi.lua` | Asks the Kindle to connect again after deep sleep |
+| `deskclock_battery.lua` | The battery on the clock face: reads it, and draws it in each face's own style |
 | `deskclock_cover.lua` | The cover of the book being read, beside the clock |
 | `deskclock_location.lua` | The optional IP-based location lookup |
 | `deskclock_reading.lua` | Book progress and reading streak, from KOReader's statistics |
@@ -35,4 +36,5 @@ To preview faces on a PC (all families), `tools/preview` runs the real face code
 python tools/preview/render.py out/ all "10:08,21:45"   # PNGs plus a contact sheet
 python tools/preview/render.py out/ all sweep           # every minute of the day, reports errors
 python tools/preview/render.py out/ all "10:08" land     # landscape screen
+python tools/preview/render.py out/ all "10:08" date batt=72+ font=fonts/Anton-Regular.ttf   # date, battery (+ charging), another font
 ```

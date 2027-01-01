@@ -47,28 +47,33 @@ local floor, max, min = math.floor, math.max, math.min
 -- the face's own; AM/PM beside the time uses it too); cap_upper: that line in
 -- capitals; jitter: hand-lettered baseline (each digit sits a little up or
 -- down, always the same way).
+-- battery: how the battery is drawn (see deskclock_battery); corner: in the top
+-- right corner, not beside the date.
 local FACES = {
-    { id = "classic", name = "Classic", file = "Inter-Medium.ttf", fallback = "NotoSans-Regular.ttf", layout = "single", sep = "none" },
-    { id = "classic_stack", name = "Classic Stacked", file = "Inter-Medium.ttf", fallback = "NotoSans-Regular.ttf", layout = "stacked", sep = "none" },
+    { id = "classic", name = "Classic", file = "Inter-Medium.ttf", fallback = "NotoSans-Regular.ttf", layout = "single", sep = "none",
+        battery = "line", corner = true },
+    { id = "classic_stack", name = "Classic Stacked", file = "Inter-Medium.ttf", fallback = "NotoSans-Regular.ttf", layout = "stacked", sep = "none",
+        battery = "line" },
     { id = "serif", name = "Serif", file = "Fraunces-SemiBold.ttf", fallback = "NotoSerif-Regular.ttf", layout = "stacked", sep = "bar",
-        row_gap = 0.075, cap_file = "InstrumentSerif-Regular.ttf", cap_fallback = "NotoSerif-Regular.ttf" },
+        row_gap = 0.075, cap_file = "InstrumentSerif-Regular.ttf", cap_fallback = "NotoSerif-Regular.ttf", battery = "hair" },
     { id = "bold", name = "Bold", file = "Inter-Black.ttf", fallback = "NotoSans-Bold.ttf", layout = "stacked", sep = "rule",
-        row_gap = 0.07, cap_file = "Inter-Medium.ttf", cap_fallback = "NotoSans-Regular.ttf", cap_upper = true },
+        row_gap = 0.07, cap_file = "Inter-Medium.ttf", cap_fallback = "NotoSans-Regular.ttf", cap_upper = true, battery = "heavy" },
     { id = "hand", name = "Handwritten", file = "Caveat-Medium.ttf", fallback = "NotoSans-Regular.ttf", layout = "stacked", sep = "none",
-        jitter = true },
+        jitter = true, battery = "pen" },
     -- Kaushan's small capitals read wrongly ("PM" as "PN"): date and AM/PM in Inter.
     { id = "callig", name = "Calligraphy", file = "KaushanScript-Regular.ttf", fallback = "NotoSerif-BoldItalic.ttf", layout = "stacked", sep = "none",
-        row_gap = 0.08, cap_file = "Inter-Medium.ttf", cap_fallback = "NotoSans-Regular.ttf", cap_upper = true },
+        row_gap = 0.08, cap_file = "Inter-Medium.ttf", cap_fallback = "NotoSans-Regular.ttf", cap_upper = true, battery = "line" },
     -- Alignment variants of the stacked faces (align: left, right, stagger, corners).
     { id = "serif_left", name = "Serif Left", file = "Fraunces-SemiBold.ttf", fallback = "NotoSerif-Regular.ttf", layout = "stacked", sep = "bar", align = "left",
-        digit_w = 0.78, row_gap = 0.075, cap_file = "InstrumentSerif-Regular.ttf", cap_fallback = "NotoSerif-Regular.ttf" },
+        digit_w = 0.78, row_gap = 0.075, cap_file = "InstrumentSerif-Regular.ttf", cap_fallback = "NotoSerif-Regular.ttf", battery = "hair" },
     { id = "callig_right", name = "Calligraphy Right", file = "KaushanScript-Regular.ttf", fallback = "NotoSerif-BoldItalic.ttf", layout = "stacked", sep = "none", align = "right",
-        digit_w = 0.78, row_gap = 0.08, cap_file = "Inter-Medium.ttf", cap_fallback = "NotoSans-Regular.ttf", cap_upper = true },
+        digit_w = 0.78, row_gap = 0.08, cap_file = "Inter-Medium.ttf", cap_fallback = "NotoSans-Regular.ttf", cap_upper = true, battery = "line" },
     { id = "hand_stagger", name = "Handwritten Staggered", file = "Caveat-Medium.ttf", fallback = "NotoSans-Regular.ttf", layout = "stacked", sep = "none", align = "stagger",
-        digit_w = 0.72, row_gap = 0.03, jitter = true },
+        digit_w = 0.72, row_gap = 0.03, jitter = true, battery = "pen" },
     { id = "bold_corners", name = "Bold Corners", file = "Inter-Black.ttf", fallback = "NotoSans-Bold.ttf", layout = "stacked", sep = "none", align = "corners",
-        digit_w = 0.70, cap_file = "Inter-Medium.ttf", cap_fallback = "NotoSans-Regular.ttf", cap_upper = true },
-    { id = "words", name = "Words", file = "DancingScript-SemiBold.ttf", fallback = "NotoSerif-Italic.ttf", layout = "words" },
+        digit_w = 0.70, cap_file = "Inter-Medium.ttf", cap_fallback = "NotoSans-Regular.ttf", cap_upper = true, battery = "heavy" },
+    { id = "words", name = "Words", file = "DancingScript-SemiBold.ttf", fallback = "NotoSerif-Italic.ttf", layout = "words",
+        battery = "pen", corner = true },
 }
 -- More faces live in family modules (see deskclock_faces_*.lua): each returns
 -- a list of face defs with a paint(bb, ctx) function. A module that fails to
@@ -97,6 +102,7 @@ local FACE_BY_ID = {}
 for i, f in ipairs(FACES) do f.index = i; FACE_BY_ID[f.id] = f end
 
 local D = require("deskclock_draw")
+local Battery = require("deskclock_battery")
 local PROBE = D.PROBE
 local path_to_font_name, get_face, own_glyph, free_glyphs = D.path_to_font_name, D.get_face, D.own_glyph, D.free_glyphs
 local fit_digits, draw_cells, baseline_for, fit_text, draw_text, outline =
@@ -310,7 +316,9 @@ end
 function ClockScreen:layout(face_def, show_date, override, area)
     local area_w, area_h = area and area.w or self.W, area and area.h or self.H
     local twelve = self.controller and self.controller:twelveHour() or false
-    local key = face_def.id .. (show_date and "d" or "") .. (twelve and "t" or "") .. area_w .. "x" .. area_h .. "|" .. (override or "")
+    -- (only whether the battery shows: its charge must not lay everything out again)
+    local battery = self.controller and self.controller:showBattery() or false
+    local key = face_def.id .. (show_date and "d" or "") .. (battery and "b" or "") .. (twelve and "t" or "") .. area_w .. "x" .. area_h .. "|" .. (override or "")
     local L = self.cache[key]
     if L then return L end
     -- Only one layout at a time: free the big glyphs of the previous one.
@@ -325,7 +333,7 @@ function ClockScreen:layout(face_def, show_date, override, area)
         L.store = {}            -- the face's own cache (faces, sizes, glyphs)
         L.override = override
     else
-        self:clockLayout(L, face_def, name, fb, override, show_date, twelve)
+        self:clockLayout(L, face_def, name, fb, override, show_date, twelve, battery)
     end
     -- Timer screen: two digit cells that fit inside the ring, "Done" in the face font.
     local S = self:ringSize()
@@ -353,8 +361,10 @@ does not fit, the digits shrink.
 Every position depends only on the layout key (face, date, 12h, font), so
 nothing moves from minute to minute: rows use the ink box of all ten digits.
 (The hour row and AM/PM may move on the hour.)
+The battery stands beside the date (in its place with the date off), or on
+Classic and Words in the top right corner, which the digits then keep clear of.
 ]]
-function ClockScreen:clockLayout(L, face_def, name, fb, override, show_date, twelve)
+function ClockScreen:clockLayout(L, face_def, name, fb, override, show_date, twelve, battery)
     local W, H = L.W, L.H
     local S = min(W, H)
     local M = floor(W * 0.07)
@@ -363,22 +373,46 @@ function ClockScreen:clockLayout(L, face_def, name, fb, override, show_date, twe
     local mid = H / 2 - H * 0.01
     local a = face_def.align
     local words = face_def.layout == "words"
-    local strip = show_date or (words and twelve)
+    local corner = battery and face_def.corner
+    local beside = battery and not corner
+    local strip = show_date or beside or (words and twelve)
     L.M, L.align = M, a
-    local info_h, desc = 0, 0
+    -- The battery in the font of the date line T (the heavy one in the digits' own).
+    local function battery_part(T)
+        local f = face_def.battery == "heavy" and ink_face(name, fb, T.cap_h) or nil
+        return Battery.new(D, { face = f or T.f_info, style = face_def.battery, font = override, cap = not f and T.cap_h or nil })
+    end
+    local top, info_h, desc = M, 0, 0
     if strip then
-        info_setup(L, face_def, override, S, fw, show_date, words and twelve)
+        local maxw = fw
+        for _ = 1, 4 do
+            info_setup(L, face_def, override, S, maxw, show_date or beside, words and twelve)
+            if not beside then break end
+            L.battery = battery_part(L)
+            L.battery_gap = show_date and L.cap_h or 0
+            local date = L.info_upper and "WED 30 SEP" or "Wed 30 Sep"
+            local dw = D.text_size(L.f_info, date)
+            local w = (show_date and dw or 0) + L.battery_gap + L.battery.maxw
+            if w <= fw then break end
+            maxw = dw * fw / w * 0.98                      -- both smaller, to fit one line
+        end
         L.show_date, L.info_ampm = show_date, words and twelve
         info_h, desc = G + L.cap_h, L.info_desc
         if a == nil then L.info_x, L.info_align = W / 2, "center"
         elseif a == "left" then L.info_x, L.info_align = M, "left"
         else L.info_x, L.info_align = W - M, "right" end
     end
+    if corner then
+        local T = {}
+        info_setup(T, face_def, override, S, fw, true, false)
+        L.battery, L.battery_x, L.battery_base = battery_part(T), W - M, floor(M + T.cap_h)
+        if not words then top = M + T.cap_h + G end
+    end
     -- height left for the digits
-    local avail = H - 2 * M - info_h - desc
+    local avail = H - top - M - info_h - desc
     -- top of a group of height h, centred (lifted) and kept inside the frame
     local function group_top(h)
-        return max(M, min(mid - h / 2, H - M - desc - h))
+        return max(top, min(mid - h / 2, H - M - desc - h))
     end
     local t2 = T2_CAP * S
 
@@ -500,14 +534,14 @@ function ClockScreen:clockLayout(L, face_def, name, fb, override, show_date, twe
         -- the hour line never moves within the hour.
         L.word_name, L.word_fb = name, fb
         local bottom = strip and (H - M - L.cap_h - G) or (H - M)
-        L.word_cy = (M + bottom) / 2
         L.word_fw = fw
         local pf = get_face(name, PROBE, fb)
         local lh = pf.ftsize:getHeightAndAscender()
-        local widest, seen = 1, {}
+        local widest, hour, seen = 1, 1, {}
         for _, h24 in ipairs({ false, true }) do
             for mm = 0, 59 do
-                local lines = logic.word_lines(os.time{ year = 2026, month = 1, day = 1, hour = 1, min = mm }, h24)
+                local lines = logic.word_lines(os.time{ year = 2026, month = 1, day = 1, hour = corner and mm % 24 or 1, min = mm }, h24)
+                if corner then hour = max(hour, D.text_size(pf, lines[1])) end
                 for i = 2, #lines do
                     if not seen[lines[i]] then
                         seen[lines[i]] = true
@@ -517,7 +551,16 @@ function ClockScreen:clockLayout(L, face_def, name, fb, override, show_date, twe
             end
         end
         -- line 3 reaches 1.25 pitch + half a line below cy: 3.05 line heights
-        local s = min(fw / widest, (bottom - M) / (3.05 * lh))
+        local s = min(fw / widest, (bottom - top) / (3.05 * lh))
+        if corner then
+            -- the widest hour would touch the battery: start under it
+            local y = (top + bottom) / 2 - (0.75 * 0.82 + 0.42) * s * lh
+            if y < L.battery_base + G / 2 and (W + min(fw, hour * s)) / 2 > W - M - L.battery.maxw - G then
+                top = L.battery_base + G / 2
+                s = min(fw / widest, (bottom - top) / (3.05 * lh))
+            end
+        end
+        L.word_cy = (top + bottom) / 2
         L.word_size = max(12, floor(PROBE * s * 0.98))
         L.word_face = get_face(name, L.word_size, fb)
         L.word_pitch = L.word_face.ftsize:getHeightAndAscender() * 0.82
@@ -558,6 +601,8 @@ function ClockScreen:paintFace(bb, L, face_def, now)
             now = now, t = os.date("*t", now),
             twelve = c:twelveHour(), show_date = c:showDate(),
             font = L.override, store = L.store, loc = c:location(),
+            -- leave room for the battery; its charge (nil: unknown, draw nothing)
+            show_battery = c:showBattery(), battery = c:showBattery() and c:battery() or nil,
             -- functions a face may call; nil results mean "unknown"
             reading = c.reading,   -- (now) -> { percent, streak }
             weather = c.weather,   -- (now) -> temperature, kind
@@ -627,9 +672,24 @@ function ClockScreen:paintFace(bb, L, face_def, now)
             draw_text(bb, face, line, W / 2, L.word_cy + (i - 1.75) * L.word_pitch)
         end
     end
+    local b = L.battery and self.controller:battery()
+    if b and L.battery_x then
+        Battery.draw(bb, L.battery, b, L.battery_x, L.battery_base, "right")
+        b = nil
+    end
     if L.f_info then
         local s = L.show_date and logic.short_date_text(now) or nil
         if L.info_ampm then s = s and (s .. SEP .. logic.ampm(now)) or logic.ampm(now) end
+        if b then                                          -- the date and the battery as one group
+            if s and L.info_upper then s = s:upper() end
+            local dw = s and D.text_size(L.f_info, s) + L.battery_gap or 0
+            local w = dw + Battery.width(L.battery, b)
+            local x = L.info_x - (L.info_align == "right" and w or L.info_align == "center" and w / 2 or 0)
+            if s then D.text_baseline(bb, L.f_info, s, x, L.info_base, "left") end
+            Battery.draw(bb, L.battery, b, x + dw, L.info_base, "left")
+            return
+        end
+        if not s then return end                           -- the battery's line, and no reading
         if L.info_upper then s = s:upper() end
         local oh = edge_overhang(L.f_info, s, L.info_align)
         local x = L.info_x + ((L.info_align == "right") and -oh or oh)

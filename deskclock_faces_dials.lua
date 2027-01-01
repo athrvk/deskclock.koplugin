@@ -23,6 +23,7 @@ a recorder; overlapping spans of one colour are merged along each row, and
 identical spans on consecutive rows become one taller rect.
 ]]
 
+local Battery = require("deskclock_battery")
 local floor, ceil, max, min, abs = math.floor, math.ceil, math.max, math.min, math.abs
 local rad, cos, sin, sqrt = math.rad, math.cos, math.sin, math.sqrt
 local huge = math.huge
@@ -252,6 +253,28 @@ local function draw_foot(bb, ctx, g, text, samples, slot, file, fallback, line)
     ctx.D.text_baseline(bb, f, text, ctx.W / 2, base, "center", ctx.D.BLACK)
 end
 
+-- The battery in the top right corner, in the foot's font and size; smaller if
+-- it would come too near the dial (a wide font, a square box).
+local function draw_battery(bb, ctx, g, style, file, fallback, line)
+    local b, st, D, S = ctx.battery, ctx.store, ctx.D, g.S
+    if not b then return end
+    local right, top = ctx.W - sz(g, 110), 0.07 * S
+    local key = tostring(ctx.font) .. "|" .. g.cy
+    local p = st.battery
+    if st.battery_k ~= key then
+        local px = line * S
+        for _ = 1, 8 do
+            p = Battery.new(D, { face = D.face(file, fallback, px, ctx.font), style = style, font = ctx.font })
+            local dx, dy = max(0, right - p.maxw - g.cx), max(0, g.cy - top - p.h)
+            local far = sz(g, R_OUT) + 0.04 * S
+            if p.maxw <= ctx.W - 2 * sz(g, 110) and dx * dx + dy * dy >= far * far then break end
+            px = px * 0.92
+        end
+        st.battery, st.battery_k = p, key
+    end
+    Battery.draw(bb, p, b, right, floor(top + p.h), "right")
+end
+
 -- Foot present -> dial centre at 730, else 800.
 local function cy_for(text) return text and 730 or 800 end
 
@@ -309,6 +332,7 @@ local function paint_quiet(bb, ctx)
     -- the face's only text: the date and AM/PM in the upright (roman) serif
     draw_foot(bb, ctx, g, ft, samples, "q_foot", { "InstrumentSerif-Regular.ttf" }, "NotoSerif-Regular.ttf",
         SERIF_DATE)
+    draw_battery(bb, ctx, g, "hair", { "InstrumentSerif-Regular.ttf" }, "NotoSerif-Regular.ttf", SERIF_DATE)
 end
 
 -- ================================================================ D3 Sixty
@@ -379,6 +403,7 @@ local function paint_sixty(bb, ctx)
     local ml = ":" .. mm .. ampm_suffix(ctx)
     D.text_baseline(bb, fl, ml, cx, ry + stroke(g, 8) / 2 + 0.035 * S + 0.060 * S, "center", D.BLACK)
     draw_foot(bb, ctx, g, ft, samples, "s_foot", INTER, SANS, INTER_DATE)
+    draw_battery(bb, ctx, g, "ring", INTER, SANS, INTER_DATE)
 end
 
 return {

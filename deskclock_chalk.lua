@@ -5,6 +5,7 @@ Turns font glyphs into chalk drawings, pixel by pixel, once per character:
   Chalk.block(glyph_bb, o)  a big hatched numeral with a drawn 3-D edge
   Chalk.text(face, text, o) a word rubbed in with the side of the chalk
   Chalk.stroke(w, h, dash)  a ruled line, optionally dashed
+  Chalk.drawn(w, h, ...)    whatever a function draws with rectangles
 Each returns an 8-bit Blitbuffer holding the chalk (0 none .. 255 solid), to be
 painted with bb:colorblitFrom(..., WHITE) on black and freed with :free().
 
@@ -261,6 +262,28 @@ function Chalk.text(face, text, o)
         g.bb:free()
     end
     return out, top
+end
+
+-- ---------------------------------------------------------------- drawings
+
+-- draw(to) paints on a w x h board with the drawing toolkit (D.rect, D.line):
+-- what it paints in the colour `ink` becomes chalk, anything else rubs it out.
+function Chalk.drawn(w, h, ink, pressure, seed, draw)
+    make_grain()
+    local out, op, ost = new_mask(w, h)
+    draw({
+        getWidth = function() return w end,
+        getHeight = function() return h end,
+        paintRect = function(_, x, y, rw, rh, c)
+            for py = y, y + rh - 1 do
+                for px = x, x + rw - 1 do
+                    local n = band(py + seed * 37, M) * N + band(px + seed * 91, M)
+                    op[py * ost + px] = c == ink and deposit(n, pressure) or 0
+                end
+            end
+        end,
+    })
+    return out
 end
 
 -- ---------------------------------------------------------------- lines

@@ -1,6 +1,7 @@
 """PC preview of desk clock faces (no KOReader needed).
 
     python tools/preview/render.py OUTDIR [FACE_IDS|all] [TIMES] [date] [12h] [land]
+        [batt=72|batt=72+|batt=none] [font=fonts/X.ttf] [size=WxH]
 
 1. writes OUTDIR/metrics.lua (glyph metrics of the plugin's fonts, plus
    stand-ins for KOReader's built-in fonts),
@@ -210,6 +211,9 @@ def main():
     global W, H
     if "land" in opts:          # landscape screen (the Kindle rotated)
         W, H = H, W
+    for o in opts:              # the clock's box in a TRMNL picture
+        if o.startswith("size="):
+            W, H = (int(n) for n in o[5:].split("x"))
     os.makedirs(outdir, exist_ok=True)
     for f in os.listdir(outdir):
         if f.endswith((".ops", ".raw")):

@@ -21,6 +21,19 @@ local W, H = 1236, 1648
 for _, o in ipairs({ arg[4] or "", arg[5] or "", arg[6] or "", arg[7] or "" }) do
     if o == "land" then W, H = H, W end
 end
+-- optional, any position: "size=WxH" (a TRMNL box); "font=fonts/X.ttf" (a font the
+-- user picked); "batt=72", "batt=72+" (charging), "batt=none" (shown, not known)
+local font, show_battery, battery
+for i = 4, #arg do
+    local w, h = arg[i]:match("^size=(%d+)x(%d+)$")
+    if w then W, H = tonumber(w), tonumber(h) end
+    font = arg[i]:match("^font=(.+)$") or font
+    local b, plus = arg[i]:match("^batt=(%w+)(%+?)$")
+    if b then
+        show_battery = true
+        battery = tonumber(b) and { pct = tonumber(b), charging = plus == "+" } or nil
+    end
+end
 
 -- made-up data for the faces that show some; "bare": none of it is available
 local KINDS = { "clear", "partly", "overcast", "fog", "drizzle", "rain", "snow", "storm" }
@@ -65,7 +78,8 @@ do
                 local face = f
                 face.paint = function(bb, ctx)
                     local scr = setmetatable({ W = ctx.W, H = ctx.H, cache = {},
-                        controller = { twelveHour = function() return ctx.twelve end } }, { __index = CS })
+                        controller = { twelveHour = function() return ctx.twelve end,
+                            showBattery = function() return ctx.show_battery end, battery = function() return ctx.battery end } }, { __index = CS })
                     scr:paintClock(bb, scr:layout(face, ctx.show_date, ctx.font), face, ctx.now)
                 end
                 faces[#faces + 1] = face
@@ -86,6 +100,7 @@ do
                 function ctl.now() return ctx.now end
                 function ctl.faceId() return face_id end
                 function ctl.showDate() return false end
+                function ctl.showBattery() return false end
                 function ctl.fontOverride() return nil end
                 function ctl.controlsVisible() return false end
                 function ctl.twelveHour() return ctx.twelve end
@@ -109,6 +124,8 @@ do
                 function ctl.now() return ctx.now end
                 function ctl.faceId() return os.getenv("DC_FACE") or "classic" end
                 function ctl.showDate() return ctx.show_date end
+                function ctl.showBattery() return ctx.show_battery end
+                function ctl.battery() return ctx.battery end
                 function ctl.fontOverride() return nil end
                 function ctl.controlsVisible() return false end
                 function ctl.twelveHour() return ctx.twelve end
@@ -140,7 +157,8 @@ for _, f in ipairs(faces) do
                     local now = os.time{ year = day[1], month = day[2], day = day[3], hour = math.floor(minute / 60), min = minute % 60, sec = 0 }
                     for _, opt in ipairs({ { false, false }, { true, true } }) do
                         local ctx = { D = D, logic = logic, W = W, H = H, now = now, t = os.date("*t", now),
-                            twelve = opt[1], show_date = opt[2], font = nil, store = store, loc = loc,
+                            twelve = opt[1], show_date = opt[2], font = font, store = store, loc = loc,
+                            show_battery = show_battery, battery = battery and { pct = minute % 100 + 1, charging = minute % 3 == 0 },
                 reading = fake.reading, weather = fake.weather }
                         local t0 = os.clock()
                         local ok, err = xpcall(f.paint, debug.traceback, mock.new_bb(W, H), ctx)
@@ -163,7 +181,8 @@ for _, f in ipairs(faces) do
             local bb = mock.new_bb(W, H)
             bb:paintRect(0, 0, W, H, mock.Blitbuffer.COLOR_WHITE)
             local ctx = { D = D, logic = logic, W = W, H = H, now = now, t = os.date("*t", now),
-                twelve = twelve, show_date = show_date, font = nil, store = store, loc = loc,
+                twelve = twelve, show_date = show_date, font = font, store = store, loc = loc,
+                show_battery = show_battery, battery = battery,
                 reading = fake.reading, weather = fake.weather }
             local t0 = os.clock()
             local ok, err = xpcall(f.paint, debug.traceback, bb, ctx)

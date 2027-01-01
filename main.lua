@@ -35,6 +35,7 @@ local Connect = require("deskclock_connect")
 local Cover = require("deskclock_cover")
 local Reading = require("deskclock_reading")
 local Weather = require("deskclock_weather")
+local Battery = require("deskclock_battery")
 local ClockScreen = require("deskclock_screen")
 
 local IS_KINDLE = Device:isKindle()
@@ -63,6 +64,7 @@ local DEFAULTS = {
     refresh_mode = "ui",      -- minute refresh: "ui" (clean) or "fast" (A2/DU)
     face = "classic",         -- clock face id (see deskclock_screen FACES)
     show_date = false,        -- small date line under the time
+    show_battery = false,     -- the battery on the face, drawn to match it
     battery_log = false,      -- append a battery line to BATTERY_LOG every 10 min (kept 30 days)
     -- charge_limit / charge_stop / charge_resume: the 1.3.0 charge limit. No
     -- longer used here (no default written), but kept in saved settings: the
@@ -422,6 +424,12 @@ function Ctl:faceId()
     return not s.face_hold and self:planFace(self:now()) or s.face
 end
 function Ctl:showDate() return self.s and self.s.show_date or false end
+function Ctl:showBattery() return self.s and self.s.show_battery or false end
+-- What the face shows: { pct, charging }, or nil when it isn't known. A Kindle's
+-- own gauge first (KOReader's number can be a minute old), else KOReader's.
+function Ctl:battery()
+    return Battery.read(IS_KINDLE and sleeper or nil, Device:getPowerDevice())
+end
 function Ctl:fontOverride() return self.s and self.s.font_path or nil end
 -- Saved location for the sun faces, or nil (they then show an estimate).
 function Ctl:location()
@@ -2167,6 +2175,8 @@ function DeskClock:addToMainMenu(menu_items)
                     },
                     toggle_item(_("Show the date"), "show_date",
                         _("Show the day and date with the time. (On the 12-hour clock, AM or PM is always shown.)")),
+                    toggle_item(_("Show the battery"), "show_battery",
+                        _("Show how full the battery is, drawn to match each face. A lightning bolt means it is charging.")),
                 },
             },
             {

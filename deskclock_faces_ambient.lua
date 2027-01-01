@@ -18,6 +18,7 @@ stars from a random seed drawn once a minute), so a face never shimmers
 between repaints of the same minute.
 ]]
 
+local Battery = require("deskclock_battery")
 local floor, max, min, sqrt = math.floor, math.max, math.min, math.sqrt
 local cos, sin, pi = math.cos, math.sin, math.pi
 -- LuaJIT starts every run with the same random sequence: mix in the clock.
@@ -159,6 +160,9 @@ end
 -- The choice is made from the widest time ("12:45 PM", "22:45") and the date
 -- (or a wide reference date, if wider), never from the current minute, so the
 -- date never jumps between lines when the hour gains a digit.
+--
+-- The battery stands on the right edge: on the date's own line under the time,
+-- above a date that shares the time's line, or in the place of no date.
 
 local ROW_GAP = 0.04                -- time baseline to date cap top, of S
 local SIDE = 0.06                   -- least gap between the time and the date on one line
@@ -168,9 +172,9 @@ local WIDE_DATE = os.time{ year = 2026, month = 9, day = 30, hour = 12 }
 
 -- Plan for a readout whose time has a cap of about `cap`, inside x0..x1.
 -- Kept in the store; it only changes with the day (the date's width).
-local function readout_plan(ctx, key, cap, x0, x1)
+local function readout_plan(ctx, key, cap, x0, x1, style)
     local date = ctx.show_date and upper_date(ctx) or nil
-    local k = table.concat({ ctx.W, ctx.H, tostring(ctx.twelve), tostring(date), floor(cap), floor(x0), floor(x1) }, "|")
+    local k = table.concat({ ctx.W, ctx.H, tostring(ctx.twelve), tostring(date), floor(cap), floor(x0), floor(x1), tostring(ctx.show_battery) }, "|")
     local P = ctx.store["ro|" .. key]
     if P and P.k == k then return P end
     local D, S = ctx.D, short(ctx)
@@ -190,10 +194,15 @@ local function readout_plan(ctx, key, cap, x0, x1)
         P.date_w = max(label(ctx, nil, date, 0, 0, "left"),
             label(ctx, nil, ctx.logic.short_date_text(WIDE_DATE):upper(), 0, 0, "left"))
     end
+    if ctx.show_battery then
+        P.battery = Battery.new(D, { face = label_face(ctx), style = style, cap = label_cap(ctx) })
+        P.date_w = max(P.date_w, P.battery.maxw)           -- the widest thing on the right
+    end
     P.side = floor(SIDE * S)
-    P.rows = (date and not (P.time_w + P.side + P.date_w <= avail)) and 2 or 1
+    P.rows = (P.date_w > 0 and not (P.time_w + P.side + P.date_w <= avail)) and 2 or 1
     P.row_gap = floor(ROW_GAP * S)
     P.height = m.top + (P.rows == 2 and P.row_gap + label_cap(ctx) or 0)
+    if P.rows == 1 and date and P.battery then P.height = max(P.height, 2 * label_cap(ctx) + P.row_gap) end
     ctx.store["ro|" .. key] = P
     return P
 end
@@ -205,8 +214,15 @@ end
 
 -- Draw the readout: time on the left edge xl; `base` is the baseline of the
 -- lowest line (the date's line when there are two).
-local function readout_draw(ctx, bb, P, xl, xr, base, color)
+local function readout_draw(ctx, bb, P, xl, xr, base, color, ground)
     local D, m = ctx.D, P.m
+    if P.battery and P.rows == 2 and ctx.show_date then
+        -- the date and the battery on one line: wider than a narrow grid, if they must be
+        local need = label(ctx, nil, upper_date(ctx), 0, 0, "left") + P.side + P.battery.maxw
+        local mx = floor(0.071 * short(ctx))
+        xr = max(xr, min(ctx.W - mx, xl + need))
+        xl = min(xl, max(mx, xr - need))
+    end
     local hh, mm = ctx.logic.clock_parts(ctx.now, ctx.twelve)
     local tb = P.rows == 2 and base - label_cap(ctx) - P.row_gap or base
     local w = clock_line(D, bb, m, hh, mm, xl, tb, color)
@@ -217,6 +233,10 @@ local function readout_draw(ctx, bb, P, xl, xr, base, color)
         else
             label(ctx, bb, upper_date(ctx), xr, base, "right", color)
         end
+    end
+    if ctx.battery then
+        local y = P.rows == 1 and ctx.show_date and base - label_cap(ctx) - P.row_gap or base
+        Battery.draw(bb, P.battery, ctx.battery, xr, y, "right", color, ground)
     end
 end
 
@@ -305,7 +325,7 @@ local function paint_daygrid(bb, ctx)
     local S = short(ctx)
     local top, mx, bottom = floor(0.078 * S), floor(0.071 * S), floor(0.08 * S)
     -- the readout first (time cap 13.5 % of S): the grid gets what is left
-    local RO = readout_plan(ctx, "dg", 0.135 * S, mx, W - mx)
+    local RO = readout_plan(ctx, "dg", 0.135 * S, mx, W - mx, "squares")
     local foot = RO.height + bottom + floor(0.05 * S)
     -- a cell pitch P: the grid is 11 P + C wide, 11 P + C + 3 gutters tall
     local P = max(4, floor(min((W - 2 * mx) / (11 + 7 / 9), (H - top - foot) / (11 + 7 / 9 + 1))))
@@ -405,7 +425,7 @@ local function paint_horizon(bb, ctx)
     -- of the face unless the readout needs more
     local S = short(ctx)
     local mx, bottom = floor(0.071 * S), floor(0.08 * S)
-    local RO = readout_plan(ctx, "hz", 0.15 * S, mx, W - mx)
+    local RO = readout_plan(ctx, "hz", 0.15 * S, mx, W - mx, "line")
     local HY = min(floor(1100 * H / 1648), H - RO.height - bottom - floor(0.1 * S))
     local sx, sy = W / 1236, HY / 1100                 -- the sky's own scale
     local s = min(sx, sy)
@@ -506,7 +526,7 @@ local function paint_horizon(bb, ctx)
     D.text(bb, fm, mm_txt, lx, ly, "center", fg)
 
     -- the full time and the date
-    readout_draw(ctx, bb, RO, mx, W - mx, H - bottom, WHITE)
+    readout_draw(ctx, bb, RO, mx, W - mx, H - bottom, WHITE, GROUND)
 end
 
 -- ---------------------------------------------------------------- F5 Tally Wall
@@ -520,7 +540,7 @@ local function paint_tally(bb, ctx)
     -- in y 0..1340, are fitted into the height above it
     local S = short(ctx)
     local mx, bottom = floor(0.071 * S), floor(0.08 * S)
-    local RO = readout_plan(ctx, "tally", 0.135 * S, mx, W - mx)
+    local RO = readout_plan(ctx, "tally", 0.135 * S, mx, W - mx, "dots")
     local sx = W / 1236
     local sy = (H - RO.height - bottom - floor(0.05 * S)) / 1340
     local s = min(sx, sy)
@@ -584,23 +604,28 @@ end
 
 local function chalk_layout(ctx)
     local D, W, H, st = ctx.D, ctx.W, ctx.H, ctx.store
-    local key = W .. "x" .. H .. "|" .. tostring(ctx.font)
+    local key = W .. "x" .. H .. "|" .. tostring(ctx.font) .. tostring(ctx.show_battery)
     local L = st.f6
     if L and L.key == key then return L end
     if st.f6_digits then D.free_glyphs(st.f6_digits) end
     if st.f6_words then D.free_glyphs(st.f6_words) end
     st.f6_words = nil
+    if st.f6_battery then D.free_glyphs(st.f6_battery); st.f6_battery = nil end
     local _, _, s = scale(ctx)
     if W > H then s = H / 1236 end
     L = { key = key, s = s, wide = W > H }
     L.mx = floor(66 * s)                          -- month: its left edge ...
     L.mcap = floor(150 * s)                       -- ... its height ...
     L.my0, L.my1 = floor(70 * s), H - floor(70 * s)   -- ... and the run it may fill
+    L.month0 = L.my0
+    -- the battery: upright above the month (the number under it), else top right
+    if ctx.show_battery and not L.wide then L.month0 = L.my0 + floor(190 * s) end
     L.dash = floor(258 * s)
     L.x0, L.x1 = floor(318 * s), W - floor(52 * s)
     L.rule = H - floor(246 * s)
     L.word = H - floor(96 * s)                    -- weekday baseline
     local y0, y1 = floor(76 * s), L.rule - floor(62 * s)
+    if ctx.show_battery and L.wide then y0 = floor(168 * s) end
     local rows, cols = L.wide and 1 or 2, L.wide and 4 or 2
     local gap = floor(20 * s)
     L.colon = L.wide and floor(120 * s) or 0
@@ -689,7 +714,7 @@ local function paint_chalk(bb, ctx)
         end
         local month = MONTHS[t.month]
         local track = 14 * s
-        words.month = keep(Chalk.text(fit(month, L.my1 - L.my0, L.mcap, INTER_B, SANS_B, track), month,
+        words.month = keep(Chalk.text(fit(month, L.my1 - L.month0, L.mcap, INTER_B, SANS_B, track), month,
             { rotate = true, track = track, pressure = 0.80, seed = 3 }))
         local day = DAYS[t.wday] .. " " .. ordinal(t.day)
         -- AM/PM has its own size: at least a 5 % S cap (tier 2 is 4.5 %; the
@@ -730,12 +755,40 @@ local function paint_chalk(bb, ctx)
     else
         put(words.day, (L.x0 + L.x1 - words.day:getWidth()) / 2, L.word - words.day_top)
     end
+
+    -- the battery, sketched in the same chalk; drawn again when it changes
+    local b = ctx.battery
+    if not b then return end
+    local bkey = b.pct .. tostring(b.charging)
+    local B = st.f6_battery
+    if not B or B.key ~= bkey then
+        if B then D.free_glyphs(B) end
+        local cap = (L.wide and 56 or 50) * s
+        local face = face(ctx, INTER_B, SANS_B, cap / 0.6)
+        local w, h = floor((L.wide and 112 or 124) * s), floor((L.wide and 58 or 62) * s)
+        local pad = math.ceil(h * 0.3)
+        local icon = Chalk.drawn(w + 3 * pad, h + 2 * pad, WHITE, 0.86, 9, function(to)
+            Battery.sketch(D, to, b, pad, pad + h / 2, w, h, max(3, 7 * s), WHITE, D.BLACK)
+        end)
+        local num, top = Chalk.text(face, b.pct .. "%", { track = 2 * s, pressure = 0.82, seed = 11 })
+        B = { key = bkey, icon = icon, num = num, top = top, pad = pad, w = w, h = h, owned = { icon, num }, glyphs = {} }
+        st.f6_battery = B
+    end
+    if L.wide then
+        local base, x = floor(76 * s) + B.top, L.x1 - 20 * s - B.num:getWidth()
+        put(B.num, x, base - B.top)
+        put(B.icon, x - 26 * s - B.w - B.h * 0.2 - B.pad, base - B.top / 2 - B.h / 2 - B.pad)
+    else
+        local cx = L.mx + L.mcap / 2
+        put(B.icon, cx - (B.w + B.h * 0.2) / 2 - B.pad, L.my0 - B.pad)
+        put(B.num, cx - B.num:getWidth() / 2, L.my0 + B.h + floor(20 * s))
+    end
 end
 
 -- ---------------------------------------------------------------- F7 Field Watch
 -- A field watch's data screen: hours over minutes (black over grey), the date
 -- climbing a rule beside them with the weather below it, and a strip with the
--- book you are reading and the reading streak. In landscape the digits take the
+-- book you are reading and the reading streak (and the battery). In landscape the digits take the
 -- full height and everything else stacks on the right. The date is part of the
 -- design: always shown. Without weather the next sunset or sunrise takes its
 -- place; without reading statistics, the week and the day of the year.
@@ -962,17 +1015,28 @@ local function paint_field(bb, ctx)
     end
     cell(read.percent, "BOOK", (read.percent or 0) .. "%")
     cell(read.streak, "STREAK", (read.streak or 0) .. "d")
+    if ctx.battery then cells[#cells + 1] = { false, ctx.battery.pct .. "%" } end
+    local n = #cells
+    local function battery(cx, cy)                     -- its drawing stands where the others have a name
+        local p = st.f7_battery
+        if not p then
+            p = Battery.new(D, { face = fl, style = "line", cap = 54 * s })
+            p.t, p.pad = L.line, 0.8                   -- the pen of the rules
+            st.f7_battery = p
+        end
+        Battery.icon(bb, p, ctx.battery, cx or L.px0 + p.w / 2, cy)
+    end
 
     if L.wide then
-        local cx, rh = floor((L.px0 + L.px1) / 2), floor(236 * s)
+        local cx, rh = floor((L.px0 + L.px1) / 2), floor((n > 2 and 182 or 236) * s)
         sky_icon(D, bb, icon, day, cx, L.v0 + 124 * s, 124 * s)
         value(big, px, cx, L.v0 + floor(412 * s), "center")
         name(word, cx, L.v0 + floor(490 * s), "center")
         for i, c in ipairs(cells) do
-            local y = L.v1 - (3 - i) * rh
+            local y = L.v1 - (n + 1 - i) * rh
             D.rect(bb, L.px0, y, L.px1 - L.px0, L.line, BLACK)
             local base = y + floor(rh / 2 + 40 * s)
-            name(c[1], L.px0, base, "left")
+            if c[1] then name(c[1], L.px0, base, "left") else battery(nil, base - 40 * s) end
             value(c[2], 124, L.px1, base, "right")
         end
     else
@@ -984,12 +1048,12 @@ local function paint_field(bb, ctx)
         value(big, px, cx, L.v1 - floor(276 * s), "center")
         D.rect(bb, L.M, L.hy, x1 - L.M, L.line, BLACK)
         local b0, b1 = L.hy + floor(48 * s), ctx.H - L.M
-        local cw, base = (x1 - L.M) / 2, floor((b0 + b1) / 2 + 72 * s)
+        local cw, base = (x1 - L.M) / n, floor((b0 + b1) / 2 + 72 * s)
         for i, c in ipairs(cells) do
             local x = L.M + (i - 0.5) * cw
             if i > 1 then D.rect(bb, x - cw / 2 - L.line / 2, b0, L.line, b1 - b0, BLACK) end
-            name(c[1], x, base - floor(102 * s), "center")
-            value(c[2], 116, x, base, "center")
+            if c[1] then name(c[1], x, base - floor(102 * s), "center") else battery(x, base - 121 * s) end
+            value(c[2], n > 2 and 108 or 116, x, base, "center")
         end
     end
 end

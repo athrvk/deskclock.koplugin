@@ -15,6 +15,7 @@ Fonts not bundled yet (Instrument Serif, Anton, UnifrakturMaguntia, Courier
 Prime) are listed first and fall back to bundled / KOReader fonts.
 ]]
 
+local Battery = require("deskclock_battery")
 local floor, max, min = math.floor, math.max, math.min
 
 -- ================================================================ words
@@ -292,6 +293,17 @@ local function label_cap(ctx, tier)
     return ink_top(ctx, (label_face(ctx, tier)), "H")
 end
 
+-- The battery in the label font (never the user's: neither is the date here).
+local function label_battery(ctx, style, tier)
+    local key = "battery" .. (tier or 2)
+    local p = ctx.store[key]
+    if not p then
+        p = Battery.new(ctx.D, { face = (label_face(ctx, tier)), style = style, cap = label_cap(ctx, tier) })
+        ctx.store[key] = p
+    end
+    return p
+end
+
 -- Date token: "THU 10 DEC".
 local function date_token(t)
     return (day_name(t):sub(1, 3) .. " " .. t.day .. " " .. month_name(t):sub(1, 3)):upper()
@@ -403,7 +415,8 @@ with letters sized from the vertical pitch, not a stretched one.
 ]]
 local function grid_layout(ctx)
     local D, W, H, st = ctx.D, ctx.W, ctx.H, ctx.store
-    local key = W .. "x" .. H .. (ctx.show_date and "d" or "") .. "|" .. tostring(ctx.font)
+    local foot = ctx.show_date or ctx.show_battery
+    local key = W .. "x" .. H .. (foot and "d" or "") .. "|" .. tostring(ctx.font)
     local L = st.e1
     if L and L.key == key then return L end
     local S = S_of(ctx)
@@ -411,7 +424,7 @@ local function grid_layout(ctx)
     local ms = max(6, floor(0.034 * S + 0.5))         -- minute mark: 42 px on the Kindle
     local mgap = 0.2 * ms                             -- between a mark and its cell
     local date_h = 0
-    if ctx.show_date then date_h = 0.05 * S + label_cap(ctx, 2) end
+    if foot then date_h = 0.05 * S + label_cap(ctx, 2) end
     local cell_h = (H - 2 * mgy - 2 * (ms + mgap) - date_h) / GN
     local cell_w = (W - 2 * mgx) / GN
     cell_h = min(cell_h, cell_w * 1.2)
@@ -472,9 +485,20 @@ local function paint_grid(bb, ctx)
         local c = corners[i]
         D.ring(bb, floor(c[1] + 0.5), floor(c[2] + 0.5), r, i <= extra and 0 or ring_in, D.BLACK)
     end
-    if ctx.show_date then
-        label(bb, ctx, date_token(t), W / 2, L.date_base, "center")
+    -- the date and the battery, as one group
+    local b, x = ctx.battery, W / 2
+    if b then
+        local p = label_battery(ctx, "line")
+        local w, gap = Battery.width(p, b), 0
+        if ctx.show_date then
+            local f, tr = label_face(ctx, 2)
+            gap = label_cap(ctx, 2)
+            w = w + gap + tracked_width(ctx, f, date_token(t), tr)
+        end
+        x = W / 2 - w / 2
+        Battery.draw(bb, p, b, x + w, L.date_base, "right")
     end
+    if ctx.show_date then label(bb, ctx, date_token(t), x, L.date_base, b and "left" or "center") end
 end
 
 -- ================================================================ E2 fuzzy
@@ -544,13 +568,27 @@ local function fuzzy_layout(ctx, h24)
         L.top_rel = top_rel
     end
     build(1)
-    local room = H - 2 * mgy
+    -- The battery: on the eyebrow's line where it fits beside it, else in the
+    -- top right corner, with the phrase under it.
+    local battery = ctx.show_battery and label_battery(ctx, "hair")
+    local beside, top = false, mgy
+    if battery then
+        local f, tr = label_face(ctx, 2)
+        beside = tracked_width(ctx, f, "IT IS, MORE OR LESS,", tr) + 0.05 * S + battery.maxw <= wide
+        if not beside then top = max(mgy + lab_cap + 0.06 * S, mgy) end
+    end
+    local room = H - top - mgy
     local fixed = lab_cap + 0.15 * S + max(time_cap, lab_cap)   -- tier-2 parts and gaps: don't shrink
     for _ = 1, 3 do
         if L.h <= room then break end
         build(floor(L.s * max(0.3, (room - fixed) / max(1, L.h - fixed)) * 100) / 100)
     end
-    L.B3 = mgy + max(0, 0.45 * (room - L.h)) - L.top_rel
+    L.B3 = top + max(0, 0.45 * (room - L.h)) - L.top_rel
+    if battery then
+        L.battery = battery
+        -- beside the eyebrow: on its line; else in the corner above it
+        L.battery_base = beside and floor(L.B3 + L.bl) or floor(mgy + lab_cap)
+    end
     L.pick = {}
     st["e2L:" .. mk] = L
     return L
@@ -578,6 +616,8 @@ local function paint_fuzzy(bb, ctx)
     if hedge then D.text_baseline(bb, L.f_hedge, hedge, left, floor(B3 + L.bh), "left", D.grey(MID)) end
     D.text_baseline(bb, L.f_l2, l2, left, floor(B3 + L.b2), "left", D.BLACK)
     D.text_baseline(bb, f_l3, l3, left - 0.005 * S, floor(B3), "left", D.BLACK)
+
+    if ctx.battery then Battery.draw(bb, L.battery, ctx.battery, W - left, L.battery_base, "right") end
 
     -- Foot: rule, then DATE . . . . . 10:08 PM (AM/PM as big as the time).
     D.rect(bb, left, floor(B3 + L.rule), wide, max(2, floor(0.0032 * S + 0.5)), D.BLACK)
@@ -634,7 +674,8 @@ the bar leave; the minutes take all the room the width allows.
 ]]
 local function poster_layout(ctx)
     local D, W, H, st = ctx.D, ctx.W, ctx.H, ctx.store
-    local mk = (ctx.twelve and "12" or "24") .. (ctx.show_date and "d" or "")
+    local head = ctx.show_date or ctx.show_battery
+    local mk = (ctx.twelve and "12" or "24") .. (head and "d" or "")
     local key = W .. "x" .. H .. mk .. "|" .. tostring(ctx.font)
     local L = st.e3
     if L and L.key == key then return L end
@@ -644,7 +685,7 @@ local function poster_layout(ctx)
     local gap = 0.05 * S
     L = { key = key, mg = mg, wide = wide }
     local top = mg
-    if ctx.show_date then
+    if head then
         L.date_base = mg + label_cap(ctx, 2)
         top = L.date_base + gap
     end
@@ -673,7 +714,8 @@ end
 local function paint_poster(bb, ctx)
     local D, W, t, st = ctx.D, ctx.W, ctx.t, ctx.store
     local L = poster_layout(ctx)
-    if L.date_base then label(bb, ctx, date_token(t), L.mg, L.date_base, "left") end
+    if ctx.show_date then label(bb, ctx, date_token(t), L.mg, L.date_base, "left") end
+    if ctx.battery then Battery.draw(bb, label_battery(ctx, "square"), ctx.battery, W - L.mg, L.date_base, "right") end
 
     -- The minute, as big as it gets; a leading zero in pale grey keeps its width.
     local m = st.e3_min
@@ -963,6 +1005,7 @@ local function paint_gazette(bb, ctx)
     end
     local top = max(L.slot_top, L.slot_top + 0.4 * (L.slot_h - (kick_h + kick_gap + lay.bh)))
     tracked_b(bb, ctx, L.f_kick, "THE HOUR", left, top + kick_h, "left", L.tr_k, D.grey(MID))
+    if ctx.battery then Battery.draw(bb, label_battery(ctx, "hair", 3), ctx.battery, W - left, top + kick_h, "right") end
     local y = top + kick_h + kick_gap
     for i, l in ipairs(lay.lines) do
         D.text(bb, lay.f, l, left, y + lay.lh / 2 + (i - 1) * lay.pitch, "left", D.BLACK)
@@ -1018,13 +1061,13 @@ The page, fixed per area, clock mode and date option:
            cursor. Courier is wide, so the words break after the hour word
            when the line would not fit; two lines are always reserved, so
            nothing below moves.
-  folio    -- page 131 of 144 -- (tier 3)
+  folio    -- page 131 of 144 -- (tier 3); with the battery: page 131 [####-] 72%
 The history and the clock form one block, centred between header and folio.
 ]]
 local function typewriter_layout(ctx)
     local D, W, H, st = ctx.D, ctx.W, ctx.H, ctx.store
     local twelve = ctx.twelve
-    local key = W .. "x" .. H .. (twelve and "t" or "") .. (ctx.show_date and "d" or "") .. "|" .. tostring(ctx.font)
+    local key = W .. "x" .. H .. (twelve and "t" or "") .. (ctx.show_date and "d" or "") .. (ctx.show_battery and "b" or "") .. "|" .. tostring(ctx.font)
     local L = st.e5
     if L and L.key == key then return L end
     local S = S_of(ctx)
@@ -1072,6 +1115,12 @@ local function typewriter_layout(ctx)
     -- Folio (tier 3, grey).
     L.folio = D.face(E5_REG, E5_FB, cap_px(E5_REG, TIER3_CAP * S), ctx.font)
     L.folio_base = H - mg
+    if ctx.show_battery then                       -- at its right end: "page 125" and the battery
+        local room = wide - D.text_size(L.folio, "page 144") - 0.05 * S
+        L.battery = Battery.fit(D, room, cap_px(E5_BOLD, TIER3_CAP * S), function(px)
+            return { face = D.face(E5_BOLD, E5_FB, px, ctx.font), style = "typed", font = ctx.font }
+        end)
+    end
 
     -- History lines (tier 3): widest timestamp + widest words must fit.
     do
@@ -1214,7 +1263,12 @@ local function paint_typewriter(bb, ctx)
 
     -- Folio.
     local page = floor((t.hour * 60 + t.min) / 10) + 1
-    D.text_baseline(bb, L.folio, "-- page " .. page .. " of 144 --", W / 2, floor(L.folio_base), "center", grey)
+    if ctx.battery then
+        D.text_baseline(bb, L.folio, "page " .. page, left, floor(L.folio_base), "left", grey)
+        Battery.draw(bb, L.battery, ctx.battery, W - left, L.folio_base, "right")
+    else
+        D.text_baseline(bb, L.folio, "-- page " .. page .. " of 144 --", W / 2, floor(L.folio_base), "center", grey)
+    end
 end
 
 -- ================================================================ E6 lanky
@@ -1231,6 +1285,7 @@ digits give up a few per cent of their width). 12-hour hours have no
 leading zero: from 1 to 9 o'clock the row has four cells and is centred,
 with the same glyphs. Positions depend only on the area, font, options and
 the hour's digit count: nothing moves between minutes.
+The battery stands under the ovals, as tall and thin as the rest, its number below.
 ]]
 
 local E6_FONT = { "SixCaps.ttf", "Anton-Regular.ttf" }
@@ -1254,7 +1309,7 @@ end
 
 local function lanky_layout(ctx)
     local D, W, H, st = ctx.D, ctx.W, ctx.H, ctx.store
-    local key = W .. "x" .. H .. (ctx.show_date and "d" or "") .. (ctx.twelve and "t" or "") .. "|" .. tostring(ctx.font)
+    local key = W .. "x" .. H .. (ctx.show_date and "d" or "") .. (ctx.twelve and "t" or "") .. (ctx.show_battery and "b" or "") .. "|" .. tostring(ctx.font)
     local L = st.e6
     if L and L.key == key then return L end
     if st.e6s then D.free_glyphs(st.e6s); st.e6s = nil end
@@ -1278,6 +1333,7 @@ local function lanky_layout(ctx)
         local f = face(ctx, "e6_probe:" .. floor(px), E6_FONT, E6_FB, px, ctx.font)
         for _, s in ipairs(samples) do need = max(need, (D.text_size(f, s))) end
     end
+    if ctx.show_battery then need = max(need, 0.7 * D.text_size(face(ctx, "e6_probe:" .. floor(px), E6_FONT, E6_FB, px, ctx.font), "100%")) end
     -- cells: digit, digit, colon (x wide), digit, digit; four small gaps.
     -- The column is at least 0.34 of a cell, and at most a fifth of the row.
     local x = max(0.34 * row_w / (4.34 + 4 * gp), need / 0.92)
@@ -1335,7 +1391,18 @@ local function lanky_layout(ctx)
         r1 = H - mgy - L.cap - 2 * pad
         L.ampm_base = H - mgy - pad
     end
+    if ctx.show_battery then
+        local low = ctx.twelve and L.ampm_base - L.cap - 2 * pad or H - mgy - pad
+        -- the number: smaller than AM/PM, and as wide as the column at most
+        L.f_batt = fit_face(ctx, "e6_batt:" .. key, E6_FONT, E6_FB,
+            px_for(ctx, E6_FONT, E6_FB, 0.07 * S, "H", ctx.font), { "100%" }, L.colw, 0, ctx.font)
+        local cap = ink_top(ctx, L.f_batt, "8")
+        local bh = min(0.13 * S, 0.3 * (low - r0))          -- leave room for the ovals
+        L.batt = { base = low, y = low - cap - 0.6 * pad - bh, w = min(0.5 * bh, 0.7 * L.colw), h = bh }
+        r1 = L.batt.y - 1.6 * pad
+    end
     local oh = 0.42 * (r1 - r0)
+    if ctx.show_battery then x = min(x, 0.8 * oh) end       -- (a short column: still ovals)
     L.colon = {}
     oval(L.colon, r0, r0 + oh, x)
     oval(L.colon, r1 - oh, r1, x)
@@ -1364,6 +1431,12 @@ local function paint_lanky(bb, ctx)
     local ccx = floor(cx[col] + 0.5)
     local sp = L.colon
     for i = 1, #sp, 3 do D.rect(bb, ccx + sp[i], sp[i + 1], sp[i + 2], 1, D.BLACK) end
+
+    local b, B = ctx.battery, L.batt
+    if b then
+        Battery.standing(D, bb, b, ccx, B.y, B.w, B.h, 0.0035 * S_of(ctx), D.BLACK, D.WHITE)
+        D.text_baseline(bb, L.f_batt, b.pct .. "%", ccx, floor(B.base), "center", D.BLACK)
+    end
 
     -- The date stack and AM/PM in the colon's column.
     if ctx.show_date then
