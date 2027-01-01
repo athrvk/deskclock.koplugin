@@ -29,4 +29,8 @@ Switch faces with `‹ face ›` on screen, or pick one from the menu. Every fac
 | ![Dials faces](faces-dials.png) | ![Type faces](faces-type.png) | ![Ambient faces](faces-ambient.png) |
 | **Quiet:** a hairline dial with one heavy bar at 12<br>**Sixty:** a ring of 60 ticks | **Letter grid:** a word clock in a letter grid<br>**Fuzzy time:** *"nearly ten past ten"*<br>**Poster:** giant minutes<br>**Desk Gazette:** a newspaper front page for each hour<br>**Typewriter:** a desk log of the last minutes<br>**Lanky:** stretched digits edge to edge, with an oval colon | **Day Grid:** the day as 10-minute cells<br>**Horizon:** the sun over a horizon, light by day and dark by night<br>**Tally Wall:** tally marks for the minutes<br>**Chalkboard:** hatched chalk digits, with the month up the side<br>**Field Watch:** stacked digits with the weather, your book and your reading streak |
 
-Want your own look? Any font from KOReader's font list can replace a face's font. The menus show each face and font in its own typeface. You can also add a small date line.
+Want your own look? Any font from KOReader's font list can replace a face's font. The menus show each face and font in its own typeface. You can also add a small date line, and the battery.
+
+**The battery** (*Look › Show the battery*, off by default) is drawn to match each face and follows the font you pick:
+
+![Every face with the battery](faces-battery.png)
