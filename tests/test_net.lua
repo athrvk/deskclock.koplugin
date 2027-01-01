@@ -252,11 +252,13 @@ do
     -- asking for a key
     local x, seen = go({ ["/api/setup"] = '{ status = 200, api_key = "SECRETkey1" }' }, "setup", { account = { server = "https://trmnl.example" } })
     eq(x.body, "SECRETkey1", "the key comes through the pipe"); eq(seen, "/api/setup", "one request"); eq(asked[1].h.ID, "AA:BB:CC:00:11:22", "with the address"); eq(asked[1].h.Model, "koreader", "and the model"); eq(asked[1].h["User-Agent"], "deskclock", "and who asks")
+    eq(asked[1].h["FW-Version"], require("deskclock_status").VERSION, "asking for a key: the plugin's version goes along")
     x, seen = go({ ["/api/setup"] = 302 }, "setup", { account = { server = "https://trmnl.example" } }); eq(seen, "/api/setup", "a redirect isn't followed"); eq(x.final, true, "redirect: the end"); x = go({ ["/api/setup"] = 404 }, "setup", { account = { server = "https://trmnl.example" } }); eq(x.unknown, true, "not registered comes through"); x = go({ ["/api/setup"] = 429 }, "setup", { account = { server = "https://trmnl.example" } }); eq(x.wait, true, "so does wait")
     x = go({}, "setup", { account = { server = "https://trmnl.example" } }); eq(x.ok, false, "server away"); eq(x.why, "the server can't be reached", "server away: why")
     -- a picture, and the same one again
     local SHOW = '{ status = 0, image_url = "/p.png", filename = "p-1.png" }'
     x, seen = go{ ["/api/display"] = SHOW, ["/p.png"] = PNG }; eq(x.ok, true, "a picture: " .. tostring(x.why)); eq(x.body, "p-1.png", "with its name"); eq(x.bytes, #PNG, "and size"); eq(seen, "/api/display OLD, /p.png", "the key goes to the server only")
+    eq(asked[1].h["FW-Version"], require("deskclock_status").VERSION, "a picture: the plugin's version goes along")
     local have = { name = "p-1.png", bytes = #PNG }
     x, seen = go({ ["/api/display"] = SHOW, ["/p.png"] = PNG }, nil, { have = function() return have end }); eq(x.ok and x.same, true, "the same name: it's the one we have"); eq(x.bytes, #PNG, "same: its size"); eq(seen, "/api/display OLD", "not downloaded again")
     local function again(msg, h) local y, z = go({ ["/api/display"] = SHOW, ["/p.png"] = PNG }, nil, { have = function() return h end }); eq(y.ok and not y.same and z, "/api/display OLD, /p.png", msg) end

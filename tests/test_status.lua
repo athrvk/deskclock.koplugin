@@ -13,6 +13,11 @@ end
 
 package.loaded.gettext = function(s) return s end
 eq(Status.VERSION, dofile("../_meta.lua").version, "the version is the plugin's")
+-- A server can refuse the whole request for a version that isn't three numbers: then none is sent.
+for v, want in pairs({ ["1.13.2"] = "1.13.2", ["10.0.12"] = "10.0.12", ["1.13"] = false, ["1.13.2-beta"] = false, ["v1.13.2"] = false, ["1.13.2 "] = false, [""] = false }) do
+    eq(Status.firmware(v) or false, want, "version to send: [" .. v .. "]")
+end
+eq(Status.firmware(nil), nil, "version to send: none"); eq(Status.firmware(Status.VERSION), Status.VERSION, "version to send: the plugin's own is fit to send")
 
 -- ---- readings
 local function files(t) return function(path) return t[path] end end

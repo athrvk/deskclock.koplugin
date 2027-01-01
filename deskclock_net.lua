@@ -382,7 +382,7 @@ end
 local function device_headers(account)
     local id = account.id or M.own_address()
     if not id then return nil, "the Kindle's Wi-Fi address can't be read" end
-    return { ["access-token"] = account.key, ["ID"] = id, ["User-Agent"] = M.AGENT }
+    return { ["access-token"] = account.key, ["ID"] = id, ["User-Agent"] = M.AGENT, ["FW-Version"] = Status.firmware(Status.VERSION) }
 end
 
 local function json_decode(s) return require("json").decode(s) end
@@ -422,7 +422,7 @@ local function ask_display(account, key)
     local Screen = require("device").screen
     local w, h = Screen:getWidth(), Screen:getHeight()
     w, h = tostring(math.min(w, h)), tostring(math.max(w, h))
-    headers["Width"], headers["Height"], headers["png-width"], headers["png-height"] = w, h, w, h   -- LaraPaper reads the second pair
+    headers["Width"], headers["Height"], headers["png-width"], headers["png-height"] = w, h, w, h   -- the firmware's names, and the KOReader plugin's
     local ok, sent = pcall(function() return Status.headers(readings()) end)   -- never in the way of the picture
     for name, v in pairs(ok and sent or {}) do headers[name] = v end
     local body, code

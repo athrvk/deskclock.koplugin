@@ -20,6 +20,12 @@ local M = {}
 M.VERSION = "1.13.2"   -- as in _meta.lua
 local MAX_WHY = 80    -- bytes of a reason in the log line
 
+-- The version to tell a server, or nil. Some refuse the whole request unless it is
+-- three numbers, so anything else is left out.
+function M.firmware(v)
+    return type(v) == "string" and v:match("^%d+%.%d+%.%d+$") or nil
+end
+
 function M.read(read, batt)
     local function num(path) return tonumber((read(path) or ""):match("^%s*(%-?%d+)%s*$")) end
     local status, volts = (read(batt .. "/status") or ""):match("%S.*%S"), num(batt .. "/voltage_now")
