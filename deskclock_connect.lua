@@ -4,6 +4,8 @@ a key typed by hand, the server, the plugin with the list, and the upright scree
 second device on the same server, for the Kindle upright. The steps of connecting are
 in deskclock_pair, the requests and the account file in deskclock_net. Nothing is
 replaced before the new key has worked, and no key or plan address is ever shown again.
+(The upright screen replaces nothing: its key is saved as soon as it comes, because some
+servers give it only once.)
 
     local c = Connect.new(host)
     c:menu{ title = function, screen =, more = } -> the entry for the menu. screen: the
@@ -61,12 +63,19 @@ function M:busy() return self.pair ~= nil end
 
 function M:drop()
     local pair, box = self.pair, self.box
-    self.pair, self.box = nil, nil
+    self.pair, self.box, self.if_closed = nil, nil, nil
     if pair then
         pair:stop()
         os.remove(self.host.picture .. ".test")
     end
     if box then UIManager:close(box) end
+end
+
+-- The user closed the box.
+function M:closed()
+    local after = self.if_closed
+    self:drop()
+    if after then UIManager:nextTick(after) end
 end
 
 -- Calls go(), after a question if that would replace something.
@@ -79,7 +88,7 @@ function M:replace(go)
         text = T(_("The account file has a mistake: %1.\n\nConnect, and write it anew? What is right in it stays."), wrong)
     elseif account and account.server then
         local old, new = Net.host(account.server), Net.host(self:server())
-        text = old == new and T(_("The clock is connected to %1 already. Connect again?"), old)
+        text = Net.same_server(account.server, self:server()) and T(_("The clock is connected to %1 already. Connect again?"), old)
             or T(_("The clock is connected to %1. Connect to %2 instead?"), old, new)
     else
         return go()
@@ -111,16 +120,16 @@ local function waiting_text(server, why, up)
 end
 
 -- no_typing: a key was typed already, or it would be the wrong device's.
-function M:show_box(menu, no_typing)
-    local row = { { text = _("Cancel"), callback = function() self:drop() end } }
+function M:show_box(menu, server, no_typing)
+    local row = { { text = _("Cancel"), callback = function() self:closed() end } }
     if not no_typing then
         table.insert(row, 1, { text = _("Type the key instead"), callback = function() self:drop(); self:type_key(menu, true) end })
     end
     local box = require("ui/widget/buttondialog"):new{
-        title = T(_("Connecting to %1…"), Net.host(self:server())), buttons = { row } }
+        title = T(_("Connecting to %1…"), Net.host(server)), buttons = { row } }
     local close = box.onCloseWidget
     box.onCloseWidget = function(...)   -- closed in any way: stop
-        if self.box == box then self.box = nil; self:drop() end
+        if self.box == box then self.box = nil; self:closed() end
         if close then return close(...) end
     end
     self.box = box
@@ -128,16 +137,16 @@ function M:show_box(menu, no_typing)
 end
 
 -- key: one somebody typed; nil: ask the server for one. up: connect the upright
--- screen instead, as the device with this address.
+-- screen instead: { server =, address = the one that device has }.
 function M:begin(menu, key, up)
     self:drop()
     self.host.before()
-    local server, old, test = self:server(), self.host.account() or {}, self.host.picture .. ".test"
+    local server, old, test = up and up.server or self:server(), self.host.account() or {}, self.host.picture .. ".test"
     -- Connect is for this Kindle's own address, whatever the file says.
     -- turn 0 is a promise about the old server's pictures: not for another one.
-    local turn = old.turn == 0 and old.server ~= server and 90 or old.turn or 90
-    local draft = { server = server, turn = turn, id = up or key and old.id or nil }
-    local pair
+    local turn = old.turn == 0 and not (old.server and Net.same_server(old.server, server)) and 90 or old.turn or 90
+    local draft = { server = server, turn = turn, id = up and up.address or key and old.id or nil }
+    local pair, saved
     local function step() pair:step() end
     local env = Net.env(draft, { picture_path = test,
         schedule = function(s) UIManager:scheduleIn(s, step) end,
@@ -146,20 +155,26 @@ function M:begin(menu, key, up)
         now = env.now, poll = env.poll, kill = env.kill, schedule = env.schedule, unschedule = env.unschedule,
         spawn = function(what, k) draft.key = k; return env.spawn(what) end,
     }, {
-        waiting = function(why) if self.box then self.box:setTitle(waiting_text(server, why, up)) end end,
+        waiting = function(why) if self.box then self.box:setTitle(waiting_text(server, why, up and up.address)) end end,
+        key = up and function(k)
+            local ok, why = self:save_upright(draft, k)
+            saved = ok
+            if ok then self.if_closed = function() say(self:upright_text(server, {})); refresh(menu) end end
+            return ok, why
+        end or nil,
         accepted = function(k, answer)
-            if up then return self:accepted_upright(draft, k, answer) end
+            if up then return self:upright_answer(answer) end
             return self:accepted(draft, k, not key, answer)
         end,
         done = function(r)
             self:drop()
-            say(r.ok and (up and self:upright_text(server, r) or self:connected_text(server, r))
+            say(saved and self:upright_text(server, r) or r.ok and self:connected_text(server, r)
                 or up and r.no_key and T(_("%1 didn't connect the upright screen. If it lists an old one for this Kindle, delete that there and try again."), Net.host(server))
                 or T(_("Couldn't connect to %1: %2.\n\nNothing was changed."), Net.host(server), r.why))
             refresh(menu)
         end,
     })
-    self:show_box(menu, key ~= nil or up ~= nil)
+    self:show_box(menu, server, key ~= nil or up ~= nil)
     self.pair = pair
     pair:begin(key)
 end
@@ -186,13 +201,16 @@ function M:accepted(draft, key, paired, answer)
         -- The upright entry's key is the old server's: it never goes to another one.
         -- So is turn 0: it says how that server draws.
         local old = type(t.server) == "string" and t.server:gsub("/+$", "") or nil
-        if old ~= draft.server then
+        local same = old and Net.same_server(old, draft.server)
+        if not same then
             t.upright_key, t.upright_id = nil, nil
             if t.turn == 0 then t.turn = nil end
-            -- And so is a list from a plugin there. One at any other address is the user's own.
-            local plugins = old and Net.plan_address("x", old):sub(1, -2)
-            if plugins and t.plan and t.plan:sub(1, #plugins) == plugins then t.plan, self.list_was_on = nil, old end
         end
+        -- And so is a list from a plugin there, unless it's the same server written another
+        -- way: then that goes for the list, too. One at any other address is the user's own.
+        local plugin = old and old ~= draft.server and t.plan and Net.plugin_path(t.plan, old)
+        if plugin and same then t.plan = draft.server .. plugin
+        elseif plugin then t.plan, self.list_was_on = nil, old end
         t.server, t.key, t.paired = draft.server, key, paired or nil
         if paired then t.id = nil end
     end)
@@ -219,12 +237,13 @@ function M:accepted(draft, key, paired, answer)
     return true
 end
 
--- The same for the upright screen: only that one's key, id and picture are new.
-function M:accepted_upright(draft, key, answer)
+-- The server gave a key for the upright screen: only that one's key and id are new.
+-- Saved before it is tried: a server that gives it only once would leave us without.
+function M:save_upright(draft, key)
     local host, wrong = self.host, nil
     local ok, why = Net.change_account(host.account_path(), host.decode, function(t)
         if type(t.server) ~= "string" or t.server:gsub("/+$", "") ~= draft.server then
-            wrong = _("the clock is connected to another server now")
+            wrong = _("the clock isn't connected to it any more")
         elseif t.key == key then   -- no second device: the account would leave it out
             wrong = _("it doesn't tell the upright screen from the first one")
         end
@@ -232,14 +251,21 @@ function M:accepted_upright(draft, key, answer)
         t.upright_key, t.upright_id = key, draft.id
     end)
     if not ok or wrong then return false, wrong or why end
-    local s, now = host.settings(), os.time()
-    s.myday_upright_picture, s.myday_upright_picture_is = nil, nil
+    local s = host.settings()
+    s.myday_upright_picture, s.myday_upright_picture_is = nil, nil   -- those were another device's
     self.box_found, self.box_up = nil, nil
-    if answer.ok then
-        s.myday_checks = Checks.ended(s.myday_checks, now, true)
-        self:keep_picture(s, true, answer, now)
-    end
     host.save(s)
+    return true
+end
+
+-- Its first picture, or why there is none.
+function M:upright_answer(answer)
+    if not answer.ok then return true end
+    local s, now = self.host.settings(), os.time()
+    -- As in "Sync with TRMNL": with a list, a picture alone is no sync.
+    if not (self.host.account() or {}).plan then s.myday_checks = Checks.ended(s.myday_checks, now, true) end
+    self:keep_picture(s, true, answer, now)
+    self.host.save(s)
     return true
 end
 
@@ -272,13 +298,15 @@ end
 
 function M:upright_text(server, r)
     local on, plan = self.host.settings().trmnl_on == true, self.host.plan()
+    local off = not on and not (plan and Plan.sets_grid(plan, os.time()))   -- then no check gets one either
     local lines = { T(_("Connected to %1 for upright."), Net.host(server)) }
     if not r.picture then
         lines[2] = r.no_screen and _("It has no upright screen yet. Add one to that device's playlist there.")
-            or T(_("It has no screen for you yet: %1."), r.picture_why)
+            or off and _("Its screen didn't come yet. To see your TRMNL screen, tap Show TRMNL screen.")
+            or _("Its screen didn't come yet. The clock asks again at its next check with the Kindle upright.")
     elseif self.box_found == false then
         lines[2] = _("That screen has no place for the clock yet, so upright you see only the clock.")
-    elseif self.box_found and not on and not (plan and Plan.sets_grid(plan, os.time())) then
+    elseif self.box_found and off then
         lines[2] = _("To see your TRMNL screen, tap Show TRMNL screen.")
     elseif self.box_found and self.host.upright() ~= true then
         lines[2] = _("It shows with the Kindle upright.")
@@ -298,11 +326,15 @@ function M:upright_screen(menu)
     local account = self.host.account()
     if not (account and account.server) then return end
     if account.upright_key then return self:remove_upright(menu, account) end
-    self.host.with_wifi(function()
+    self.host.with_wifi(function()   -- this can take a while: is it still the same connection?
+        local now = self.host.account() or {}
+        if now.server ~= account.server or now.key ~= account.key or now.upright_key then
+            return say(_("The clock's connection changed meanwhile, so nothing was sent."))
+        end
         local own = Net.own_address() or ""
         local address = Net.upright_address(account.id or own) or Net.upright_address(own)
         if not address then return say(_("The Kindle's Wi-Fi address can't be read.")) end
-        self:begin(menu, nil, address)
+        self:begin(menu, nil, { server = account.server, address = address })
     end)
 end
 

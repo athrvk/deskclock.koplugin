@@ -181,6 +181,10 @@ for _, v in ipairs({ "plans.example/SECRET", "a b", "ftp://SECRET", "../SECRET",
 eq(Net.host("https://trmnl.com"), "trmnl.com", "host"); eq(Net.host("http://me:SECRET@10.0.0.9:4567/x"), "10.0.0.9:4567", "host: nothing else")
 eq(Net.official("https://trmnl.com"), true, "official"); eq(Net.official("https://usetrmnl.com"), true, "its old name"); eq(Net.official("http://trmnl.com.example"), false, "not official"); eq(Net.official("http://10.0.0.9:4567"), false, "your own")
 
+-- the same server, written another way: only the host and its port count
+for _, c in ipairs({ { "http://a.example", "https://a.example", true }, { "http://A.Example", "http://a.example", true }, { "http://a.example:80", "http://a.example", true }, { "https://a.example:443", "http://a.example:80", true }, { "http://a.example:4567", "https://a.example:4567/", true },
+    { "http://a.example", "http://b.example", false }, { "http://a.example", "http://a.example.org", false }, { "http://a.example:4567", "http://a.example", false }, { "http://a.example:443", "http://a.example", false } }) do
+    eq(Net.same_server(c[1], c[2]), c[3], "the same server: " .. c[1] .. " and " .. c[2]); eq(Net.same_server(c[2], c[1]), c[3], "and the other way round") end
 -- the address the entry for upright asks with: always the same one, and never the first
 for first, second in pairs({ ["00:11:22:33:44:55"] = "02:11:22:33:44:55", ["FC:A1:83:00:00:0F"] = "FE:A1:83:00:00:0F", ["fc:a1:83:00:00:0f"] = "FE:A1:83:00:00:0F",
     ["AA:BB:CC:00:11:22"] = "AA:BB:CC:00:11:23", ["AA:BB:CC:00:11:23"] = "AA:BB:CC:00:11:22", ["02:00:00:00:00:FF"] = "02:00:00:00:00:FE" }) do eq(Net.upright_address(first), second, "upright address for " .. first) end
@@ -192,7 +196,7 @@ local r = says(200, '{ status = 200, api_key = "SECRETkey1", friendly_id = "ABC"
 eq(says(200, '{ status = "200", api_key = "SECRETkey1" }').ok, true, "the status as text")
 r = says(200, '{ api_key = "SECRETkey1" }'); eq(r.ok, true, "no status, but a key"); eq(r.body, "SECRETkey1", "no status: which"); eq(says(200, '{ status = "ok", api_key = "SECRETkey1" }').ok, true, "some other status, but a key")
 for _, s in ipairs({ '{ status = 200, api_key = "" }', "{ status = 200, api_key = null }", "{ status = 200 }" }) do r = says(200, s); eq(r.why:find("only once", 1, true) ~= nil, true, "no key: " .. r.why); eq(r.final, true, "no key: no use asking again"); eq(r.no_key, true, "no key: a mark of its own") end
-eq(says(200, '{ status = 200, api_key = "SECRET a" }').why, "the server sent no usable key", "a broken key: just that")
+eq(says(200, '{ status = 200, api_key = "SECRET a" }').why, "the server sent no usable key", "a broken key: just that"); eq(says(200, '{ status = 200, api_key = "SECRET a" }').no_key, true, "a broken key: no key either")
 r = says(404); eq(r.unknown, true, "404: not registered"); eq(r.final, nil, "404: ask again"); eq(says(200, '{ status = 404, api_key = "SECRET" }').unknown, true, "404 inside a 200"); eq(says(200, '{ status = 404, api_key = null }').ok, false, "no key with it")
 r = says(429); eq(r.wait, true, "429: wait"); eq(r.final, nil, "429: not the end"); eq(says(200, "{ status = 429 }").wait, true, "429 inside a 200")
 r = says(302); eq(r.final, true, "a redirect is the end"); eq(r.why:find("redirect") ~= nil, true, "and says so"); eq(says(500).final, nil, "500: ask again"); eq(says(200, "{ status = 500 }").final, nil, "500 inside a 200: too"); eq(says(403).final, true, "403: the end")

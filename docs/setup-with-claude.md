@@ -114,7 +114,7 @@ The user taps **Desk clock › TRMNL › Sync with TRMNL** in the menu. (**Sync*
 | Turn on Wi-Fi first. | The clock never switches Wi-Fi on itself. |
 | The clock won't check again today, to save battery. | The 24 checks are used up. |
 
-When Connect succeeds it says *Connected to (server).* and whether the screen has a place for the clock, and, if the screen is for the other way up, *It shows with the Kindle on its side* (or *upright*).
+When Connect succeeds it says *Connected to (server).* and whether the screen has a place for the clock, and, if the screen is for the other way up, *It shows with the Kindle on its side* (or *upright*). *Your list was on (old server). Set the Plugin ID again, under Advanced* means the plugin ID belonged to the server used before, so it was removed: enter the one from the new server. A list at any other address is kept.
 
 **Why a box can fail.** The clock looks for a black frame, a white ring and a black middle ([deskclock_box.lua](../deskclock_box.lua)), and refuses it with one of: no clock box in the picture, more than one clock box, the clock box is damaged (something drawn over it, such as a title bar or text), the clock box is too small, or the clock box is the wrong shape. These reasons go to KOReader's log only; on the screen the user sees the "no space" line above.
 
@@ -166,7 +166,7 @@ Read on 2027-01-01. Servers change, so check the server's own documentation befo
 | Ready-made plugins | All of TRMNL's, with sign-in ones (calendar, music) | Recipes from two catalogues; none that need a sign-in | Recipes and imports are listed as supported. Not tried |
 | A picture of the user's own | Not tried | A plugin that takes an uploaded picture | From a link only; a picture inside the page itself comes out blank |
 | What the assistant signs in with | An account API key | A token made for the connector | The admin's email and password: full access, so keep it in a connector and not in a chat |
-| A Kindle it already knows asks to connect | Not tried | Sends the key | Sends no key: type it on the Kindle |
+| A Kindle it already knows asks to connect | Not tried | Sends the key | Sends no key. For the usual screen, type it on the Kindle; for the upright screen, delete that second device on the server and connect it again |
 
 Rules that hold on every server:
 

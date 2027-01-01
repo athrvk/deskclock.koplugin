@@ -41,6 +41,7 @@ local function kindle(o)
         unschedule = function() k.due = nil; hit("unschedule") end,
     }, {
         waiting = function(why) hit("waiting"); k.waits[#k.waits + 1] = why or "-"; if o.waiting then o.waiting(k) end end,
+        key = o.key and function(key) k.given = key; return o.key(k) end,
         accepted = function(key, a) hit("accepted"); k.saved[#k.saved + 1] = key; k.answer = a; if o.accepted then o.accepted(k) end if o.saves ~= nil then return o.saves, "disk full" end return true end,
         done = function(r) eq(k.children, 0, "no request left in done()"); eq(k.p:busy(), false, "not busy in done()"); k.dones[#k.dones + 1] = r end,
     })
@@ -73,6 +74,10 @@ r, k = case("silent", { setup = { SILENT, KEY } }); eq(r.ok, true, "silent: asks
 r, k = case("wait", { setup = { WAIT, KEY } }); eq(k.asked.setup[2] - k.asked.setup[1], 61, "asked to wait: a minute"); eq(k.waits[1], "wait a little", "asked to wait: says so")
 r, k = case("redirect", { setup = { UNKNOWN, REDIRECT } }); eq(r.ok, false, "redirect: the end"); eq(r.why, "a redirect", "redirect: why"); eq(#k.asked.setup, 2, "redirect: not asked again"); eq(r.late, nil, "redirect: not for the time")
 r = case("no key", { setup = { { ok = false, final = true, no_key = true, why = "no key" } } }); eq(r.no_key, true, "no key: passed on")
+-- told about the key before the picture: that can end it, or stop it
+r, k = case("key told", { key = function() return true end, picture = { AWAY } }); eq(k.given, "SECRET", "key told: which"); eq(#k.asked.picture, 3, "key told: the picture is asked for as always")
+r, k = case("key not wanted", { key = function() return false, "not wanted" end }); eq(r.why, "not wanted", "key not wanted: why"); eq(#k.asked.picture, 0, "key not wanted: no picture")
+k = kindle({ key = function(x) x.p:stop(); return true end }); k.p:begin(); k.run(); clean(k, "stopped from key()", 0); eq(#k.asked.picture, 0, "stopped from key(): no picture")
 r = case("odd answer", { setup = { "junk", KEY } }); eq(r.ok, true, "an odd answer: goes on"); r = case("no process", { no_process = true }); eq(r.why, "no process", "no process: why")
 -- the key is there: does the server accept it?
 r, k = case("no screen yet", { picture = { EMPTY } }); eq(r.ok, true, "no screen yet: connected all the same"); eq(r.picture, false, "no screen yet: says so"); eq(r.picture_why, "no picture link", "no screen yet: why"); eq(#k.asked.picture, 1, "no screen yet: one try"); eq(#k.saved, 1, "no screen yet: saved")

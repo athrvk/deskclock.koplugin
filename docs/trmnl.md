@@ -18,7 +18,7 @@ The screen shows only if it has [a place for the clock](#the-clock-in-the-pictur
 - **To see your live clock in it,** give it [a place in the picture](#the-clock-in-the-picture).
 - **If the server gives your device a new key,** a clock connected with the button asks for it by itself.
 - **Disconnect** makes the clock forget the key. What's next stays.
-- **If you connect to another server,** a plugin ID from the old one is removed, and the clock tells you to set it again. A list at any other address stays.
+- **If you connect to another server,** a plugin ID from the old one is removed, and the clock tells you to set it again. A list at any other address stays. If only the way the address is written changes, such as http to https, the plugin ID goes along.
 
 **To get what's next from TRMNL, too:**
 1. Make a private plugin with the **Webhook** strategy and send it your list as `merge_variables`.
@@ -44,7 +44,7 @@ The screen shows only if it has [a place for the clock](#the-clock-in-the-pictur
 | `log` | Optional, `true`: after each check, send one line to your device's log on the server |
 | `paired` | Written by **Connect**: the clock may ask for a new key when the server has forgotten this one |
 | `upright_key` | Written by **Advanced › Upright screen**: the API key of a second device on the same server, one that draws its screens upright (not the same as `key`). The Kindle standing upright shows that one |
-| `upright_id` | Written with it: that second device's MAC address. Without it, the same as for the first |
+| `upright_id` | Written with it: that second device's MAC address. Without it, the clock asks with the first device's address, which the server may refuse |
 
 With a file of your own, your list's `grid`, if it has one, says when the TRMNL screen shows.
 
@@ -86,7 +86,8 @@ On the server, set that second device to draw its screens upright: the clock can
 - Each check gets the screen for the way the Kindle stands, and the clock keeps one for each way. After you turn it, you see today's screen for that way, or the clock alone until the next check.
 - To remove it, tap **Upright screen** again. The device stays on the server.
 - The key of that device is never renewed by itself. If the server forgets it, remove the upright screen and connect it again.
-- Some servers, such as Terminus, give a device's key only once. To connect it a second time, delete that second device on the server first. Or write its key into the file as `upright_key`.
+- Some servers, such as Terminus, give a device's key only once. To connect it again after you removed it, delete that second device on the server first.
+- If you write the file by hand, add both `upright_key` and `upright_id`.
 
 **Upright with one device:** on trmnl.com a second device can cost a second licence. Instead, set the device on the server to draw with no rotation, at the size of the way the Kindle stands, and add `"turn": 0` to the file. The clock then tells the way by the picture's shape: wider than high is for a Kindle on its side, higher than wide for upright. When you turn the Kindle, also switch the device's size on the server, and swap a half layout (1Lx1R and 1Tx1B). A 2x2 layout works both ways.
 

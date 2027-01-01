@@ -28,13 +28,15 @@ every reason here is a fixed phrase, also for errors that come out of a library
     Net.plan_text(body, decode)      -> the plan as JSON | nil, reason
     Net.setup_reply, Net.display_reply: what the server's answers mean
     Net.server_address(text), Net.plan_address(text, server) -> address | nil, reason
+    Net.same_server(a, b)            -> true if two addresses differ only in how they are written
+    Net.plugin_path(plan, server)    -> "/api/custom_plugins/..." if the plan is a plugin there | nil
     Net.own_address()                -> the Kindle's Wi-Fi address | nil
     Net.upright_address(address)     -> the one the entry for upright asks with | nil
 
 An answer is { ok = true, body =, bytes =, same = the picture we had already } or
 { ok = false, why = }, also with: unknown = the server doesn't know this device;
 accepted = it knows the key; wait = it asks for a pause; final = no use trying again;
-no_key = it answered a question for a key without one;
+no_key = it answered a question for a key without one we can use;
 no_screen = it knows the key, but has no screen for this device yet (no picture
 link, or its setup picture, a BMP).
 ]]
@@ -161,6 +163,23 @@ end
 -- For the screen: just the name of the server.
 function M.host(server) return (server:match("^%a+://([^/?#]*)"):gsub("^.*@", "")) end
 
+-- The same host and port: http or https, capitals and a port that goes without saying
+-- make no other server.
+function M.same_server(a, b)
+    local function place(server)
+        local usual = server:lower():find("^https:") and ":443$" or ":80$"
+        return (M.host(server):lower():gsub(usual, ""))
+    end
+    return place(a) == place(b)
+end
+
+function M.plugin_path(plan, server)
+    local base, rest = plan:match("^(.-)(/api/custom_plugins/.*)$")
+    if not base or not base:find("^%a+://[^/?#]") or not M.same_server(base, server) then return nil end
+    local function folder(address) return address:match("^%a+://[^/]*(.*)$") end
+    return folder(base) == folder(server) and rest or nil
+end
+
 function M.official(server)
     local host = M.host(server):lower()
     return host == "trmnl.com" or host == "usetrmnl.com"
@@ -273,7 +292,9 @@ function M.setup_reply(body, why, code, decode)
             a.no_key = true
             return a
         end
-        return no("the server sent no usable key", "final")
+        local a = no("the server sent no usable key", "final")
+        a.no_key = true
+        return a
     end
     if code then return no("the server has a problem") end
     return no("the reply is not what a TRMNL server sends", "final")

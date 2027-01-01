@@ -21,6 +21,8 @@ nothing left running, and no reason ever holds the key.
         schedule(seconds); unschedule()
     handlers: waiting(why): still nothing; why = nil if the server just doesn't know this
             Kindle yet. Called when that changes, not for each question;
+        key(key) -> true | false, reason: optional, the server just gave this key and it
+            isn't tried yet. false ends it;
         accepted(key, answer) -> true | false, reason: save it. answer: the picture's;
         done{ ok =, why =, late = it took too long, picture = bool, picture_why =,
             no_screen = the server has no screen for this Kindle yet,
@@ -81,6 +83,11 @@ function M:answered(a)
     end
     if a.ok and type(a.body) == "string" then
         self.key = a.body
+        if self.on.key then
+            local ok, problem = self.on.key(a.body)
+            if not self.what then return end   -- that stopped it
+            if not ok then return { ok = false, why = problem } end
+        end
         return self:turn_to("picture")
     end
     if a.final then return { ok = false, why = why, no_key = a.no_key } end
