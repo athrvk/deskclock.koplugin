@@ -6,7 +6,7 @@
 
 It turns your Kindle into an e-ink clock that shows the time and one thing more: what's next. *Supper 7:30.* When it's time to go, it tells you. There's nothing to scroll and nothing to check.
 
-- **24 clock faces** on a paper-like screen that doesn't glow.
+- **25 clock faces** on a paper-like screen that doesn't glow.
 - **[What's next](whats-next.md):** one line with the next thing in your day, and reminders you can't miss.
 - **[Your TRMNL screen](trmnl.md)** beside the clock, all day or when your list says (Kindle only).
 - **A timer and a focus timer,** one tap away.

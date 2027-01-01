@@ -30,7 +30,7 @@ M.DAY_START = 4           -- hour
 -- dashes, and their ids. Listed here (and checked against deskclock_screen in
 -- the tests), so a face that fails to load can't refuse a plan.
 M.FACES = {
-    ["classic"] = "classic", ["classic-stacked"] = "classic_stack", ["serif"] = "serif", ["bold"] = "bold",
+    ["classic"] = "classic", ["classic-big"] = "classic_big", ["classic-stacked"] = "classic_stack", ["serif"] = "serif", ["bold"] = "bold",
     ["handwritten"] = "hand", ["calligraphy"] = "callig", ["serif-left"] = "serif_left",
     ["calligraphy-right"] = "callig_right", ["handwritten-staggered"] = "hand_stagger",
     ["bold-corners"] = "bold_corners", ["words"] = "words",
