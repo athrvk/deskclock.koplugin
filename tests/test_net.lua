@@ -181,9 +181,10 @@ for _, v in ipairs({ "plans.example/SECRET", "a b", "ftp://SECRET", "../SECRET",
 eq(Net.host("https://trmnl.com"), "trmnl.com", "host"); eq(Net.host("http://me:SECRET@10.0.0.9:4567/x"), "10.0.0.9:4567", "host: nothing else")
 eq(Net.official("https://trmnl.com"), true, "official"); eq(Net.official("https://usetrmnl.com"), true, "its old name"); eq(Net.official("http://trmnl.com.example"), false, "not official"); eq(Net.official("http://10.0.0.9:4567"), false, "your own")
 
--- the same server, written another way: only the host and its port count
+-- the same server, written another way: the host, its port and the path count
 for _, c in ipairs({ { "http://a.example", "https://a.example", true }, { "http://A.Example", "http://a.example", true }, { "http://a.example:80", "http://a.example", true }, { "https://a.example:443", "http://a.example:80", true }, { "http://a.example:4567", "https://a.example:4567/", true },
-    { "http://a.example", "http://b.example", false }, { "http://a.example", "http://a.example.org", false }, { "http://a.example:4567", "http://a.example", false }, { "http://a.example:443", "http://a.example", false } }) do
+    { "http://a.example", "http://b.example", false }, { "http://a.example", "http://a.example.org", false }, { "http://a.example:4567", "http://a.example", false }, { "http://a.example:443", "http://a.example", false },
+    { "http://a.example/x", "https://A.example:443/x/", true }, { "http://a.example/x", "http://a.example/y", false }, { "http://a.example/x", "http://a.example", false }, { "http://a.example/x", "http://a.example/X", false } }) do
     eq(Net.same_server(c[1], c[2]), c[3], "the same server: " .. c[1] .. " and " .. c[2]); eq(Net.same_server(c[2], c[1]), c[3], "and the other way round") end
 -- the address the entry for upright asks with: always the same one, and never the first
 for first, second in pairs({ ["00:11:22:33:44:55"] = "02:11:22:33:44:55", ["FC:A1:83:00:00:0F"] = "FE:A1:83:00:00:0F", ["fc:a1:83:00:00:0f"] = "FE:A1:83:00:00:0F",
@@ -196,7 +197,7 @@ local r = says(200, '{ status = 200, api_key = "SECRETkey1", friendly_id = "ABC"
 eq(says(200, '{ status = "200", api_key = "SECRETkey1" }').ok, true, "the status as text")
 r = says(200, '{ api_key = "SECRETkey1" }'); eq(r.ok, true, "no status, but a key"); eq(r.body, "SECRETkey1", "no status: which"); eq(says(200, '{ status = "ok", api_key = "SECRETkey1" }').ok, true, "some other status, but a key")
 for _, s in ipairs({ '{ status = 200, api_key = "" }', "{ status = 200, api_key = null }", "{ status = 200 }" }) do r = says(200, s); eq(r.why:find("only once", 1, true) ~= nil, true, "no key: " .. r.why); eq(r.final, true, "no key: no use asking again"); eq(r.no_key, true, "no key: a mark of its own") end
-eq(says(200, '{ status = 200, api_key = "SECRET a" }').why, "the server sent no usable key", "a broken key: just that"); eq(says(200, '{ status = 200, api_key = "SECRET a" }').no_key, true, "a broken key: no key either")
+eq(says(200, '{ status = 200, api_key = "SECRET a" }').why, "the server sent no usable key", "a broken key: just that"); eq(says(200, '{ status = 200, api_key = "SECRET a" }').bad_key, true, "a broken key: a mark of its own")
 r = says(404); eq(r.unknown, true, "404: not registered"); eq(r.final, nil, "404: ask again"); eq(says(200, '{ status = 404, api_key = "SECRET" }').unknown, true, "404 inside a 200"); eq(says(200, '{ status = 404, api_key = null }').ok, false, "no key with it")
 r = says(429); eq(r.wait, true, "429: wait"); eq(r.final, nil, "429: not the end"); eq(says(200, "{ status = 429 }").wait, true, "429 inside a 200")
 r = says(302); eq(r.final, true, "a redirect is the end"); eq(r.why:find("redirect") ~= nil, true, "and says so"); eq(says(500).final, nil, "500: ask again"); eq(says(200, "{ status = 500 }").final, nil, "500 inside a 200: too"); eq(says(403).final, true, "403: the end")
@@ -263,7 +264,7 @@ do
     eq(x.body, "SECRETkey1", "the key comes through the pipe"); eq(seen, "/api/setup", "one request"); eq(asked[1].h.ID, "AA:BB:CC:00:11:22", "with the address"); eq(asked[1].h.Model, "koreader", "and the model"); eq(asked[1].h["User-Agent"], "deskclock", "and who asks")
     eq(asked[1].h["FW-Version"], require("deskclock_status").VERSION, "asking for a key: the plugin's version goes along")
     x, seen = go({ ["/api/setup"] = 302 }, "setup", { account = { server = "https://trmnl.example" } }); eq(seen, "/api/setup", "a redirect isn't followed"); eq(x.final, true, "redirect: the end"); x = go({ ["/api/setup"] = 404 }, "setup", { account = { server = "https://trmnl.example" } }); eq(x.unknown, true, "not registered comes through"); x = go({ ["/api/setup"] = 429 }, "setup", { account = { server = "https://trmnl.example" } }); eq(x.wait, true, "so does wait")
-    x = go({ ["/api/setup"] = '{ status = 200, api_key = "" }' }, "setup", { account = { server = "https://trmnl.example", id = "AA:BB:CC:00:11:23" } }); eq(x.no_key and x.final, true, "no key: the mark comes through the pipe"); eq(asked[1].h.ID, "AA:BB:CC:00:11:23", "asked with the id it was given")
+    x = go({ ["/api/setup"] = '{ status = 200, api_key = "" }' }, "setup", { account = { server = "https://trmnl.example", id = "AA:BB:CC:00:11:23" } }); eq(x.no_key and x.final, true, "no key: the mark comes through the pipe"); eq(asked[1].h.ID, "AA:BB:CC:00:11:23", "asked with the id it was given"); eq(go({ ["/api/setup"] = '{ status = 200, api_key = "a b" }' }, "setup", { account = { server = "https://trmnl.example" } }).bad_key, true, "a broken key: so does its own")
     x = go({}, "setup", { account = { server = "https://trmnl.example" } }); eq(x.ok, false, "server away"); eq(x.why, "the server can't be reached", "server away: why")
     -- a picture, and the same one again
     local SHOW = '{ status = 0, image_url = "/p.png", filename = "p-1.png" }'

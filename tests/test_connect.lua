@@ -122,6 +122,8 @@ for _, c in ipairs({
     { "now https", "https://old.example", "http://old.example/api/custom_plugins/SECRET-id", nil, "https://old.example/api/custom_plugins/SECRET-id" },
     { "capitals, a port", "http://Old.Example:80", "http://old.example/api/custom_plugins/SECRET-id", nil, "http://Old.Example:80/api/custom_plugins/SECRET-id" },
     { "now https, a list elsewhere on it", "https://old.example", "http://old.example/lists/api/custom_plugins/SECRET-id" },
+    { "now capitals, a list typed whole", "http://Old.Example", "https://old.example/api/custom_plugins/SECRET-id" },
+    { "another path on the same host", "http://old.example/b", "http://old.example/api/custom_plugins/SECRET-id", true },
     { "the list's address written another way", "http://new.example", "https://OLD.example:443/api/custom_plugins/SECRET-id", true },
 }) do
     D = menu("the list, " .. c[1], { net = OLD, connect = { setup = GOOD, picture = PICTURE } }, { at("12:21"), function(x) x.account.plan = c[3]; x.account.server = "http://old.example/"; x.store.deskclock.trmnl_server = c[2]; x.message = nil
@@ -130,7 +132,7 @@ for _, c in ipairs({
     eq(D.message:find("Your list was on old.example. Set the Plugin ID again, under Advanced.", 1, true) ~= nil, c[4] == true, "the list, " .. c[1] .. ": says so or not: " .. D.message)
 end
 D = menu("now https, with the rest", { net = { plan = OLD.plan, upright_key = "UP", turn = 0 }, settings = { trmnl_server = "https://old.example" }, connect = { setup = GOOD, picture = PICTURE } }, CONNECT, { at("12:21:30"), ok })
-eq(D.text, "The clock is connected to old.example already. Connect again?\n\nUntil that has worked, nothing changes.", "now https: the question"); eq(D.account.server, "https://old.example", "now https: connected"); eq(D.account.upright_key, "UP", "now https: the upright screen stays"); eq(D.account.turn, 0, "now https: turn 0 stays")
+eq(D.text, "The clock is connected to old.example already. Connect again?\n\nUntil that has worked, nothing changes.", "now https: the question"); eq(D.account.server, "https://old.example", "now https: connected"); eq(D.account.upright_key, "UP", "now https: the upright screen stays"); eq(D.account.turn, 0, "now https: turn 0 stays"); has(D.message, "no place for the clock", "now https: and holds for the first picture, a tall one")
 D = menu("the list's line, once", { net = OLD, settings = { trmnl_server = "http://new.example" }, connect = { setup = GOOD, picture = PICTURE } }, { at("12:21"), function(x) x.account.plan = "http://old.example/api/custom_plugins/SECRET-id"; tap("Connect")(x) end }, { at("12:21:10"), ok }, { at("12:22"), function(x) x.said = x.message; tap("Type the API key")(x) end }, { at("12:22:10"), ok }, { at("12:22:20"), function(x) x.type("TYPEDkey", "Connect") end })
 has(D.said, "Your list was on", "the list's line: said"); eq(D.account.key, "TYPEDkey", "the list's line: connected again"); eq(D.message:find("Your list was on", 1, true), nil, "the list's line: not said again")
 -- the server's upright entry: Connect keeps it and stays sideways, its pictures are fetched again
@@ -193,6 +195,7 @@ eq(s.myday_checks.ok_at, at("12:15"), "upright screen: no sync of the list")
 eq(D.was .. " | " .. D.now, "Upright screen: none | Upright screen: set", "upright screen: the menu knows"); eq(D.message, "Connected to old.example for upright.\n\nIt shows with the Kindle upright.", "upright screen: says so")
 -- what it says, and whether anything was saved
 local LATER = "Connected to old.example for upright.\n\nIts screen didn't come yet. The clock asks again at its next check with the Kindle upright."
+local NOT = "old.example didn't connect the upright screen. Nothing was changed."
 local KNOWN = function() return { ok = false, final = true, no_key = true, why = "type it here" } end
 for _, c in ipairs({
     { "stands upright", { upright = true, connect = { setup = GOOD, picture = PICTURE } }, KEY, "Connected to old.example for upright." },
@@ -201,7 +204,8 @@ for _, c in ipairs({
     { "no screen yet", { connect = { setup = GOOD, picture = function() return { ok = false, accepted = true, no_screen = true, why = "no link" } end } }, KEY, "Connected to old.example for upright.\n\nIt has no upright screen yet. Add one to that device's playlist there." },
     { "the picture fails", { connect = { setup = GOOD, picture = function() return nil, "the server can't be reached" end } }, KEY, LATER },
     { "the picture fails, switched off", { settings = { trmnl_on = false, myday_checks = UPSET.myday_checks }, connect = { setup = GOOD } }, KEY, "Connected to old.example for upright.\n\nIts screen didn't come yet. To see your TRMNL screen, tap Show TRMNL screen." },
-    { "the picture refused", { connect = { setup = GOOD, picture = UNKNOWN } }, KEY, LATER },
+    { "the picture refused", { connect = { setup = GOOD, picture = UNKNOWN } }, nil, NOT, true },
+    { "a broken key", { connect = { setup = function() return { ok = false, final = true, bad_key = true, why = "no usable key" } end } }, nil, NOT },
     { "moved meanwhile", { connect = { setup = function(x) x.account.server = "http://new.example"; return GOOD() end, picture = PICTURE } }, nil, "Couldn't connect to old.example: the clock isn't connected to it any more.\n\nNothing was changed." },
     { "disconnected meanwhile", { connect = { setup = function(x) x.account = nil; return GOOD() end, picture = PICTURE } }, nil, "Couldn't connect to old.example: the clock isn't connected to it any more.\n\nNothing was changed." },
     { "can't save", { cant_save = true, connect = { setup = GOOD, picture = PICTURE } }, nil, "Couldn't connect to old.example: the account file can't be saved.\n\nNothing was changed." },
@@ -209,7 +213,8 @@ for _, c in ipairs({
     { "the same as the first", { connect = { setup = function() return { ok = true, body = "OLD" } end, picture = PICTURE } }, nil, "Couldn't connect to old.example: it doesn't tell the upright screen from the first one.\n\nNothing was changed." },
     { "never registered", { connect = { setup = UNKNOWN } }, nil, "Couldn't connect to old.example: the server doesn't know this Kindle yet.\n\nNothing was changed." },
     { "no Wi-Fi", { offline = true, connect = { setup = GOOD } }, nil, "Couldn't connect to Wi-Fi. Connect in KOReader's or the Kindle's Wi-Fi settings, then try again." },
-}) do D = upright("upright screen, " .. c[1], c[2]); eq(D.account and D.account.upright_key, c[3], c[1] .. ": saved or not"); eq(D.message, c[4], c[1] .. ": what it says"); if not c[3] then eq(D.writes, nil, c[1] .. ": nothing changed") end end
+}) do D = upright("upright screen, " .. c[1], c[2]); eq(D.account and D.account.upright_key, c[3], c[1] .. ": saved or not"); eq(D.message, c[4], c[1] .. ": what it says"); if not c[3] and not c[5] then eq(D.writes, nil, c[1] .. ": nothing changed") end
+    if c[5] then eq(D.account.upright_id, nil, c[1] .. ": its id too"); eq(D.now, "Upright screen: none", c[1] .. ": the menu"); eq(D.account.key, "OLD", c[1] .. ": the first one stays") end end
 -- while it waits: the second address, and no way to type a key, which would be the first device's
 D = upright("upright screen, waiting", { connect = { setup = UNKNOWN } }); has(D.title, "AA:BB:CC:00:11:23", "waiting for upright: the second address"); eq(D.title:find("AA:BB:CC:00:11:22", 1, true), nil, "waiting for upright: not the first"); eq(#D.dialog.buttons[1], 1, "waiting for upright: only Cancel")
 D = upright("upright screen, an address by hand", { net = { plan = OLD.plan, id = "00:11:22:33:44:55" }, connect = { setup = GOOD, picture = PICTURE } }); eq(D.account.upright_id, "02:11:22:33:44:55", "upright screen: made from the address in use"); eq(D.account.id, "00:11:22:33:44:55", "which stays")
@@ -221,10 +226,10 @@ for name, c in pairs({ cancelled = { "12:21:06", function(x) x.tap("Cancel") end
     D = menu("upright screen, " .. name, { net = PAIRED, settings = UPSET, connect = { setup = GOOD, picture = PICTURE } }, { at("12:21"), tap("Upright screen") }, { at(c[1]), function(x) x.seen = x.child; c[2](x) end })
     eq(D.seen, c[3] and "picture" or "setup", name .. ": what was under way"); eq(D.account.upright_key, c[3], name .. ": saved or not"); eq(D.message, c[3] and not c[4] and LATER or nil, name .. ": what it says"); eq(D.open(D.dialog), false, name .. ": no box left") end
 -- Wi-Fi takes its time: it still goes to the server it was tapped for, or nowhere
-for name, c in pairs({ ["another server typed"] = { function(x) x.store.deskclock.trmnl_server = "http://new.example" end, KEY }, ["another key meanwhile"] = { function(x) x.account.key = "TYPEDkey" end }, ["another connection meanwhile"] = { function(x) x.account = { server = "http://new.example", key = "OLD" } end }, ["disconnected meanwhile"] = { function(x) x.account = nil end } }) do
+for name, c in pairs({ ["another server typed"] = { function(x) x.store.deskclock.trmnl_server = "http://new.example" end, KEY }, ["an upright screen meanwhile"] = { function(x) x.account.upright_key = "UP" end, nil, "UP" }, ["another key meanwhile"] = { function(x) x.account.key = "TYPEDkey" end }, ["another connection meanwhile"] = { function(x) x.account = { server = "http://new.example", key = "OLD" } end }, ["disconnected meanwhile"] = { function(x) x.account = nil end } }) do
     local o = { net = PAIRED, settings = UPSET, offline = true, connect = { setup = GOOD, picture = PICTURE } }
     D = menu("upright, Wi-Fi late, " .. name, o, { at("12:21"), tap("Upright screen") }, { at("12:21:02"), function(x) c[1](x); o.offline = false end }, { at("12:21:05"), function(x) x.title = x.dialog and x.dialog.title end })
-    eq(D.account and D.account.upright_key, c[2], "Wi-Fi late, " .. name .. ": connected or not"); for _, q in ipairs(D.online) do eq(c[2] and q.server, "http://old.example", "Wi-Fi late, " .. name .. ": where it went") end
+    eq(D.account and D.account.upright_key, c[2] or c[3], "Wi-Fi late, " .. name .. ": connected or not"); for _, q in ipairs(D.online) do eq(c[2] and q.server, "http://old.example", "Wi-Fi late, " .. name .. ": where it went") end
     if c[2] then eq(D.title, "Connecting to old.example…", "Wi-Fi late, " .. name .. ": and says so"); eq(D.store.deskclock.trmnl_server, "http://new.example", "Wi-Fi late: what was typed stays") else eq(D.message, "The clock's connection changed meanwhile, so nothing was sent.", "Wi-Fi late, " .. name .. ": says so") end end
 for name, c in pairs({ ["not connected"] = { {}, false }, connected = { { net = PAIRED }, true }, ["another server typed"] = { { net = PAIRED, settings = { trmnl_server = "http://new.example" } }, false } }) do
     D = menu("upright screen offered, " .. name, c[1], { at("12:21"), function(x) x.can = item(x, "Upright screen").enabled_func() end }); eq(D.can, c[2], "upright screen offered: " .. name) end

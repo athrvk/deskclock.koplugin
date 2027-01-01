@@ -5,7 +5,7 @@ second device on the same server, for the Kindle upright. The steps of connectin
 in deskclock_pair, the requests and the account file in deskclock_net. Nothing is
 replaced before the new key has worked, and no key or plan address is ever shown again.
 (The upright screen replaces nothing: its key is saved as soon as it comes, because some
-servers give it only once.)
+servers give it only once. It goes again if the server then refuses it.)
 
     local c = Connect.new(host)
     c:menu{ title = function, screen =, more = } -> the entry for the menu. screen: the
@@ -168,8 +168,10 @@ function M:begin(menu, key, up)
         end,
         done = function(r)
             self:drop()
+            if saved and r.bad_key and self:unsave_upright(draft) then saved = false end
             say(saved and self:upright_text(server, r) or r.ok and self:connected_text(server, r)
                 or up and r.no_key and T(_("%1 didn't connect the upright screen. If it lists an old one for this Kindle, delete that there and try again."), Net.host(server))
+                or up and r.bad_key and T(_("%1 didn't connect the upright screen. Nothing was changed."), Net.host(server))
                 or T(_("Couldn't connect to %1: %2.\n\nNothing was changed."), Net.host(server), r.why))
             refresh(menu)
         end,
@@ -206,11 +208,12 @@ function M:accepted(draft, key, paired, answer)
             t.upright_key, t.upright_id = nil, nil
             if t.turn == 0 then t.turn = nil end
         end
-        -- And so is a list from a plugin there, unless it's the same server written another
-        -- way: then that goes for the list, too. One at any other address is the user's own.
-        local plugin = old and old ~= draft.server and t.plan and Net.plugin_path(t.plan, old)
-        if plugin and same then t.plan = draft.server .. plugin
-        elseif plugin then t.plan, self.list_was_on = nil, old end
+        -- And so is a list from a plugin there. If it's the same server written another way,
+        -- a list we made from the plugin's ID gets the new way, too; an address typed whole
+        -- stays as it is. One at any other address is the user's own.
+        local plugin = old and t.plan and Net.plugin_path(t.plan, old)
+        if plugin and not same then t.plan, self.list_was_on = nil, old
+        elseif plugin and t.plan == old .. plugin then t.plan = draft.server .. plugin end
         t.server, t.key, t.paired = draft.server, key, paired or nil
         if paired then t.id = nil end
     end)
@@ -256,6 +259,14 @@ function M:save_upright(draft, key)
     self.box_found, self.box_up = nil, nil
     host.save(s)
     return true
+end
+
+-- The server refused that key at once: it is no use keeping. True if it's gone.
+function M:unsave_upright(draft)
+    return (Net.change_account(self.host.account_path(), self.host.decode, function(t)
+        if t.upright_key ~= draft.key then return false end
+        t.upright_key, t.upright_id = nil, nil
+    end))
 end
 
 -- Its first picture, or why there is none.

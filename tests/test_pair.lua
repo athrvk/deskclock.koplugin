@@ -74,6 +74,7 @@ r, k = case("silent", { setup = { SILENT, KEY } }); eq(r.ok, true, "silent: asks
 r, k = case("wait", { setup = { WAIT, KEY } }); eq(k.asked.setup[2] - k.asked.setup[1], 61, "asked to wait: a minute"); eq(k.waits[1], "wait a little", "asked to wait: says so")
 r, k = case("redirect", { setup = { UNKNOWN, REDIRECT } }); eq(r.ok, false, "redirect: the end"); eq(r.why, "a redirect", "redirect: why"); eq(#k.asked.setup, 2, "redirect: not asked again"); eq(r.late, nil, "redirect: not for the time")
 r = case("no key", { setup = { { ok = false, final = true, no_key = true, why = "no key" } } }); eq(r.no_key, true, "no key: passed on")
+r = case("broken key", { setup = { { ok = false, final = true, bad_key = true, why = "broken" } } }); eq(r.bad_key, true, "broken key: passed on")
 -- told about the key before the picture: that can end it, or stop it
 r, k = case("key told", { key = function() return true end, picture = { AWAY } }); eq(k.given, "SECRET", "key told: which"); eq(#k.asked.picture, 3, "key told: the picture is asked for as always")
 r, k = case("key not wanted", { key = function() return false, "not wanted" end }); eq(r.why, "not wanted", "key not wanted: why"); eq(#k.asked.picture, 0, "key not wanted: no picture")
@@ -81,10 +82,10 @@ k = kindle({ key = function(x) x.p:stop(); return true end }); k.p:begin(); k.ru
 r = case("odd answer", { setup = { "junk", KEY } }); eq(r.ok, true, "an odd answer: goes on"); r = case("no process", { no_process = true }); eq(r.why, "no process", "no process: why")
 -- the key is there: does the server accept it?
 r, k = case("no screen yet", { picture = { EMPTY } }); eq(r.ok, true, "no screen yet: connected all the same"); eq(r.picture, false, "no screen yet: says so"); eq(r.picture_why, "no picture link", "no screen yet: why"); eq(#k.asked.picture, 1, "no screen yet: one try"); eq(#k.saved, 1, "no screen yet: saved")
-r, k = case("key refused", { picture = { UNKNOWN } }); eq(r.ok, false, "key refused: failed"); eq(r.why, "the server doesn't accept the key", "key refused: why"); eq(#k.saved, 0, "key refused: nothing saved"); eq(#k.asked.picture, 1, "key refused: one try")
+r, k = case("key refused", { picture = { UNKNOWN } }); eq(r.ok, false, "key refused: failed"); eq(r.why, "the server doesn't accept the key", "key refused: why"); eq(r.bad_key, true, "key refused: marked"); eq(#k.saved, 0, "key refused: nothing saved"); eq(#k.asked.picture, 1, "key refused: one try")
 r, k = case("accepted, but with the status for unknown", { picture = { { ok = false, unknown = true, accepted = true, why = "nobody has claimed it" } } }); eq(r.ok, true, "known, not claimed: connected")
 r, k = case("trouble with the picture", { picture = { AWAY, AWAY, PICTURE } }); eq(r.ok, true, "trouble: third try"); eq(k.asked.picture[2] - k.asked.picture[1], 3, "trouble: 2 s between tries")
-r, k = case("no picture server", { picture = { AWAY } }); eq(r.ok, false, "never accepted: failed"); eq(r.why, "can't be reached", "never accepted: why"); eq(#k.asked.picture, 3, "never accepted: 3 tries"); eq(#k.saved, 0, "never accepted: nothing saved")
+r, k = case("no picture server", { picture = { AWAY } }); eq(r.ok, false, "never accepted: failed"); eq(r.why, "can't be reached", "never accepted: why"); eq(r.bad_key, nil, "never accepted: says nothing about the key"); eq(#k.asked.picture, 3, "never accepted: 3 tries"); eq(#k.saved, 0, "never accepted: nothing saved")
 r, k = case("picture silent", { picture = { SILENT } }); eq(r.ok, false, "picture silent: failed"); eq(k.t - 1001, 45, "picture silent: 45 s in all")
 r = case("can't save", { saves = false }); eq(r.ok, false, "can't save: failed"); eq(r.why, "disk full", "can't save: why")
 -- a key typed by hand

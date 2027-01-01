@@ -26,7 +26,8 @@ nothing left running, and no reason ever holds the key.
         accepted(key, answer) -> true | false, reason: save it. answer: the picture's;
         done{ ok =, why =, late = it took too long, picture = bool, picture_why =,
             no_screen = the server has no screen for this Kindle yet,
-            no_key = the server answered, but gave no key }
+            no_key = the server answered, but gave no key, bad_key = it gave one that is
+            no use, or refused the one we tried }
 ]]
 
 local M = {}
@@ -77,7 +78,7 @@ function M:answered(a)
             local ok, problem = self.on.accepted(self.key, a)
             return { ok = ok and true or false, why = not ok and problem or nil, picture = a.ok or false, picture_why = not a.ok and why or nil, no_screen = not a.ok and a.no_screen or nil }
         end
-        if a.unknown then return { ok = false, why = "the server doesn't accept the key" } end
+        if a.unknown then return { ok = false, why = "the server doesn't accept the key", bad_key = true } end
         if self.tries >= M.TRIES then return { ok = false, why = why } end
         return self:later(why, M.RETRY_AFTER, M.MAX.picture)
     end
@@ -90,7 +91,7 @@ function M:answered(a)
         end
         return self:turn_to("picture")
     end
-    if a.final then return { ok = false, why = why, no_key = a.no_key } end
+    if a.final then return { ok = false, why = why, no_key = a.no_key, bad_key = a.bad_key } end
     local said = a.unknown and "" or why
     if said ~= self.said then
         self.said = said

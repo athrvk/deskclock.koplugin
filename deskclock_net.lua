@@ -36,7 +36,7 @@ every reason here is a fixed phrase, also for errors that come out of a library
 An answer is { ok = true, body =, bytes =, same = the picture we had already } or
 { ok = false, why = }, also with: unknown = the server doesn't know this device;
 accepted = it knows the key; wait = it asks for a pause; final = no use trying again;
-no_key = it answered a question for a key without one we can use;
+no_key = it answered a question for a key without one; bad_key = with one that is no use;
 no_screen = it knows the key, but has no screen for this device yet (no picture
 link, or its setup picture, a BMP).
 ]]
@@ -163,21 +163,19 @@ end
 -- For the screen: just the name of the server.
 function M.host(server) return (server:match("^%a+://([^/?#]*)"):gsub("^.*@", "")) end
 
--- The same host and port: http or https, capitals and a port that goes without saying
--- make no other server.
+-- The same host, port and path: http or https, capitals in the host, a port that goes
+-- without saying and a slash at the end make no other server.
 function M.same_server(a, b)
     local function place(server)
         local usual = server:lower():find("^https:") and ":443$" or ":80$"
-        return (M.host(server):lower():gsub(usual, ""))
+        return M.host(server):lower():gsub(usual, "") .. server:match("^%a+://[^/?#]*(.*)$"):gsub("/+$", "")
     end
     return place(a) == place(b)
 end
 
 function M.plugin_path(plan, server)
     local base, rest = plan:match("^(.-)(/api/custom_plugins/.*)$")
-    if not base or not base:find("^%a+://[^/?#]") or not M.same_server(base, server) then return nil end
-    local function folder(address) return address:match("^%a+://[^/]*(.*)$") end
-    return folder(base) == folder(server) and rest or nil
+    return base and base:find("^%a+://[^/?#]") and M.same_server(base, server) and rest or nil
 end
 
 function M.official(server)
@@ -293,7 +291,7 @@ function M.setup_reply(body, why, code, decode)
             return a
         end
         local a = no("the server sent no usable key", "final")
-        a.no_key = true
+        a.bad_key = true
         return a
     end
     if code then return no("the server has a problem") end
@@ -527,7 +525,7 @@ end
 
 -- One line about the answer, then the texts it carries. The lengths show
 -- whether all of it arrived.
-local FLAGS = { same = "s", unknown = "u", accepted = "a", wait = "w", final = "f", no_screen = "n", no_key = "k" }
+local FLAGS = { same = "s", unknown = "u", accepted = "a", wait = "w", final = "f", no_screen = "n", no_key = "k", bad_key = "b" }
 local function pack(a)
     local text, key, flags = a.ok and (a.body or "") or a.why, a.key or "", "-"
     for name, letter in pairs(FLAGS) do if a[name] then flags = flags .. letter end end
