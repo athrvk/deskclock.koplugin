@@ -43,6 +43,7 @@
   1. The clock draws the new time and waits for the e-ink refresh to finish.
   2. It suspends to RAM with `rtcwake -d /dev/rtc0 -m mem`. The alarm is set for the next minute, or for the end of a timer, whichever comes first.
   3. A whole suspend-and-resume cycle takes about 0.3 s.
+- **RTC wakeup source.** On some Kindles (the KT3's `bd7181x-rtc`) the kernel boots with `/sys/class/rtc/rtc0/device/power/wakeup` set to `disabled`. `rtcwake` then exits at once with "not enabled for wakeup events" and the clock stays awake at about 24 mA. Before each suspend the clock writes `enabled` to that file when it is not already set.
 - **Few flashes.** Each minute changes only the pixels that differ. Traces of old digits are cleaned every hour: softly where the screen can (REAGL), with a real black flash only about every 6 hours. Chalkboard and Horizon are too dark for the soft kind, so they flash each hour.
 - **Times are wall-clock.** All times use `os.time()`, because the monotonic clock stops during suspend.
 - **Power button:**

@@ -7,6 +7,11 @@ Device facts (Kindle PW5 SE, fw 5.19.2, tested 2026-12-09):
   - `rtcwake -d /dev/rtc0 -m mem -s N` suspends and self-wakes; ~0.3 s kernel time
   - a suspend can be refused (EBUSY) while a wakeup source is active (e.g. WLAN)
   - powerd ignores the power-button press that wakes a direct suspend
+
+Device facts (Kindle KT3 / 8th gen, fw 5.13.3, tested 2027-01-01):
+  - rtc0 is bd7181x-rtc, and its wakeup source is disabled at boot
+  - rtcwake then exits at once with "not enabled for wakeup events" and
+    never suspends; ensure_rtc_wakeup() enables it before each sleep
 ]]
 
 local ok_logger, logger = pcall(require, "logger")
@@ -16,6 +21,7 @@ local M = {}
 
 M.RTC_DEV = "/dev/rtc0"
 M.WAKEALARM = "/sys/class/rtc/rtc0/wakealarm"
+M.RTC_WAKEUP = "/sys/class/rtc/rtc0/device/power/wakeup"
 M.PAUSED_FILE = "/tmp/deskclock.paused"
 M.MAX_SLEEP = 3600   -- never ask for more than an hour in one go
 
@@ -68,6 +74,18 @@ M.BATT = M.battery_gauge()
 
 -- ---------------------------------------------------------------- sleep
 
+-- Some Kindles ship with the rtc0 wakeup source disabled (the KT3's
+-- bd7181x-rtc does). rtcwake then exits at once with "not enabled for wakeup
+-- events" and never suspends. Enable it before rtcwake runs; the kernel resets
+-- the file at boot, so check on every sleep. Returns nil if the kernel has no
+-- such file (nothing to do), true when enabled, false when the write failed.
+function M.ensure_rtc_wakeup()
+    local s = read_file(M.RTC_WAKEUP)
+    if s == nil then return nil end
+    if s:match("enabled") then return true end
+    return write_file(M.RTC_WAKEUP, "enabled")
+end
+
 --[[
 Deep-sleep for `seconds`, woken by the RTC alarm. Blocks until the device is
 awake again (or the suspend was refused). The caller classifies the result
@@ -77,6 +95,7 @@ function M.rtc_sleep(seconds)
     local s = math.floor(tonumber(seconds) or 0)
     if s < 1 then s = 1 end
     if s > M.MAX_SLEEP then s = M.MAX_SLEEP end
+    logger.dbg("deskclock: rtc wakeup source", M.ensure_rtc_wakeup())
     local rc = os.execute(("rtcwake -d %s -m mem -s %d >/dev/null 2>%s"):format(M.RTC_DEV, s, M.RTCWAKE_ERR))
     logger.dbg("deskclock: rtcwake", s, "rc", rc)
     return rc
