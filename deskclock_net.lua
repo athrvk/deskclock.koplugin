@@ -29,10 +29,12 @@ every reason here is a fixed phrase, also for errors that come out of a library
     Net.setup_reply, Net.display_reply: what the server's answers mean
     Net.server_address(text), Net.plan_address(text, server) -> address | nil, reason
     Net.own_address()                -> the Kindle's Wi-Fi address | nil
+    Net.upright_address(address)     -> the one the entry for upright asks with | nil
 
 An answer is { ok = true, body =, bytes =, same = the picture we had already } or
 { ok = false, why = }, also with: unknown = the server doesn't know this device;
 accepted = it knows the key; wait = it asks for a pause; final = no use trying again;
+no_key = it answered a question for a key without one;
 no_screen = it knows the key, but has no screen for this device yet (no picture
 link, or its setup picture, a BMP).
 ]]
@@ -267,7 +269,9 @@ function M.setup_reply(body, why, code, decode)
     if code == 200 then
         if M.is_key(t.api_key) then return { ok = true, body = t.api_key } end
         if type(t.api_key) ~= "string" or t.api_key == "" then   -- Terminus, for a device it knows
-            return no("the server sent no key. Some servers show a key only once: copy it from the device's page there, and type it here", "final")
+            local a = no("the server sent no key. Some servers show a key only once: copy it from the device's page there, and type it here", "final")
+            a.no_key = true
+            return a
         end
         return no("the server sent no usable key", "final")
     end
@@ -376,6 +380,18 @@ end
 function M.own_address()
     local id = (read_file(M.WLAN) or ""):match("%x[%x:]+")
     return id and id:upper()
+end
+
+-- A second address for this Kindle, for the server's entry for upright: always the
+-- same one, and never the first. Marked as made up (the 2 in its first byte), so it
+-- isn't another maker's. nil if `address` isn't one (the file takes any text as an id).
+function M.upright_address(address)
+    local first, middle, last = address:upper():match("^(%x%x)(:%x%x:%x%x:%x%x:%x%x:)(%x%x)$")
+    if not first then return nil end
+    first, last = tonumber(first, 16), tonumber(last, 16)
+    if first % 4 < 2 then first = first + 2
+    else last = last % 2 == 0 and last + 1 or last - 1 end
+    return ("%02X%s%02X"):format(first, middle, last)
 end
 
 -- What says which device this is.
@@ -490,7 +506,7 @@ end
 
 -- One line about the answer, then the texts it carries. The lengths show
 -- whether all of it arrived.
-local FLAGS = { same = "s", unknown = "u", accepted = "a", wait = "w", final = "f", no_screen = "n" }
+local FLAGS = { same = "s", unknown = "u", accepted = "a", wait = "w", final = "f", no_screen = "n", no_key = "k" }
 local function pack(a)
     local text, key, flags = a.ok and (a.body or "") or a.why, a.key or "", "-"
     for name, letter in pairs(FLAGS) do if a[name] then flags = flags .. letter end end

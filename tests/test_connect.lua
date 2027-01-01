@@ -111,6 +111,19 @@ local function ok(x) x.before_ok, x.asked_first, x.text = x.account and x.accoun
 D = menu("replace", { net = OLD, settings = { trmnl_server = "http://new.example", myday_checks = { day = MON, checks = 1, last = at("07:50"), ok_at = at("07:50"), fails = 0 } }, connect = { setup = GOOD, picture = PICTURE } }, CONNECT, { at("12:21:30"), ok })
 eq(D.asked_first, 0, "replace: asks first"); has(D.text, "old.example", "replace: names what is there"); has(D.text, "new.example", "replace: and what comes instead"); eq(D.online[1].server, "http://new.example", "replace: the server that was typed"); eq(D.online[1].id, nil, "replace: with this Kindle's own address"); eq(D.account.key, KEY, "replace: the new key"); eq(D.account.id, nil, "replace: the other address is gone"); eq(D.account.plan, "http://old.example/plan", "replace: the plan stays"); eq(D.account.log, true, "replace: log stays")
 D = menu("replace, but it fails", { net = OLD, settings = { trmnl_server = "http://new.example", myday_picture = MON }, connect = { setup = GOOD, picture = UNKNOWN } }, CONNECT, { at("12:21:30"), ok }); eq(D.account.key, "OLD", "replace fails: the old key stays"); eq(D.writes, nil, "replace fails: the file wasn't touched"); eq(D.store.deskclock.myday_picture, MON, "replace fails: so does today's picture")
+-- a list from a plugin on the old server goes with it; any other address stays
+for _, c in ipairs({
+    { "the old server's plugin", "http://new.example", "http://old.example/api/custom_plugins/SECRET-id", true },
+    { "the same server", nil, "http://old.example/api/custom_plugins/SECRET-id" },
+    { "the new server's plugin", "http://new.example", "http://new.example/api/custom_plugins/SECRET-id" },
+    { "another address on the old server", "http://new.example", "http://old.example/plan" },
+    { "a server whose name starts the same", "http://new.example", "http://old.example.org/api/custom_plugins/SECRET-id" },
+}) do
+    D = menu("the list, " .. c[1], { net = OLD, connect = { setup = GOOD, picture = PICTURE } }, { at("12:21"), function(x) x.account.plan = c[3]; x.account.server = "http://old.example/"; x.store.deskclock.trmnl_server = c[2]; x.message = nil
+        if c[2] then tap("Connect")(x) else tap("Type the API key")(x) end end }, { at("12:21:10"), ok }, { at("12:21:30"), function(x) if not c[2] then x.type("TYPEDkey", "Connect") end end })
+    eq(D.account.key ~= "OLD", true, "the list, " .. c[1] .. ": connected"); eq(D.account.plan, not c[4] and c[3] or nil, "the list, " .. c[1] .. ": kept or not")
+    eq(D.message:find("Your list was on old.example. Set the Plugin ID again, under Advanced.", 1, true) ~= nil, c[4] == true, "the list, " .. c[1] .. ": says so or not: " .. D.message)
+end
 -- the server's upright entry: Connect keeps it and stays sideways, its pictures are fetched again
 local UPNET = { plan = OLD.plan, upright_key = "UP", upright_id = "AA:BB:CC:00:11:23" }
 local UPDAY = { myday_upright_picture = MON, myday_upright_picture_is = { name = "u-1.png", bytes = 9 } }
@@ -156,6 +169,37 @@ eq(D.text, "Disconnect from old.example?\n\nThe clock forgets its key and today'
 local function up_file(x) local f = assert(io.open("/tmp/deskclock-picture-upright.png", "wb")); f:write("UP"); f:close() end
 D = menu("disconnect, with an upright entry", { net = UPNET, settings = UPDAY }, { at("12:21"), function(x) up_file(x); tap("Disconnect")(x) end }, { at("12:21:10"), function(x) ok(x); x.left = io.open("/tmp/deskclock-picture-upright.png") ~= nil end })
 eq(D.account.upright_key, nil, "disconnect: no upright key"); eq(D.account.upright_id, nil, "disconnect: no upright id"); eq(D.store.deskclock.myday_upright_picture, nil, "disconnect: no upright day"); eq(D.store.deskclock.myday_upright_picture_is, nil, "disconnect: no upright record"); eq(D.left, false, "disconnect: no upright picture left")
+
+-- ---- the upright screen: a second entry on the same server, for the Kindle upright
+local PAIRED = { plan = OLD.plan, paired = true }
+local function upright(name, o) o.net = o.net or PAIRED; o.settings = o.settings or { trmnl_on = true, myday_picture = MON, myday_checks = { day = MON, checks = 1, last = at("12:15"), ok_at = at("12:15"), fails = 0 } }
+    return menu(name, o, { at("12:21"), function(x) x.was = label(x, "Upright screen"); tap("Upright screen")(x) end }, { at("12:21:10"), function(x) if x.dialog then look(x) end end }, { at("12:27"), function(x) x.now = label(x, "Upright screen") end }) end
+D = upright("upright screen", { connect = { setup = GOOD, picture = PICTURE } })
+eq(D.online[1].what .. " " .. tostring(D.online[1].key) .. " " .. D.online[1].id .. " " .. D.online[1].server, "setup nil AA:BB:CC:00:11:23 http://old.example", "upright screen: asks the same server, as a second device")
+eq(D.online[2].what .. " " .. D.online[2].key .. " " .. D.online[2].id, "picture " .. KEY .. " AA:BB:CC:00:11:23", "upright screen: tries what it got")
+eq(D.account.upright_key, KEY, "upright screen: saved"); eq(D.account.upright_id, "AA:BB:CC:00:11:23", "upright screen: with its id"); eq(D.account.key .. " " .. tostring(D.account.id) .. " " .. tostring(D.account.paired), "OLD nil true", "upright screen: the first device stays as it was")
+s = D.store.deskclock; eq(s.myday_upright_picture, MON, "upright screen: its picture is today's upright one"); eq(s.myday_upright_picture_is and s.myday_upright_picture_is.name, "p-1.png", "upright screen: known by name"); eq(D.files.pictures["/tmp/deskclock-picture-upright.png"] ~= nil, true, "upright screen: in its own file"); eq(s.myday_picture, MON, "upright screen: the sideways one stays")
+eq(D.was .. " | " .. D.now, "Upright screen: none | Upright screen: set", "upright screen: the menu knows"); eq(D.message, "Connected to old.example for upright.\n\nIt shows with the Kindle upright.", "upright screen: says so")
+-- what it says, and whether anything was saved
+local KNOWN = function() return { ok = false, final = true, no_key = true, why = "type it here" } end
+for _, c in ipairs({
+    { "stands upright", { upright = true, connect = { setup = GOOD, picture = PICTURE } }, KEY, "Connected to old.example for upright." },
+    { "switched off", { settings = { trmnl_on = false, myday_checks = { day = MON, checks = 1, last = at("12:15"), ok_at = at("12:15"), fails = 0 } }, connect = { setup = GOOD, picture = PICTURE } }, KEY, "Connected to old.example for upright.\n\nTo see your TRMNL screen, tap Show TRMNL screen." },
+    { "no place for the clock", { net = { plan = OLD.plan, no_box = true }, connect = { setup = GOOD, picture = PICTURE } }, KEY, "Connected to old.example for upright.\n\nThat screen has no place for the clock yet, so upright you see only the clock." },
+    { "no screen yet", { connect = { setup = GOOD, picture = function() return { ok = false, accepted = true, no_screen = true, why = "no link" } end } }, KEY, "Connected to old.example for upright.\n\nIt has no upright screen yet. Add one to that device's playlist there." },
+    { "the server gives none", { connect = { setup = KNOWN } }, nil, "old.example didn't connect the upright screen. If it lists an old one for this Kindle, delete that there and try again." },
+    { "the same as the first", { connect = { setup = function() return { ok = true, body = "OLD" } end, picture = PICTURE } }, nil, "Couldn't connect to old.example: it doesn't tell the upright screen from the first one.\n\nNothing was changed." },
+    { "never registered", { connect = { setup = UNKNOWN } }, nil, "Couldn't connect to old.example: the server doesn't know this Kindle yet.\n\nNothing was changed." },
+    { "no Wi-Fi", { offline = true, connect = { setup = GOOD } }, nil, "Couldn't connect to Wi-Fi. Connect in KOReader's or the Kindle's Wi-Fi settings, then try again." },
+}) do D = upright("upright screen, " .. c[1], c[2]); eq(D.account.upright_key, c[3], c[1] .. ": saved or not"); eq(D.message, c[4], c[1] .. ": what it says"); if not c[3] then eq(D.writes, nil, c[1] .. ": nothing changed") end end
+-- while it waits: the second address, and no way to type a key, which would be the first device's
+D = upright("upright screen, waiting", { connect = { setup = UNKNOWN } }); has(D.title, "AA:BB:CC:00:11:23", "waiting for upright: the second address"); eq(D.title:find("AA:BB:CC:00:11:22", 1, true), nil, "waiting for upright: not the first"); eq(#D.dialog.buttons[1], 1, "waiting for upright: only Cancel")
+D = upright("upright screen, an address by hand", { net = { plan = OLD.plan, id = "00:11:22:33:44:55" }, connect = { setup = GOOD, picture = PICTURE } }); eq(D.account.upright_id, "02:11:22:33:44:55", "upright screen: made from the address in use"); eq(D.account.id, "00:11:22:33:44:55", "which stays")
+for name, c in pairs({ ["not connected"] = { {}, false }, connected = { { net = PAIRED }, true }, ["another server typed"] = { { net = PAIRED, settings = { trmnl_server = "http://new.example" } }, false } }) do
+    D = menu("upright screen offered, " .. name, c[1], { at("12:21"), function(x) x.can = item(x, "Upright screen").enabled_func() end }); eq(D.can, c[2], "upright screen offered: " .. name) end
+D = menu("upright screen removed", { net = UPNET, settings = { myday_picture = MON, myday_upright_picture = MON, myday_upright_picture_is = UPDAY.myday_upright_picture_is } }, { at("12:21"), function(x) up_file(x); tap("Upright screen")(x) end }, { at("12:21:10"), function(x) x.first = x.account.upright_key; ok(x); x.left = io.open("/tmp/deskclock-picture-upright.png") ~= nil; x.now = label(x, "Upright screen") end })
+eq(D.text, "Remove the upright screen?\n\nIts device stays on old.example.", "upright screen removed: in words"); eq(D.first, "UP", "upright screen removed: asks first"); eq(D.account.upright_key, nil, "upright screen removed"); eq(D.account.upright_id, nil, "upright screen removed: its id"); eq(D.account.key, "OLD", "upright screen removed: still connected"); eq(D.left, false, "upright screen removed: no picture left")
+eq(D.store.deskclock.myday_upright_picture, nil, "upright screen removed: its day"); eq(D.store.deskclock.myday_upright_picture_is, nil, "upright screen removed: its record"); eq(D.store.deskclock.myday_picture, MON, "upright screen removed: the sideways one stays"); eq(D.now, "Upright screen: none", "upright screen removed: the menu knows")
 
 -- ---- "Sync with TRMNL" without a plan's address
 local function check(name, net, o) o = o or {}; o.net = net; net.no_plan = true; return menu(name, o, { at("12:21"), tap("Sync with TRMNL") }, { at("12:23"), function(x) x.l = label(x, "Sync with TRMNL") end }) end

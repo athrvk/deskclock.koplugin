@@ -23,7 +23,8 @@ nothing left running, and no reason ever holds the key.
             Kindle yet. Called when that changes, not for each question;
         accepted(key, answer) -> true | false, reason: save it. answer: the picture's;
         done{ ok =, why =, late = it took too long, picture = bool, picture_why =,
-            no_screen = the server has no screen for this Kindle yet }
+            no_screen = the server has no screen for this Kindle yet,
+            no_key = the server answered, but gave no key }
 ]]
 
 local M = {}
@@ -82,7 +83,7 @@ function M:answered(a)
         self.key = a.body
         return self:turn_to("picture")
     end
-    if a.final then return { ok = false, why = why } end
+    if a.final then return { ok = false, why = why, no_key = a.no_key } end
     local said = a.unknown and "" or why
     if said ~= self.said then
         self.said = said

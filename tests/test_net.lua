@@ -181,12 +181,17 @@ for _, v in ipairs({ "plans.example/SECRET", "a b", "ftp://SECRET", "../SECRET",
 eq(Net.host("https://trmnl.com"), "trmnl.com", "host"); eq(Net.host("http://me:SECRET@10.0.0.9:4567/x"), "10.0.0.9:4567", "host: nothing else")
 eq(Net.official("https://trmnl.com"), true, "official"); eq(Net.official("https://usetrmnl.com"), true, "its old name"); eq(Net.official("http://trmnl.com.example"), false, "not official"); eq(Net.official("http://10.0.0.9:4567"), false, "your own")
 
+-- the address the entry for upright asks with: always the same one, and never the first
+for first, second in pairs({ ["00:11:22:33:44:55"] = "02:11:22:33:44:55", ["FC:A1:83:00:00:0F"] = "FE:A1:83:00:00:0F", ["fc:a1:83:00:00:0f"] = "FE:A1:83:00:00:0F",
+    ["AA:BB:CC:00:11:22"] = "AA:BB:CC:00:11:23", ["AA:BB:CC:00:11:23"] = "AA:BB:CC:00:11:22", ["02:00:00:00:00:FF"] = "02:00:00:00:00:FE" }) do eq(Net.upright_address(first), second, "upright address for " .. first) end
+for _, v in ipairs({ "my clock", "AA:BB:CC", "AA:BB:CC:00:11:22:33", "" }) do eq(Net.upright_address(v), nil, "upright address, none for " .. v) end
+
 -- ---- the server's answers to "which key do I get?"
 local function says(code, s) return Net.setup_reply(s, code ~= 200 and "the server said HTTP " .. code or nil, code, decode) end
 local r = says(200, '{ status = 200, api_key = "SECRETkey1", friendly_id = "ABC", message = "hi" }'); eq(r.ok, true, "a key"); eq(r.body, "SECRETkey1", "a key: which")
 eq(says(200, '{ status = "200", api_key = "SECRETkey1" }').ok, true, "the status as text")
 r = says(200, '{ api_key = "SECRETkey1" }'); eq(r.ok, true, "no status, but a key"); eq(r.body, "SECRETkey1", "no status: which"); eq(says(200, '{ status = "ok", api_key = "SECRETkey1" }').ok, true, "some other status, but a key")
-for _, s in ipairs({ '{ status = 200, api_key = "" }', "{ status = 200, api_key = null }", "{ status = 200 }" }) do r = says(200, s); eq(r.why:find("only once", 1, true) ~= nil, true, "no key: " .. r.why); eq(r.final, true, "no key: no use asking again") end
+for _, s in ipairs({ '{ status = 200, api_key = "" }', "{ status = 200, api_key = null }", "{ status = 200 }" }) do r = says(200, s); eq(r.why:find("only once", 1, true) ~= nil, true, "no key: " .. r.why); eq(r.final, true, "no key: no use asking again"); eq(r.no_key, true, "no key: a mark of its own") end
 eq(says(200, '{ status = 200, api_key = "SECRET a" }').why, "the server sent no usable key", "a broken key: just that")
 r = says(404); eq(r.unknown, true, "404: not registered"); eq(r.final, nil, "404: ask again"); eq(says(200, '{ status = 404, api_key = "SECRET" }').unknown, true, "404 inside a 200"); eq(says(200, '{ status = 404, api_key = null }').ok, false, "no key with it")
 r = says(429); eq(r.wait, true, "429: wait"); eq(r.final, nil, "429: not the end"); eq(says(200, "{ status = 429 }").wait, true, "429 inside a 200")
@@ -254,6 +259,7 @@ do
     eq(x.body, "SECRETkey1", "the key comes through the pipe"); eq(seen, "/api/setup", "one request"); eq(asked[1].h.ID, "AA:BB:CC:00:11:22", "with the address"); eq(asked[1].h.Model, "koreader", "and the model"); eq(asked[1].h["User-Agent"], "deskclock", "and who asks")
     eq(asked[1].h["FW-Version"], require("deskclock_status").VERSION, "asking for a key: the plugin's version goes along")
     x, seen = go({ ["/api/setup"] = 302 }, "setup", { account = { server = "https://trmnl.example" } }); eq(seen, "/api/setup", "a redirect isn't followed"); eq(x.final, true, "redirect: the end"); x = go({ ["/api/setup"] = 404 }, "setup", { account = { server = "https://trmnl.example" } }); eq(x.unknown, true, "not registered comes through"); x = go({ ["/api/setup"] = 429 }, "setup", { account = { server = "https://trmnl.example" } }); eq(x.wait, true, "so does wait")
+    x = go({ ["/api/setup"] = '{ status = 200, api_key = "" }' }, "setup", { account = { server = "https://trmnl.example", id = "AA:BB:CC:00:11:23" } }); eq(x.no_key and x.final, true, "no key: the mark comes through the pipe"); eq(asked[1].h.ID, "AA:BB:CC:00:11:23", "asked with the id it was given")
     x = go({}, "setup", { account = { server = "https://trmnl.example" } }); eq(x.ok, false, "server away"); eq(x.why, "the server can't be reached", "server away: why")
     -- a picture, and the same one again
     local SHOW = '{ status = 0, image_url = "/p.png", filename = "p-1.png" }'

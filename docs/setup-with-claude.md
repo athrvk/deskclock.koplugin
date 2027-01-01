@@ -50,12 +50,12 @@ Write the four sides out as shown. The short form `inset:0` means the same, but 
 | Kindle stands | Layouts that work | Box goes in |
 |---|---|---|
 | Sideways (the usual) | 1Lx1R, 1Lx2R, 2Lx1R, 2x2 | The left or right half, or any quarter of 2x2 |
-| Upright (only with `upright_key` or `"turn": 0`) | 1Tx1B, 1Tx2B, 2Tx1B, 2x2 | The top or bottom half, or any quarter of 2x2 |
+| Upright (only with an upright screen or `"turn": 0`) | 1Tx1B, 1Tx2B, 2Tx1B, 2x2 | The top or bottom half, or any quarter of 2x2 |
 
-Upright works in one of two ways. Connect sets up neither: the user writes the file, or asks the assistant to ([trmnl.md](trmnl.md#the-clock-in-the-picture)).
+Upright works in one of two ways. Connect alone sets up neither ([trmnl.md](trmnl.md#the-clock-in-the-picture)).
 
-- **Two device entries:** a second entry that draws upright screens, and its key as `upright_key` in `deskclock-account.json` on the Kindle. On trmnl.com that can cost a second licence.
-- **One entry, either way up:** `"turn": 0` in `deskclock-account.json`, and the entry set to draw with no rotation, at the size of the way the Kindle stands. The clock tells the way by the picture's shape (wider than high: sideways; higher than wide: upright) and keeps today's screen for each way. A server that turns its pictures sends the same shape both ways, so `"turn": 0` must not be used with one.
+- **Two device entries:** the user taps **TRMNL › Advanced › Upright screen** on the Kindle, which connects a second entry on the same server. Then set that entry to draw upright screens. On trmnl.com that can cost a second licence.
+- **One entry, either way up:** `"turn": 0` in `deskclock-account.json` (the user writes the file, or asks the assistant to), and the entry set to draw with no rotation, at the size of the way the Kindle stands. The clock tells the way by the picture's shape (wider than high: sideways; higher than wide: upright) and keeps today's screen for each way. A server that turns its pictures sends the same shape both ways, so `"turn": 0` must not be used with one.
 
 To switch which way one entry draws, change its size and swap a half layout (1Lx1R and 1Tx1B); a 2x2 layout works both ways. Per server:
 
@@ -107,7 +107,7 @@ The user taps **Desk clock › TRMNL › Sync with TRMNL** in the menu. (**Sync*
 | Your TRMNL screen has no space for the clock, so it isn't shown. | The picture has no box the clock accepts. Check the markup and the size rule in step 2. |
 | *(server)* has no screen for this Kindle yet. Add one to its playlist there. | The device's playlist is empty: step 3. |
 | To see your TRMNL screen, tap Show TRMNL screen. | The screen is fine but switched off, and no `grid` says when to show it. |
-| Turn the Kindle on its side to see your TRMNL screen. | It stands upright and has no `upright_key` or `"turn": 0`; or, with `"turn": 0`, the server drew a sideways screen. |
+| Turn the Kindle on its side to see your TRMNL screen. | It stands upright and has no upright screen or `"turn": 0`; or, with `"turn": 0`, the server drew a sideways screen. |
 | Stand the Kindle upright to see your TRMNL screen. | With `"turn": 0`: the server drew an upright screen, and the Kindle is on its side. |
 | Your new list has a mistake: … | The list was refused; the reason follows. The last good list stays in use. Validate against the schema. |
 | Couldn't get your list: … / Couldn't get your TRMNL screen: … | Network or server trouble, or a wrong plugin ID. The reason follows. |

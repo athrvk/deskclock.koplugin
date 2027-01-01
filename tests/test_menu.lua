@@ -70,6 +70,7 @@ TRMNL: not connected
     Type the API key
     Server: trmnl.com
     Plugin ID: none
+    Upright screen: none
 ]] .. LOOK .. REST, "a new Kindle")
 -- TRMNL sits in the first section: the line under the section is its own now
 local top = run{ name = "sections", plan = false }.menu()

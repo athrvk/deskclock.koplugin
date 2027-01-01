@@ -245,7 +245,7 @@ function Sim.run(o)
     package.loaded.deskclock_net = setmetatable({
         account = function()
             local a = D.account
-            return a and { server = a.server, key = a.key, plan = a.plan, id = a.id, paired = a.paired, turn = a.turn or 90, log = a.log, upright_key = a.upright_key, upright_id = a.upright_id } or nil, "not set up", D.unreadable
+            return a and { server = a.server and (a.server:gsub("/+$", "")), key = a.key, plan = a.plan, id = a.id, paired = a.paired, turn = a.turn or 90, log = a.log, upright_key = a.upright_key, upright_id = a.upright_id } or nil, "not set up", D.unreadable
         end,
         change_account = function(path, _, change)
             assert(path:find("/deskclock%-account%.json$"))

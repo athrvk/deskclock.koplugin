@@ -14,10 +14,11 @@
 The screen shows only if it has [a place for the clock](#the-clock-in-the-picture): then it is up all day, with the clock in it, and at night you see only the clock. **Quiet at night** says when night is; with Quiet at night off, the screen shows all the time. A screen without that place is never shown, so the clock can't be hidden, also not by a server's welcome page. Connect ticks **Show TRMNL screen** the first time; after that, the checkbox is yours.
 
 - **If you have your device's API key,** you can enter it with **Advanced › Type the API key**.
-- **The picture is downloaded** every hour while the screen shows, about 17 times a day with the usual quiet hours (every half hour if it shows for less than about 11 hours). Never more than 24 checks a day. It is scaled to fit. Screens are made for a Kindle on its side: standing upright, you see only the clock, and it downloads no screen on its own, unless you add `upright_key` or `"turn": 0` (see below).
+- **The picture is downloaded** every hour while the screen shows, about 17 times a day with the usual quiet hours (every half hour if it shows for less than about 11 hours). Never more than 24 checks a day. It is scaled to fit. Screens are made for a Kindle on its side: standing upright, you see only the clock, and it downloads no screen on its own, unless you connect an [upright screen](#the-clock-in-the-picture) or add `"turn": 0` (see below).
 - **To see your live clock in it,** give it [a place in the picture](#the-clock-in-the-picture).
 - **If the server gives your device a new key,** a clock connected with the button asks for it by itself.
 - **Disconnect** makes the clock forget the key. What's next stays.
+- **If you connect to another server,** a plugin ID from the old one is removed, and the clock tells you to set it again. A list at any other address stays.
 
 **To get what's next from TRMNL, too:**
 1. Make a private plugin with the **Webhook** strategy and send it your list as `merge_variables`.
@@ -42,12 +43,12 @@ The screen shows only if it has [a place for the clock](#the-clock-in-the-pictur
 | `turn` | Optional, 0, 90 or 270: if pictures show upside down, use 270. Use 0 only if the server draws each picture the way the Kindle stands (see [Upright](#the-clock-in-the-picture)): then no picture is ever turned. Disconnect, or Connect to another server, removes a 0 |
 | `log` | Optional, `true`: after each check, send one line to your device's log on the server |
 | `paired` | Written by **Connect**: the clock may ask for a new key when the server has forgotten this one |
-| `upright_key` | Optional: the API key of a second device on the same server, one that draws its screens upright (not the same as `key`). The Kindle standing upright shows that one |
-| `upright_id` | Optional: that second device's MAC address. Without it, the same as for the first |
+| `upright_key` | Written by **Advanced › Upright screen**: the API key of a second device on the same server, one that draws its screens upright (not the same as `key`). The Kindle standing upright shows that one |
+| `upright_id` | Written with it: that second device's MAC address. Without it, the same as for the first |
 
 With a file of your own, your list's `grid`, if it has one, says when the TRMNL screen shows.
 
-**What the Kindle sends:** to connect, its Wi-Fi address. With each picture it asks for, your device's key and address, the screen size, the battery level, whether it's charging and the Wi-Fi signal: the same details TRMNL's own KOReader plugin sends, plus whether it's charging. Your server shows these on its device page. With `"log": true` it also sends a line like "plan ok, battery 72%, Wi-Fi took 13 s" after every check, with the clock's version and the last error if earlier checks failed. Never your books or your place.
+**What the Kindle sends:** to connect, its Wi-Fi address (for the upright screen, a second address made from it). With each picture it asks for, your device's key and address, the screen size, the battery level, whether it's charging and the Wi-Fi signal: the same details TRMNL's own KOReader plugin sends, plus whether it's charging. Your server shows these on its device page. With `"log": true` it also sends a line like "plan ok, battery 72%, Wi-Fi took 13 s" after every check, with the clock's version and the last error if earlier checks failed. Never your books or your place.
 
 **When it goes online** can be part of the list:
 
@@ -76,12 +77,16 @@ For your live clock inside the TRMNL screen, give it a box of its own: a TRMNL m
 - The clock finds that black box and draws your face and the next item over it. Without a good box, the picture isn't shown and you get the normal view. **Sync with TRMNL** says so.
 - **The rule for the box:** at least 40 % of the screen's width and 40 % of its height, and not more than about 2.3 times as long as it is wide, or the other way round. So a half across the screen's long side (a top half sideways, a left half upright) is refused: the clock would be tiny or stretched. The picture is fitted to the screen first: a quarter only passes if the server's picture has about the screen's shape. One of a very different shape can leave the quarter too small, and you get the normal view.
 - With a plugin ID, the picture is downloaded at the last check before its window starts, and again at each check during the window. It is used for that day only, so put a check before the first window of the day.
-- The box, and a list's `grid`, are for a Kindle that stands sideways, unless you add `upright_key` or `"turn": 0` (below). Reminders still take over the whole screen.
+- The box, and a list's `grid`, are for a Kindle that stands sideways, unless you connect an upright screen or add `"turn": 0` (below). Reminders still take over the whole screen.
 
-**Upright:** the second device of `upright_key` must draw its screens upright. Give it a TRMNL mashup with the markup above in the top or bottom half (layouts 1Tx1B, 1Tx2B, 2Tx1B) or in any quarter of 2x2. Your plugins go in the other parts.
+**Upright:** tap **TRMNL › Advanced › Upright screen** once the clock is connected. It connects a second device on the same server, and asks as that device with an address of its own. If the server doesn't know that address yet, the clock shows it: add it to a second device there, not to the one you have. On trmnl.com a second device can cost a second licence.
+
+On the server, set that second device to draw its screens upright: the clock can't do that. Give it a TRMNL mashup with the markup above in the top or bottom half (layouts 1Tx1B, 1Tx2B, 2Tx1B) or in any quarter of 2x2. Your plugins go in the other parts.
 
 - Each check gets the screen for the way the Kindle stands, and the clock keeps one for each way. After you turn it, you see today's screen for that way, or the clock alone until the next check.
-- The key of that device is never renewed by itself, and **Connect** doesn't set it up: write it into the file.
+- To remove it, tap **Upright screen** again. The device stays on the server.
+- The key of that device is never renewed by itself. If the server forgets it, remove the upright screen and connect it again.
+- Some servers, such as Terminus, give a device's key only once. To connect it a second time, delete that second device on the server first. Or write its key into the file as `upright_key`.
 
 **Upright with one device:** on trmnl.com a second device can cost a second licence. Instead, set the device on the server to draw with no rotation, at the size of the way the Kindle stands, and add `"turn": 0` to the file. The clock then tells the way by the picture's shape: wider than high is for a Kindle on its side, higher than wide for upright. When you turn the Kindle, also switch the device's size on the server, and swap a half layout (1Lx1R and 1Tx1B). A 2x2 layout works both ways.
 

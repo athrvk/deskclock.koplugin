@@ -72,6 +72,7 @@ r, k = case("away for a while", { setup = { UNKNOWN, AWAY, AWAY, UNKNOWN, KEY } 
 r, k = case("silent", { setup = { SILENT, KEY } }); eq(r.ok, true, "silent: asks again"); eq(k.asked.setup[2] - 1000, 25, "silent: after 15 s and 10 s"); eq(k.waits[1], "the server took too long", "silent: says so")
 r, k = case("wait", { setup = { WAIT, KEY } }); eq(k.asked.setup[2] - k.asked.setup[1], 61, "asked to wait: a minute"); eq(k.waits[1], "wait a little", "asked to wait: says so")
 r, k = case("redirect", { setup = { UNKNOWN, REDIRECT } }); eq(r.ok, false, "redirect: the end"); eq(r.why, "a redirect", "redirect: why"); eq(#k.asked.setup, 2, "redirect: not asked again"); eq(r.late, nil, "redirect: not for the time")
+r = case("no key", { setup = { { ok = false, final = true, no_key = true, why = "no key" } } }); eq(r.no_key, true, "no key: passed on")
 r = case("odd answer", { setup = { "junk", KEY } }); eq(r.ok, true, "an odd answer: goes on"); r = case("no process", { no_process = true }); eq(r.why, "no process", "no process: why")
 -- the key is there: does the server accept it?
 r, k = case("no screen yet", { picture = { EMPTY } }); eq(r.ok, true, "no screen yet: connected all the same"); eq(r.picture, false, "no screen yet: says so"); eq(r.picture_why, "no picture link", "no screen yet: why"); eq(#k.asked.picture, 1, "no screen yet: one try"); eq(#k.saved, 1, "no screen yet: saved")
