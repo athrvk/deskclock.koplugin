@@ -74,7 +74,7 @@ All controls and menus: [docs/using-it.md](docs/using-it.md).
 | Device | Status |
 |---|---|
 | Kindle Paperwhite 5 / Signature Edition (11th gen), firmware 5.19.2, KOReader v2026.07.1 | Tested |
-| Other Kindles | Should work, but untested. Deep sleep needs `rtcwake` and `/dev/rtc0`. The battery readout and log use the `bd71827_bat` gauge, so they may be blank on other models. |
+| Other Kindles | Should work, but untested. Deep sleep needs `rtcwake` and `/dev/rtc0`. If the kernel boots with the `rtc0` wakeup source disabled (the KT3 boots that way), the clock enables it before each sleep. The battery readout uses the first `power_supply` gauge that has a `capacity` file (`max77696-battery` on the KT3). Some battery-log fields exist only on the `bd71827_bat` gauge, so they may be blank on other models. |
 | Kobo, PocketBook, Android, desktop | The clock, faces and timers work. So does what's next, from a file. Deep sleep and TRMNL are for Kindles only. |
 
 Portrait and landscape both work: the clock opens in whichever way KOReader is turned, and lays itself out again if you rotate while it's open.

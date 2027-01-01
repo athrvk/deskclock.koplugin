@@ -54,5 +54,21 @@ os.execute("rm -rf '" .. bdir .. "'")
 eq(M.cover_state(nil), nil, "no hall_file")
 os.execute("rm -rf '" .. dir .. "'")
 
+-- The rtc wakeup source: some Kindles (the KT3) boot with it disabled
+local p3 = io.popen("mktemp -d"); local rdir = p3:read("*l"); p3:close()
+local wpath = rdir .. "/wakeup"
+local function wput(v) local f = assert(io.open(wpath, "w")); f:write(v .. "\n"); f:close() end
+local function wget() local f = assert(io.open(wpath, "r")); local s = f:read("*a"); f:close(); return s end
+M.RTC_WAKEUP = wpath
+wput("disabled")
+eq(M.ensure_rtc_wakeup(), true, "wakeup: disabled is enabled")
+eq(wget(), "enabled", "wakeup: the file now says enabled")
+os.execute("chmod 444 '" .. wpath .. "'")
+eq(M.ensure_rtc_wakeup(), true, "wakeup: already enabled needs no write")
+os.execute("chmod 644 '" .. wpath .. "'")
+os.remove(wpath)
+eq(M.ensure_rtc_wakeup(), nil, "wakeup: no file, nothing to do")
+os.execute("rm -rf '" .. rdir .. "'")
+
 print(("%d passed, %d failed"):format(pass, fail))
 os.exit(fail == 0 and 0 or 1)
