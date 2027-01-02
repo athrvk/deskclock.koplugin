@@ -1,6 +1,6 @@
 [← Back to the README](../README.md)
 
-# All 24 faces
+# All 25 faces
 
 Switch faces with `‹ face ›` on screen, or pick one from the menu. Every face fills the screen and is drawn crisp for e-ink.
 
@@ -9,6 +9,7 @@ Switch faces with `‹ face ›` on screen, or pick one from the menu. Every fac
 | Face | Font | Layout |
 |---|---|---|
 | Classic | Inter | `21:45` on one line |
+| Classic Big | Inter | `21:45` on one line, larger, with a larger date line |
 | Classic Stacked | Inter | hours stacked over minutes |
 | Serif | Fraunces | hours stacked over minutes |
 | Bold | Inter Black | hours stacked over minutes |

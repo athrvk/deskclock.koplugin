@@ -48,10 +48,15 @@ local floor, max, min = math.floor, math.max, math.min
 -- capitals; jitter: hand-lettered baseline (each digit sits a little up or
 -- down, always the same way).
 -- battery: how the battery is drawn (see deskclock_battery); corner: in the top
--- right corner, not beside the date.
+-- right corner, not beside the date;
+-- margin, height_cap: the side margin (of the width) and the height cap (of the
+-- height) of the single-line layout (0.07 and 0.40 when not set); date_scale:
+-- the date line's size as a multiple of tier 2 (1 when not set).
 local FACES = {
     { id = "classic", name = "Classic", file = "Inter-Medium.ttf", fallback = "NotoSans-Regular.ttf", layout = "single", sep = "none",
         battery = "line", corner = true },
+    { id = "classic_big", name = "Classic Big", file = "Inter-Medium.ttf", fallback = "NotoSans-Regular.ttf", layout = "single", sep = "none",
+        battery = "line", corner = true, margin = 0.03, height_cap = 0.60, date_scale = 2.0 },
     { id = "classic_stack", name = "Classic Stacked", file = "Inter-Medium.ttf", fallback = "NotoSans-Regular.ttf", layout = "stacked", sep = "none",
         battery = "line" },
     { id = "serif", name = "Serif", file = "Fraunces-SemiBold.ttf", fallback = "NotoSerif-Regular.ttf", layout = "stacked", sep = "bar",
@@ -217,12 +222,12 @@ end
 -- The info line under the digits (the date; Words adds AM/PM, having no
 -- digits to put it beside): tier 2 of S, smaller only if it would not fit
 -- maxw. Sets L.f_info, L.info_upper, L.cap_h, L.info_desc.
-local function info_setup(L, face_def, override, S, maxw, show_date, with_ampm)
+local function info_setup(L, face_def, override, S, maxw, show_date, with_ampm, scale)
     local cname, cfb = info_font(face_def, override)
     local upper = face_def.cap_upper and true or false
     local sample = (show_date and with_ampm and ("Wed 30 Sep" .. SEP .. "PM")) or (show_date and "Wed 30 Sep") or "PM"
     if upper then sample = sample:upper() end
-    local face, size = ink_face(cname, cfb, (upper and T2_CAP or T2_X) * S, not upper)
+    local face, size = ink_face(cname, cfb, (upper and T2_CAP or T2_X) * S * (scale or face_def.date_scale or 1), not upper)
     if face then
         local tw = D.text_size(face, sample)
         if tw > maxw then face = get_face(cname, max(8, floor(size * maxw / tw)), cfb) end
@@ -404,7 +409,7 @@ function ClockScreen:clockLayout(L, face_def, name, fb, override, show_date, twe
     end
     if corner then
         local T = {}
-        info_setup(T, face_def, override, S, fw, true, false)
+        info_setup(T, face_def, override, S, fw, true, false, 1)
         L.battery, L.battery_x, L.battery_base = battery_part(T), W - M, floor(M + T.cap_h)
         if not words then top = M + T.cap_h + G end
     end
@@ -420,10 +425,14 @@ function ClockScreen:clockLayout(L, face_def, name, fb, override, show_date, twe
         -- HH:MM on one line (+ AM/PM). The colon is narrow and optically
         -- centred, so fit to a little more than the frame, then shrink until
         -- "00:00" (and AM/PM) fits. Up to 40 % of the height: in landscape the
-        -- width is the limit, not a fixed share of the height.
-        local m, wtry = nil, fw * 1.06
+        -- width is the limit, not a fixed share of the height. A face's margin
+        -- and height_cap widen the frame and raise the cap.
+        local Ms = face_def.margin and floor(W * face_def.margin) or M
+        local fws = W - 2 * Ms
+        local hcap = min(H * (face_def.height_cap or 0.40), H - top - Ms - info_h - desc)
+        local m, wtry = nil, fws * 1.06
         for i = 1, 8 do
-            m = fit_digits(name, fb, 4, true, wtry, min(H * 0.40, avail))
+            m = fit_digits(name, fb, 4, true, wtry, hcap)
             local cg = own_glyph(m, ":")
             m.colon_cell = floor((cg and cg.bb:getWidth() or m.cell * 0.25) + 0.20 * m.cell)
             local w = D.cells_width(m, "00:00")
@@ -432,15 +441,15 @@ function ClockScreen:clockLayout(L, face_def, name, fb, override, show_date, twe
                 L.f_ampm, L.ampm_cap, L.ampm_w, L.ampm_gap = f, cap, aw, ampm_gap(cap)
                 w = w + L.ampm_gap + aw
             end
-            if w <= fw or i == 8 then break end
+            if w <= fws or i == 8 then break end
             free_glyphs(m)
-            wtry = wtry * fw / w * 0.99
+            wtry = wtry * fws / w * 0.99
         end
         L.m = m
         local cg = own_glyph(m, ":")
         L.colon_dy = cg and ((cg.t - cg.bb:getHeight() / 2) - (m.top - m.bottom) / 2) or 0
         local ink = m.top + m.bottom
-        local y0 = group_top(ink + info_h)
+        local y0 = max(top, min(mid - (ink + info_h) / 2, H - Ms - desc - (ink + info_h)))
         L.base1 = floor(y0 + m.top)
         L.info_base = floor(y0 + ink + info_h)
     elseif face_def.layout == "stacked" then
