@@ -290,18 +290,21 @@ end
 
 function M:connected_text(server, r)
     local on, plan, box = self.host.settings().trmnl_on == true, self.host.plan(), self.box_found
+    local whole = box == false and self.host.settings().trmnl_whole == true   -- shows all the same, in place of the clock
     local lines = { T(_("Connected to %1."), Net.host(server)) }
     if not r.picture then lines[#lines + 1] = r.no_screen and M.no_screen(server) or T(_("It has no screen for you yet: %1."), r.picture_why) end
     if self.list_was_on then lines[#lines + 1] = T(_("Your list was on %1. Set the Plugin ID again, under Advanced."), Net.host(self.list_was_on)) end
     local grid = plan and Plan.sets_grid(plan, os.time())
-    lines[#lines + 1] = box == false and (on and not grid and _("Your TRMNL screen has no place for the clock yet, so you see only the clock. It shows by itself once it has one.")
+    lines[#lines + 1] = box == false and not whole and (on and not grid and _("Your TRMNL screen has no place for the clock yet, so you see only the clock. It shows by itself once it has one.")
             or _("Your TRMNL screen has no place for the clock yet, so you see only the clock."))
         or grid and _("Your list says when the TRMNL screen shows.")
         or on and box and _("Your TRMNL screen shows all day, with the clock in it. At night you see only the clock.")
+        or on and whole and _("Your TRMNL screen shows all day, in place of the clock: press the power button to see the clock. At night you see only the clock.")
         or box and _("Your TRMNL screen has a place for the clock. To see it, tap Show TRMNL screen.")
+        or whole and _("To see your TRMNL screen, tap Show TRMNL screen.")
         or nil
     local account = self.host.account()
-    if box and not (account and account.upright_key) and (self.host.upright() == true) ~= (self.box_up == true) then
+    if (box or whole) and not (account and account.upright_key) and (self.host.upright() == true) ~= (self.box_up == true) then
         lines[#lines + 1] = self.box_up and _("It shows with the Kindle upright.") or _("It shows with the Kindle on its side.")
     end
     return table.concat(lines, "\n\n")
@@ -309,17 +312,18 @@ end
 
 function M:upright_text(server, r)
     local on, plan = self.host.settings().trmnl_on == true, self.host.plan()
+    local whole = self.box_found == false and self.host.settings().trmnl_whole == true
     local off = not on and not (plan and Plan.sets_grid(plan, os.time()))   -- then no check gets one either
     local lines = { T(_("Connected to %1 for upright."), Net.host(server)) }
     if not r.picture then
         lines[2] = r.no_screen and _("It has no upright screen yet. Add one to that device's playlist there.")
             or off and _("Its screen didn't come yet. To see your TRMNL screen, tap Show TRMNL screen.")
             or _("Its screen didn't come yet. The clock asks again at its next check with the Kindle upright.")
-    elseif self.box_found == false then
+    elseif self.box_found == false and not whole then
         lines[2] = _("That screen has no place for the clock yet, so upright you see only the clock.")
-    elseif self.box_found and off then
+    elseif (self.box_found or whole) and off then
         lines[2] = _("To see your TRMNL screen, tap Show TRMNL screen.")
-    elseif self.box_found and self.host.upright() ~= true then
+    elseif (self.box_found or whole) and self.host.upright() ~= true then
         lines[2] = _("It shows with the Kindle upright.")
     end
     return table.concat(lines, "\n\n")

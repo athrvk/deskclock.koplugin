@@ -920,7 +920,8 @@ function ClockScreen:paintTo(bb, x, y)
     end
 end
 
--- A TRMNL picture or the page with the book's cover. KOReader's night mode
+-- A TRMNL picture or the page with the book's cover. One without a box for the
+-- clock (pic.why) shows by itself, until the buttons show, with the clock. KOReader's night mode
 -- inverts the whole screen: a cover is inverted first, as KOReader does itself.
 function ClockScreen:paintPicture(bb, pic)
     bb:blitFrom(pic.bb, 0, 0, 0, 0, self.W, self.H)
@@ -957,8 +958,11 @@ function ClockScreen:paintUnsafe(bb, x, y)
         -- breaks read as a break at a glance: white on black
         light = not c.timer.focus or c.timer.focus.phase == "work"
         if not light then bb:invertRect(x, y, self.W, self.H) end
+    elseif pic and not pic.box and not controls then
+        self:paintPicture(bb, pic)
+        grid, light = pic, true
     else
-        if pic then
+        if pic and pic.box then
             self:paintPicture(bb, pic)
             grid = pic
         end

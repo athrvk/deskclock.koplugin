@@ -61,6 +61,15 @@ local NONE = function() return { ok = false, accepted = true, no_screen = true, 
 D = clock("no screen on the server", { start = at("07:30"), hours = 2, net = { picture = NONE } }); eq(asked(D), "08:00 08:30", "no screen: asked once at each time, no second tries")
 local n = 0; D = clock("no box, new each time", { start = at("07:30"), hours = 2, net = { picture = function() n = n + 1; return { ok = true, bytes = 9, body = "p-" .. n .. ".png" } end, no_box = true } }); eq(frame(D, at("08:30:50")).mode, "ui", "no box: no flash for a picture that isn't shown")
 
+-- the user switched on "Show screens without the clock": then it takes the clock's place, until the power button
+local WHOLE = function() return hours(8, 9, { trmnl_whole = true }) end
+D = clock("whole", { settings = WHOLE(), start = at("07:30"), hours = 2, net = { picture = PICTURE, no_box = true }, at = { { at("08:10:10"), "press" } } })
+eq(shows(D, at("08:05")), "whole", "whole: shown by itself"); eq(frame(D, at("08:00:30")).mode, "full", "whole: comes with a full refresh"); eq(frame(D, at("08:05:30")).mode, "ui", "whole: no flashing in between"); eq(shows(D, at("09:00:30")), "-", "whole: then the clock"); eq(D.pictures, 0, "whole: memory given back")
+eq(frame(D, at("08:10:12")).controls, true, "whole: the power button shows the clock and its buttons"); eq(frame(D, at("08:10:12")).mode, "full", "whole: with a full refresh"); eq(frame(D, at("08:10:30")).controls, false, "whole: for a few seconds"); eq(frame(D, at("08:10:30")).mode, "full", "whole: and one back"); eq(frame(D, at("08:12:30")).mode, "ui", "whole: then none")
+D = clock("whole, with a box", { settings = WHOLE(), start = at("07:30"), hours = 1, net = { picture = PICTURE }, at = { { at("08:10:10"), "press" } } }); eq(shows(D, at("08:05")), "box", "whole, a box: the clock is in it as ever"); eq(frame(D, at("08:10:12")).mode, "ui", "whole, a box: no flash for the buttons")
+D = clock("whole, damaged", { settings = WHOLE(), start = at("07:30"), hours = 1, net = { picture = PICTURE, no_box = true, damaged = true } }); eq(shows(D, at("08:10")), "-", "whole, damaged: a broken file never shows")
+D = clock("whole, upright", { settings = WHOLE(), upright = true, start = at("07:30"), hours = 1, net = { picture = PICTURE, no_box = true, upright_key = "UP" } }); eq(shows(D, at("08:10")), "whole", "whole, upright: its own entry's");
+
 -- a Kindle that stands upright
 local function GRID(from, to) return plan(function(t) t.grid = { { from = from or "08:00", to = to or "09:00" } } end) end
 D = clock("upright", { upright = true, start = at("07:30"), hours = 2, net = { picture = PICTURE, no_box = true } }); eq(asked(D), "", "upright: nothing is fetched, it wouldn't show"); eq(shows(D, at("08:10")), "-", "upright: the clock")

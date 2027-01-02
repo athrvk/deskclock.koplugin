@@ -62,6 +62,7 @@ same(run{ name = "new", plan = false }, TOP .. [[
 TRMNL: not connected
   Connect
   Show TRMNL screen [ ]
+  Show screens without the clock [ ]
   Quiet at night: 0:00 to 7:00
     From: 0:00
     To: 7:00
@@ -75,6 +76,8 @@ TRMNL: not connected
 -- TRMNL sits in the first section: the line under the section is its own now
 local top = run{ name = "sections", plan = false }.menu()
 eq(top[2].separator, nil, "first section: no line under sleeping"); eq(top[3].separator, true, "first section: ends after TRMNL")
+local whole = run{ name = "whole screens", plan = false }; local it = find(find(whole.menu(), "TRMNL").sub_item_table, "Show screens without")
+eq(it.checked_func(), false, "whole screens: off unless the user wants it"); it.callback(); eq(it.checked_func(), true, "whole screens: ticked"); eq(whole.store.deskclock.trmnl_whole, true, "whole screens: kept"); it.callback(); eq(whole.store.deskclock.trmnl_whole, nil, "whole screens: off again")
 local net = { plan = function() return plan() end }
 local D = run{ name = "connected", plan = plan(), net = net, settings = { trmnl_on = true, myday_checks = { day = "2026-12-14", checks = 1, last = at("12:10"), ok_at = at("12:10"), fails = 0 } } }
 local t = find(D.menu(), "TRMNL"); eq(text(t), "TRMNL: connected", "connected: the menu")

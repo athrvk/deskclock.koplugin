@@ -67,7 +67,7 @@ To switch which way one entry draws, change its size and swap a half layout (1Lx
 
 The rule the clock checks: the box is at least **40 %** of the screen's width and 40 % of its height, and its long side is at most **2.3 times** its short side. So a half along the screen's long side (a top half sideways, a left half upright) is refused. Thirds are too small. There must be exactly one box. The picture is fitted to the screen first, so a quarter passes only if the server's picture has about the screen's shape. The picture must be a PNG of at most 2 MB.
 
-**3. Put the screen in the device's playlist.** Only screens with a box are ever shown; any others are skipped, so the clock is never hidden.
+**3. Put the screen in the device's playlist.** Only screens with a box are shown; any others are skipped, so the clock isn't hidden. The user can change that with **TRMNL › Show screens without the clock**: then a screen without a box takes the clock's place.
 
 **4. The day list (optional).** Write it in the `deskclock-plan.json` format: start from [my-day-example.json](my-day-example.json) and check it against [my-day.schema.json](my-day.schema.json) before sending. Then either:
 - **send it** to the user's Webhook plugin (its webhook address on their server). The clock reads `merge_variables` as the list itself, or its `plan` member as an object or as JSON text:
@@ -104,7 +104,7 @@ The user taps **Desk clock › TRMNL › Sync with TRMNL** in the menu. (**Sync*
 | Message | Meaning, and the fix |
 |---|---|
 | Up to date. | All is well. |
-| Your TRMNL screen has no space for the clock, so it isn't shown. | The picture has no box the clock accepts. Check the markup and the size rule in step 2. |
+| Your TRMNL screen has no space for the clock, so it isn't shown. | The picture has no box the clock accepts. Check the markup and the size rule in step 2, or tick **Show screens without the clock** if it is meant to fill the screen. |
 | *(server)* has no screen for this Kindle yet. Add one to its playlist there. | The device's playlist is empty: step 3. |
 | To see your TRMNL screen, tap Show TRMNL screen. | The screen is fine but switched off, and no `grid` says when to show it. |
 | Turn the Kindle on its side to see your TRMNL screen. | It stands upright and has no upright screen or `"turn": 0`; or, with `"turn": 0`, the server drew a sideways screen. |

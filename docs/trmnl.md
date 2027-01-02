@@ -11,7 +11,7 @@
    - on LaraPaper, switch on **Permit Auto-Join**.
 3. That's it. The clock keeps asking for 5 minutes and connects by itself.
 
-The screen shows only if it has [a place for the clock](#the-clock-in-the-picture): then it is up all day, with the clock in it, and at night you see only the clock. **Quiet at night** says when night is; with Quiet at night off, the screen shows all the time. A screen without that place is never shown, so the clock can't be hidden, also not by a server's welcome page. Connect ticks **Show TRMNL screen** the first time; after that, the checkbox is yours.
+The screen shows only if it has [a place for the clock](#the-clock-in-the-picture): then it is up all day, with the clock in it, and at night you see only the clock. **Quiet at night** says when night is; with Quiet at night off, the screen shows all the time. A screen without that place isn't shown, so the clock can't be hidden by a server's welcome page, unless you ask for [screens without the clock](#screens-without-the-clock). Connect ticks **Show TRMNL screen** the first time; after that, the checkbox is yours.
 
 - **If you have your device's API key,** you can enter it with **Advanced › Type the API key**.
 - **The picture is downloaded** every hour while the screen shows, about 17 times a day with the usual quiet hours (every half hour if it shows for less than about 11 hours). Never more than 24 checks a day by itself; tapping **Sync** doesn't count. It is scaled to fit. Screens are made for a Kindle on its side: standing upright, you see only the clock, and it downloads no screen on its own, unless you connect an [upright screen](#the-clock-in-the-picture) or add `"turn": 0` (see below).
@@ -74,7 +74,7 @@ For your live clock inside the TRMNL screen, give it a box of its own: a TRMNL m
 <div style="position:absolute;top:0;right:0;bottom:0;left:0;background:#000;padding:8px"><div style="width:100%;height:100%;background:#fff;padding:8px"><div style="width:100%;height:100%;background:#000"></div></div></div>
 ```
 
-- The clock finds that black box and draws your face and the next item over it. Without a good box, the picture isn't shown and you get the normal view. **Sync with TRMNL** says so.
+- The clock finds that black box and draws your face and the next item over it. Without a good box, the picture isn't shown and you get the normal view, unless you tick [Show screens without the clock](#screens-without-the-clock). **Sync with TRMNL** says so.
 - **The rule for the box:** at least 40 % of the screen's width and 40 % of its height, and not more than about 2.3 times as long as it is wide, or the other way round. So a half across the screen's long side (a top half sideways, a left half upright) is refused: the clock would be tiny or stretched. The picture is fitted to the screen first: a quarter only passes if the server's picture has about the screen's shape. One of a very different shape can leave the quarter too small, and you get the normal view.
 - With a plugin ID, the picture is downloaded at the last check before its window starts, and again at each check during the window. It is used for that day only, so put a check before the first window of the day.
 - The box, and a list's `grid`, are for a Kindle that stands sideways, unless you connect an upright screen or add `"turn": 0` (below). Reminders still take over the whole screen.
@@ -94,3 +94,13 @@ On the server, set that second device to draw its screens upright: the clock can
 - The clock keeps today's screen for each way, and never turns one: a screen of the wrong shape for the way the Kindle stands isn't shown.
 - Without `"turn": 0`, a server that turns its pictures sends the same shape both ways, so the clock can't tell, and upright shows only the clock.
 - Each server sets size and rotation in its own way. On trmnl.com, a device with the model `byod_custom` takes a custom width and height. On LaraPaper and Terminus, give the device a model of its own with rotation 0. Only Terminus has been tried, on a test server without a Kindle.
+
+## Screens without the clock
+
+Most TRMNL plugins are made to fill the screen. To see those, tick **TRMNL › Show screens without the clock**. It is off at first.
+
+- Such a screen takes the place of the clock and what's next, until the next check brings another one. If all your screens have no clock box, you see only screens during the day.
+- **To see the clock,** press the power button: it shows with the buttons for 10 seconds.
+- Timers and reminders still take over the whole screen, and at night you see only the clock.
+- Screens with a good box show the clock in it, as before. So a playlist can have both.
+- Your server's welcome page or an error page shows, too, if it sends one.

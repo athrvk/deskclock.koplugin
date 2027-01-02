@@ -74,6 +74,21 @@ eq(asks("clean", { light = true, grid = pic }), "[partial]", "a picture that isn
 local alone = { why = "no box" }
 eq(asks("ui", { light = true, grid = alone, on_glass = alone }), "ui box 8", "a picture without a box: next to nothing"); eq(asks("clean", { light = true, grid = alone, on_glass = alone }), "[partial] box 8", "nor each hour")
 eq(asks("ui", { light = true, grid = alone }), "ui", "all of it the first time"); eq(asks("full", { light = true, grid = alone, on_glass = alone }), "full", "and every 6 hours")
+-- what is painted: a picture without a box alone, and the clock alone once the buttons show
+local function paints(p, o)
+    local did, scr = {}, nil
+    local function note(n) return function(_, _, _, _, _, area, box) did[#did + 1] = n .. (n == "clock" and box and " in its box" or "") end end
+    local c = { now = function() return at("09:30") end, faceId = function() return "x" end, showDate = function() end, fontOverride = function() end, twelveHour = function() end,
+        timer = { }, controlsVisible = function() return o and o.controls or false end,
+        dayView = function() return { picture = p, look = { clock = "full", line = "bottom" }, line = { label = "Gym" }, reminder = o and o.reminder } end }
+    scr = setmetatable({ controller = c, W = 1648, H = 1236, layout = function() return {} end, paintPicture = note("picture"), paintClock = note("clock"), paintLine = note("line"), paintControls = note("buttons") }, { __index = CS })
+    scr:paintUnsafe({ paintRect = function() end, invertRect = function() end }, 0, 0)
+    return table.concat(did, ", "), scr.grid == p
+end
+local said, kept = paints({ why = "no box" }); eq(said, "picture", "without a box: the picture alone"); eq(kept, true, "without a box: left alone each minute")
+said, kept = paints({ why = "no box" }, { controls = true }); eq(said, "clock, line, buttons", "without a box, tapped: the clock alone"); eq(kept, false, "tapped: not the picture on the glass")
+eq(paints({ why = "no box" }, { reminder = { text = "Gym" } }), "clock, line", "without a box: a reminder goes first")
+eq(paints({ box = { x = 12, y = 12, w = 806, h = 1212 } }), "picture, clock in its box, line", "with a box: both")
 -- KOReader's night mode turns the screen black for white: a cover is turned first, so it ends up right
 local function painted(p) local t = {}; CS.paintPicture({ W = 1648, H = 1236 }, { blitFrom = function(_, b) t[#t + 1] = b end, invertRect = function(_, ...) t[#t + 1] = table.concat({ ... }, " ") end }, p); return table.concat(t, ", ") end
 local cover = { bb = "page", image = { x = 886, y = 76, w = 700, h = 1050 } }

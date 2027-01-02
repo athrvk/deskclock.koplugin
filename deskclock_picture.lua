@@ -1,12 +1,14 @@
 --[[
 My day: loads the TRMNL picture from the Kindle's storage, turns it upright and
-empties the clock's box. A picture without one good box is never taken: the
-clock must not be hidden, by a server's welcome page or anything else. Every
-file that isn't taken gives a reason and leaves nothing behind.
+empties the clock's box. A picture without one good box is not taken, or the
+clock would be hidden by a server's welcome page or anything else; only if the
+user asked for such screens, it comes whole. Every file that isn't taken gives a
+reason and leaves nothing behind.
 
-    Picture.load(path, W, H, turn) -> { bb = , box = { x, y, w, h } } | nil, reason, no_box
+    Picture.load(path, W, H, turn, whole) -> { bb = , box = { x, y, w, h } } | nil, reason, no_box
         turn: degrees counter-clockwise (90 or 270) for a picture lying the other way
             than the screen. One of another size is scaled to fit, on white.
+        whole: take a picture without a good box, too: { bb = , why = reason }, with no box
         no_box: true when the file is fine and only the clock's place is missing;
             "size" when it is fine but lies the other way and may not be turned
     Picture.free(p)   safe to call twice, and with nil
@@ -54,7 +56,7 @@ local function fit(bb, W, H, keep)
     return page
 end
 
-local function load(path, W, H, turn, keep)
+local function load(path, W, H, turn, whole, keep)
     local f = io.open(path, "rb")
     if not f then return nil, "no picture" end
     local size = f:seek("end") or 0
@@ -92,14 +94,17 @@ local function load(path, W, H, turn, keep)
     if bb:getWidth() ~= W or bb:getHeight() ~= H then bb = fit(bb, W, H, keep) end
 
     local box, why = Box.find(ffi.cast("const uint8_t*", bb.data), W, H, tonumber(bb.stride))
-    if not box then return nil, why, true end
+    if not box then
+        if whole then return { bb = bb, why = why } end
+        return nil, why, true
+    end
     bb:paintRect(box.x - EDGE, box.y - EDGE, box.w + 2 * EDGE, box.h + 2 * EDGE, Blitbuffer.COLOR_WHITE)
     return { bb = bb, box = box }
 end
 
-function Picture.load(path, W, H, turn)
+function Picture.load(path, W, H, turn, whole)
     local keep = {}   -- every bitmap made on the way
-    local ok, p, why, no_box = pcall(load, path, W, H, turn, keep)
+    local ok, p, why, no_box = pcall(load, path, W, H, turn, whole, keep)
     if not ok then p, why, no_box = nil, "the picture can't be read", nil end
     for _, bb in ipairs(keep) do
         if not (p and p.bb == bb) then bb:free() end   -- a second free does nothing

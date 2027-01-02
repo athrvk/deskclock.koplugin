@@ -294,7 +294,7 @@ function Sim.run(o)
         end,
     }, { __index = dofile("../deskclock_net.lua") })
     package.loaded.deskclock_picture = {
-        load = function(path, W, H, turn)
+        load = function(path, W, H, turn, whole)
             D.loads = (D.loads or 0) + 1
             local net = o.net or o.connect
             if not net then return nil, "no picture" end
@@ -308,10 +308,10 @@ function Sim.run(o)
             local w, h = package.loaded.deskclock_net.picture_size(path)
             if w then whose = whose:sub(25) elseif net.wide then w, h = 1648, 1236 else w, h = 1236, 1648 end   -- a file written by a test itself
             if w ~= h and (w > h) ~= (W > H) and turn ~= 90 and turn ~= 270 then return nil, "the picture has the wrong size", "size" end
-            if net.no_box then return nil, "no box", true end
+            if net.no_box and not whole then return nil, "no box", true end
             D.shown_of = whose
             D.pictures = D.pictures + 1
-            return { bb = {}, whose = whose, shape = w > h and "wide" or w < h and "tall" or "square", box = W > H and { x = 12, y = 12, w = 806, h = 1212 } or { x = 12, y = 12, w = 1212, h = 806 } }
+            return { bb = {}, whose = whose, shape = w > h and "wide" or w < h and "tall" or "square", why = net.no_box and "no box" or nil, box = not net.no_box and (W > H and { x = 12, y = 12, w = 806, h = 1212 } or { x = 12, y = 12, w = 1212, h = 806 }) or nil }
         end,
         free = function(p) assert(p.bb, "freed twice"); p.bb = nil; D.pictures = D.pictures - 1 end,
     }

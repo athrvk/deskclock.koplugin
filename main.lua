@@ -85,6 +85,7 @@ local DEFAULTS = {
     -- myday_upright_picture, myday_upright_picture_is = the same for PICTURE_UP
     -- trmnl_on = show the TRMNL screen whenever it isn't quiet at night; nil until
     --   it's switched in the menu, or Connect decides (see deskclock_connect)
+    -- trmnl_whole = show screens without a place for the clock, too, in its place
     -- trmnl_server = the server to connect to, if it's not the one in use
     -- myday_cover = { key, state, at } of the last book looked at for its cover; pages = which page each file holds
     -- myday_bad = file time of the last refused plan we told the user about
@@ -519,7 +520,8 @@ function Ctl:dropPicture()
 end
 
 -- The TRMNL picture to show now and the clock's box in it: { bb, box }, or nil.
--- Only today's, and only with a box, so the clock is never hidden. Upright only
+-- Only today's, and only with a box, so the clock is never hidden; one without
+-- ({ bb, why }) only if the user switched that on. Upright only
 -- the one fetched upright (the server's upright entry), or drawn upright (one entry
 -- drawn either way): never turned. With turn 0 none is ever turned. It stays in
 -- memory until its window ends.
@@ -537,7 +539,7 @@ function Ctl:picture(now)
         if pic_for ~= self.pic_for then self:dropPicture(); self.pic_for = pic_for end
         if kind and self.pic == nil then
             local why, no_box
-            self.pic, why, no_box = Picture.load(slot.path, W, H, not up and (self.account and self.account.turn or 90) or nil)
+            self.pic, why, no_box = Picture.load(slot.path, W, H, not up and (self.account and self.account.turn or 90) or nil, self.s.trmnl_whole == true)
             if not self.pic then
                 logger.warn("deskclock: no TRMNL picture:", why)
                 self.pic = false   -- don't read it again every minute
@@ -597,10 +599,13 @@ function Ctl:cover(now)
     return nil
 end
 
--- The look as it is shown: the clock doesn't make room for a cover that isn't there.
+-- The look as it is shown: the clock doesn't make room for a cover that isn't
+-- there, or that a whole picture hides.
 function Ctl:shownLook(now)
     local l = self:planLook(now)
-    if l and l.without and not self:picture(now) and not self:cover(now) then return l.without end
+    if not (l and l.without) then return l end
+    local pic = self:picture(now)
+    if pic and not pic.box or not pic and not self:cover(now) then return l.without end
     return l
 end
 
@@ -662,7 +667,8 @@ function Ctl:lookKey(now)
     local l = self:shownLook(now)
     local pic = self:picture(now)
     return (l and table.concat({ l.face or "", l.clock, l.line }, " ") or "")
-        .. (pic and " grid" or self:cover(now) and " cover" or "")
+        -- A whole picture and the clock that shows with the buttons: a full refresh each way.
+        .. (pic and (pic.box and " grid" or self:controlsVisible() and not logic.timer_running(self.timer) and " clock" or " whole") or self:cover(now) and " cover" or "")
 end
 
 -- Once per tick, before drawing. Returns the alert a reminder has to give now.
@@ -1872,6 +1878,20 @@ local function screen_item()
     end })
 end
 
+-- Off unless the user wants it: a server's welcome page would hide the clock, too.
+local function whole_item()
+    return {
+        text = _("Show screens without the clock"),
+        help_text = _("Also shows a TRMNL screen that has no place for the clock, such as a plugin that fills the screen. It takes the place of the clock: press the power button to see the clock for a few seconds. Timers and reminders still show."),
+        checked_func = function() return settings().trmnl_whole == true end,
+        callback = function()
+            local s = settings()
+            s.trmnl_whole = s.trmnl_whole ~= true or nil
+            save_settings(s)
+        end,
+    }
+end
+
 -- Why the clock doesn't go online by itself any more today, or nil.
 local function paused() return Checks.paused(settings().myday_checks, os.time(), { low = battery_low() }) end
 
@@ -1977,8 +1997,8 @@ local function check_online(account, touchmenu_instance)
         local slot = SLOTS[for_up]
         if answer.ok then
             local w, h = Device.screen:getWidth(), Device.screen:getHeight()
-            if for_up then pic, why, no_box = Picture.load(slot.path, math.min(w, h), math.max(w, h))   -- upright even if turned meanwhile; never turned itself
-            else pic, why, no_box = Picture.load(slot.path, math.max(w, h), math.min(w, h), account.turn) end
+            if for_up then pic, why, no_box = Picture.load(slot.path, math.min(w, h), math.max(w, h), nil, s.trmnl_whole == true)   -- upright even if turned meanwhile; never turned itself
+            else pic, why, no_box = Picture.load(slot.path, math.max(w, h), math.min(w, h), account.turn, s.trmnl_whole == true) end
             local fine = pic ~= nil or no_box ~= nil   -- the download itself worked
             s[slot.is] = fine and { name = answer.body, bytes = answer.bytes } or nil
             if fine then
@@ -1993,7 +2013,7 @@ local function check_online(account, touchmenu_instance)
             elseif no_pictures(account) or one and not for_up and upright() then note = _("Turn the Kindle on its side to see your TRMNL screen.")
             elseif one and for_up and not upright() then note = _("Stand the Kindle upright to see your TRMNL screen.") end
         elseif no_box == true then
-            note = _("Your TRMNL screen has no space for the clock, so it isn't shown. The README shows how to add it.")
+            note = _("Your TRMNL screen has no space for the clock, so it isn't shown. The README shows how to add it. To see the screen without the clock, tick Show screens without the clock.")
         elseif not answer.ok and answer.no_screen then
             problems[#problems + 1] = Connect.no_screen(account.server, true)
         else
@@ -2074,7 +2094,7 @@ function DeskClock:addToMainMenu(menu_items)
             first_section(IS_KINDLE and connect:menu{
                 title = trmnl_text,
                 screen = screen_item(),
-                more = { quiet_item(), {
+                more = { whole_item(), quiet_item(), {
                     text_func = check_text,
                     help_text = _("Gets your TRMNL screen and what's next from the server now, and says what came. While it runs, the clock does that by itself, if Wi-Fi was on when you started it."),
                     keep_menu_open = true,
