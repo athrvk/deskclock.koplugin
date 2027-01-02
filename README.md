@@ -39,7 +39,7 @@ Everything but the clock is optional. It works without an account and without Wi
 | **Live clock** | What's in the picture, as of the last fetch | Drawn by the Kindle every minute, inside a box you leave for it in a TRMNL mashup |
 | **Which screens** | Any screen your server sends | Only screens with that box, so the clock is never hidden |
 | **Between updates** | KOReader stays awake (Keep alive, auto-suspend off); Wi-Fi can turn off between fetches | The Kindle deep-sleeps between minutes |
-| **Updates** | At the refresh rate your server sets; a tap or page-turn can fetch the next screen | On a schedule: at least 15 min apart, at most 24 checks a day, none in quiet hours |
+| **Updates** | At the refresh rate your server sets; a tap or page-turn can fetch the next screen | On a schedule: at least 15 min apart, at most 24 checks a day, none in quiet hours. Syncing by hand doesn't count |
 | **Extras** | Playlist paging (`Special-Function` header), gesture actions, refresh-type choice | What's next, reminders, timers, 24 faces, book cover |
 | **Devices** | Kindle, Kobo and other KOReader devices | TRMNL on Kindle only; the clock also on Kobo, PocketBook, Android and desktop |
 

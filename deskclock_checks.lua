@@ -17,6 +17,9 @@ file names times, shortly before each window for one and every half hour in it.
 The TRMNL screen switched on in the menu always gets such checks, next to the
 plan's own times.
 
+Only the clock's own checks count. One asked for with "Sync" is never counted, and
+if it fails, the planned ones go on as before.
+
 A check costs about as much battery as 15 minutes of clock. So while the server
 stays away (switched off, or the Kindle is somewhere else) there are fewer, until
 one works, or "Sync" does.
@@ -123,7 +126,7 @@ function M.next(plan, st, now, opts)
     return times[1] and ahead(times[1])
 end
 
--- Why there's no check left today: "limit", "low" (the battery), or nil.
+-- Why the clock makes no check by itself any more today: "limit", "low" (the battery), or nil.
 function M.paused(st, now, opts)
     local checks = memory(st, now).checks
     return checks >= M.MAX_A_DAY and "limit" or opts.low and checks >= 1 and "low" or nil
@@ -135,14 +138,6 @@ function M.began(st, now)
     st = memory(st, now)
     st.second = st.again ~= nil and st.again <= now
     st.checks, st.last, st.again = st.checks + 1, now - now % 60, nil
-    return st
-end
-
--- A check asked for on the clock. It counts toward the day's limit and nothing
--- else: if it fails, the planned ones go on as before.
-function M.by_hand(st, now)
-    st = memory(st, now)
-    st.checks = st.checks + 1
     return st
 end
 

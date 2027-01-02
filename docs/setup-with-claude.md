@@ -87,7 +87,7 @@ The clock's own limits always win over the list.
 | Limit | Value |
 |---|---|
 | Time between checks | at least 15 minutes |
-| Checks a day | at most 24; one a day below 15 % battery; none in quiet hours |
+| Checks a day | at most 24; one a day below 15 % battery; none in quiet hours. Syncing by hand doesn't count |
 | `fetch` | more than 24 times in a day is refused as a mistake; `every` 15 to 720 min |
 | List size | at most 30 items and 5 kB |
 | `looks` | at most 10 windows |
@@ -99,7 +99,7 @@ The clock's own limits always win over the list.
 
 ## 5. Check that it worked
 
-The user taps **Desk clock › TRMNL › Sync with TRMNL** in the menu. (**Sync** on the clock's tap strip also checks, counts toward the 24 a day, and says on the strip what came.) What the menu's Sync can say:
+The user taps **Desk clock › TRMNL › Sync with TRMNL** in the menu. (**Sync** on the clock's tap strip also checks and says on the strip what came. Neither counts toward the 24 a day.) What the menu's Sync can say:
 
 | Message | Meaning, and the fix |
 |---|---|
@@ -112,7 +112,7 @@ The user taps **Desk clock › TRMNL › Sync with TRMNL** in the menu. (**Sync*
 | Your new list has a mistake: … | The list was refused; the reason follows. The last good list stays in use. Validate against the schema. |
 | Couldn't get your list: … / Couldn't get your TRMNL screen: … | Network or server trouble, or a wrong plugin ID. The reason follows. |
 | Turn on Wi-Fi first. | The clock never switches Wi-Fi on itself. |
-| The clock won't check again today, to save battery. | The 24 checks are used up. |
+| The clock won't check by itself again today, to save battery. | The 24 checks are used up. Syncing by hand still works. |
 
 When Connect succeeds it says *Connected to (server).* and whether the screen has a place for the clock, and, if the screen is for the other way up, *It shows with the Kindle on its side* (or *upright*). *Your list was on (old server). Set the Plugin ID again, under Advanced* means the plugin ID belonged to the server used before, so it was removed: enter the one from the new server. A list at any other address is kept.
 

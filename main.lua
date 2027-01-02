@@ -754,18 +754,17 @@ function Ctl:checkButton()
         if self.online:busy() then text, busy = _("Syncing…"), true; return end
         local now = self:now()
         -- Upright, without a list or the server's upright entry, there's nothing to get.
-        if battery_low() or Checks.paused(self.s.myday_checks, now, {}) or not (self.account.plan or self:wantPicture(now)) then return end
+        if battery_low() or not (self.account.plan or self:wantPicture(now)) then return end
         text = _("Sync")
     end)
     return text, busy
 end
 
+-- Not counted: the day's limit is only for the clock's own checks.
 function Ctl:checkNow()
     local text, busy = self:checkButton()
     if not text or busy then return end
     self:daySafe(function()
-        self.s.myday_checks = Checks.by_hand(self.s.myday_checks, self:now())
-        save_settings(self.s)
         self.by_hand, self.said = true, nil
         self.online:begin()
     end)
@@ -833,7 +832,7 @@ function Ctl:onlineText(now)
     if not self.online then return "no updates: Wi-Fi was off" end
     if self.said then return self.said end
     local st = self.s.myday_checks
-    if Checks.paused(st, now, {}) then return "no checks left today" end
+    if Checks.paused(st, now, {}) then return "next check tomorrow" end
     if type(st) ~= "table" or (tonumber(st.fails) or 0) < 3 then return nil end
     local what = self.account.plan and "list " or "screen "
     if not st.ok_at then return what .. "not updated" end
@@ -1890,7 +1889,7 @@ end
 
 local function paused_info()
     local why = paused()
-    if why == "limit" then return _("The clock won't check again today, to save battery. It starts again tomorrow.") end
+    if why == "limit" then return _("The clock won't check by itself again today, to save battery. It starts again tomorrow. You can still sync by hand.") end
     return why and T(_("Battery below %1 %, so the clock checks once a day. Charge the Kindle for more."), LOW_BATTERY) or nil
 end
 

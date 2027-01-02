@@ -266,8 +266,8 @@ end
 local function used(name, checks, battery)
     return run{ name = name, missed = true, start = at("12:20"), hours = 0.05, battery = battery, net = { plan = same, picture = picture }, settings = { myday_checks = { day = MON, checks = checks, last = at("12:10"), ok_at = at("12:10"), fails = 0 } } }
 end
-D = used("limit", 24); eq(D.when(function() return label(D, "Sync with TRMNL") end), "Sync with TRMNL (24 checks today, the limit)", "limit: the menu"); eq(D.ctl:onlineText(D.wall), "no checks left today", "limit: the strip")
-D = check_now("check now, at the limit", { plan = same }, true, nil, 24); eq(D.message:find("The clock won't check again today, to save battery.", 1, true) ~= nil, true, "limit: why: " .. D.message)
+D = used("limit", 24); eq(D.when(function() return label(D, "Sync with TRMNL") end), "Sync with TRMNL (24 checks today, the limit)", "limit: the menu"); eq(D.ctl:onlineText(D.wall), "next check tomorrow", "limit: the strip")
+D = check_now("check now, at the limit", { plan = same }, true, nil, 24); eq(D.message:find("The clock won't check by itself again today, to save battery.", 1, true) ~= nil, true, "limit: why: " .. D.message)
 D = used("low battery", 1, 12); eq(D.when(function() return label(D, "Sync with TRMNL") end), "Sync with TRMNL (battery low: once a day)", "low battery: the menu"); eq(D.ctl:onlineText(D.wall), nil, "low battery: the strip shows the battery already")
 D = used("neither", 5); eq(D.when(function() return label(D, "Sync with TRMNL") end), "Sync with TRMNL (last: 12:10)", "neither: as before"); eq(D.ctl:onlineText(D.wall), nil, "neither: the strip is quiet")
 -- tapped twice, and the clock started meanwhile
@@ -299,18 +299,25 @@ D = strip("strip: check now", {}, {
     { at("12:22"), function(x) x.ctl:showControls(); x.again = x.ctl:onlineText(x.wall) end } })
 eq(D.before, "Sync", "strip: offered"); eq(D.during, "Syncing… (busy)", "strip: says it runs"); eq(D.after, "Sync", "strip: offered again")
 eq(D.shown, true, "strip: stays open to say what came"); eq(D.said, "Updated 12:21", "strip: what came"); eq(D.later, false, "strip: then hides as usual"); eq(D.again, nil, "strip: not said again next time")
-eq(asked(D), "12:21 12:30", "strip: one check for two taps, and the planned one still comes"); eq(D.store.deskclock.myday_checks.checks, 3, "strip: both count toward the day's limit")
+eq(asked(D), "12:21 12:30", "strip: one check for two taps, and the planned one still comes"); eq(D.store.deskclock.myday_checks.checks, 2, "strip: only the planned one counts toward the day's limit")
 D = strip("strip: a slow check", { net = { plan = same, connect = 30 } }, { { at("12:21"), press }, { at("12:21:20"), function(x) x.shown, x.during = x.ctl:controlsVisible(), seen(x) end } })
 eq(D.shown, true, "slow: still open after 20 s"); eq(D.during, "Syncing… (busy)", "slow: still running")
 D = strip("strip: it fails", { net = {}, hours = 0.14 }, { { at("12:21"), press }, { at("12:21:22"), function(x) x.said = x.ctl:onlineText(x.wall) end } })
 eq(D.said, "Not updated", "fails: said"); eq(D.store.deskclock.myday_checks.fails, 0, "fails: not counted against the server"); eq(D.store.deskclock.myday_checks.again, nil, "fails: no second try")
-eq(D.store.deskclock.myday_checks.checks, 2, "fails: counts toward the day's limit")
+eq(D.store.deskclock.myday_checks.checks, 1, "fails: not counted toward the day's limit")
 -- at night, with the server off: the morning goes as if nobody had tapped
 local function night(name, events) return strip(name, { net = {}, start = at("06:40"), hours = 1.6, settings = { myday_checks = { day = SUN, checks = 3, last = at("06:00"), ok_at = at("06:00"), fails = 0 } } }, events) end
 local quiet, tapped = night("morning, untouched", {}), night("morning, tapped at 6:55", { { at("06:55"), press } })
 eq(asked(tapped), "06:55 06:55 06:55 " .. asked(quiet), "a tap in quiet hours moves no planned check"); eq(tapped.store.deskclock.myday_checks.fails, quiet.store.deskclock.myday_checks.fails, "nor the count of failures")
-D = strip("strip: at the limit", { settings = { myday_checks = { day = MON, checks = 24, last = at("12:10"), ok_at = at("12:10"), fails = 0 } } }, { { at("12:21"), function(x) open(x); x.before = seen(x); x.ctl:action("check"); x.said = x.ctl:onlineText(x.wall) end } })
-eq(D.before, "nil", "limit: no button"); eq(asked(D), "", "limit: nothing asked"); eq(D.said, "no checks left today", "limit: why")
+D = strip("strip: at the limit", { settings = { myday_checks = { day = MON, checks = 24, last = at("12:10"), ok_at = at("12:10"), fails = 0 } } }, { { at("12:21"), function(x) open(x); x.before, x.why = seen(x), x.ctl:onlineText(x.wall); x.ctl:action("check") end }, { at("12:21:08"), function(x) x.said = x.ctl:onlineText(x.wall) end } })
+eq(D.before, "Sync", "limit: still offered"); eq(D.why, "next check tomorrow", "limit: the clock's own are used up"); eq(asked(D), "12:21", "limit: by hand works, the planned 12:30 doesn't come"); eq(D.said, "Updated 12:21", "limit: what came"); eq(D.store.deskclock.myday_checks.checks, 24, "limit: not counted")
+-- many by hand take nothing from the planned ones, up to the last of the 24
+do
+    local taps = {}
+    for i = 0, 29 do taps[#taps + 1] = { at("12:20:20") + i * 15, press } end
+    D = strip("strip: 30 by hand", { settings = { myday_checks = { day = MON, checks = 23, last = at("12:10"), ok_at = at("12:10"), fails = 0 } } }, taps)
+    eq(#D.online, 31, "30 by hand: each one goes out"); eq(asked(D):sub(-5), "12:30", "30 by hand: and the planned one still comes"); eq(D.store.deskclock.myday_checks.checks, 24, "30 by hand: only that one counts")
+end
 D = strip("strip: low battery", { battery = 12 }, { { at("12:21"), function(x) open(x); x.before = seen(x); x.ctl:action("check") end } })
 eq(D.before, "nil", "low battery: no button"); eq(asked(D), "", "low battery: nothing asked")
 D = strip("strip: Wi-Fi was off", { wifi = 0 }, { { at("12:21"), function(x) open(x); x.before = seen(x); x.ctl:action("check") end } })
