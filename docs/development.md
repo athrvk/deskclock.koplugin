@@ -20,6 +20,7 @@ for t in test_*.lua; do TZ=UTC luajit $t; done   # all of them
 | `deskclock_faces_*.lua` | The Dials, Type and Ambient face families |
 | `deskclock_logic.lua` | Pure time, wake, timer, focus (pomodoro), word-clock and sunrise logic |
 | `deskclock_plan.lua`, `deskclock_planfile.lua`, `deskclock_day.lua` | What's next: checks the list, keeps the last good one, decides what to show |
+| `deskclock_topbar.lua` | The clock's icon in KOReader's top bar |
 | `deskclock_connect.lua`, `deskclock_pair.lua` | The TRMNL menu, and the steps of connecting |
 | `deskclock_net.lua`, `deskclock_online.lua`, `deskclock_checks.lua` | Going online: the requests, one check from start to finish, and when |
 | `deskclock_wifi.lua` | Asks the Kindle to connect again after deep sleep |

@@ -13,7 +13,7 @@
 
 **On a charger, turn on a charge limit:**
 1. Install the [Smart charge limit](https://github.com/athrvk/smartchargelimit.koplugin) plugin and turn it on: **Settings › Device › Smart charge limit › Charge limit** (pause at 80 %, resume at 40 %).
-2. For the lowest drain, also tick **Battery › Turn the frontlight off while running**.
+2. For the lowest drain, also tick **More › Turn the frontlight off while running**.
 3. Tap **Start desk clock**.
 
 **What happens next:**

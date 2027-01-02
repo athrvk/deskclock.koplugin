@@ -117,7 +117,9 @@ end
 for _, c in ipairs({ { "Sync with TRMNL", net = net }, { "Connect", connect = { setup = net.plan } } }) do
     local was
     local D = run(c[1], { net = c.net, connect = c.connect, online = true, at = { { START + 60, function(D)
-        for _, it in ipairs(D.menu()[3].sub_item_table) do if (it.text or it.text_func()) == c[1] then it.callback() end end
+        for _, top in ipairs(D.menu()) do if top.text_func and top.text_func():find("^TRMNL") then
+            for _, it in ipairs(top.sub_item_table) do if (it.text or it.text_func()) == c[1] then it.callback() end end
+        end end
     end }, { START + 63, function(D) was = D.child ~= nil; off.untick(D); left = D.child end } } })
     eq(was, true, c[1] .. ": it ran"); eq(left, nil, c[1] .. ": its download ended"); eq(D.open(D.dialog), false, c[1] .. ": no box left")
 end

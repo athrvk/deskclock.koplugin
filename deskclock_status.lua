@@ -17,7 +17,7 @@ Pure: files are read through `read(path)` -> text | nil.
 
 local M = {}
 
-M.VERSION = "1.17.0"   -- as in _meta.lua
+M.VERSION = "1.18.0"   -- as in _meta.lua
 local MAX_WHY = 80    -- bytes of a reason in the log line
 
 -- The version to tell a server, or nil. Some refuse the whole request unless it is

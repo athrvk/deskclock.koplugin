@@ -13,12 +13,16 @@
 | Power button, then a tap (while a reminder shows) | Dismisses the reminder |
 | Power button (as the lock screen) | Back to where you were, awake or asleep. A waiting reminder shows first; with a timer running, the controls show instead |
 
-The **Desk clock** menu:
+The **Desk clock** menu opens with the clock icon in KOReader's top bar, in the file browser and in a book:
+
+![The Desk clock menu](menu.png)
 
 - **Use as lock screen** (the clock instead of idle sleep, and on a power button press; about 4 % battery a day, the cover still gives a full sleep);
-- **TRMNL:** connecting, **Show TRMNL screen**, the quiet hours, and **Sync with TRMNL**;
-- **Look:** clock face (by family), font, date line, and the battery on the clock face (off by default, drawn to match each face);
+- **Clock face** (by family) and **Font**;
+- **Show the date** and **Show the battery** on the clock face (off by default, drawn to match each face);
+- **TRMNL:** connecting, **Show TRMNL screen**, **Show screens without the clock**, and **Sync with TRMNL** (on other devices, **What's next**);
 - **Weather and sun:** your location (for real sunrise and sunset), and the weather in °C or °F (for the Field Watch face);
-- **Battery:** frontlight off, and the charge limit (shows the Smart charge limit plugin's setting, or how to get it). Under **Advanced:** deep sleep and the battery log.
+- **Quiet at night:** the hours without the line, alerts or going online;
+- **More:** frontlight off, the charge limit (shows the Smart charge limit plugin's setting, or how to get it), deep sleep and the battery log. **Icon in the top bar** is there, too: with it off, the same menu is under KOReader's **Tools** (🛠).
 
 12- or 24-hour time follows KOReader's own setting (*Settings › Time and date › 12-hour clock*). Every face follows it: in 12-hour mode the faces show AM or PM, and in 24-hour mode the word faces say the hour the 24-hour way (*"fifteen oh seven"*, *"quarter to midnight"*). The Letter grid stays 12-hour, with *in the afternoon* lit up. The Quiet dial has no AM/PM.

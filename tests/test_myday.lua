@@ -303,8 +303,8 @@ do
     D = d{ name = "by hand, no face in the plan", start = at("20:40:20"), hours = 0.2, plan = plan(function(t) t.looks = { { from = "20:45", to = "20:50", face = "words" } } end), at = { { at("20:42:18"), "press" }, step("20:42:20") } }
     eq(face(D, "20:43:30"), "hand", "by hand: without a plan face"); eq(face(D, "20:45:30"), "words", "by hand: a window still changes it"); eq(face(D, "20:50:30"), "hand", "by hand: and yours comes back")
     -- picked in the menu while the clock is closed
-    local function pick(D) local look; for _, it in ipairs(D.menu()) do if it.text_func and it.text_func():find("^Look") then look = it.sub_item_table end end
-        for _, it in ipairs(look) do local t = it.text_func and it.text_func(); if t and t:find("Clock face", 1, true) then
+    local function pick(D)
+        for _, it in ipairs(D.menu()) do local t = it.text_func and it.text_func(); if t and t:find("Clock face", 1, true) then
         for _, f in ipairs(it.sub_item_table_func()[1].sub_item_table) do if f.text:find("Handwritten ", 1, true) then f.callback(); return end end end end end
     D = run{ name = "menu pick", plan = plan(look), start = at("12:00:10"), hours = 0.05, settings = { face = "bold" } }; eq(face(D, "12:01:30"), "serif", "menu: the plan's at first"); pick(D); eq(D.store.deskclock.face, "hand", "menu: picked")
     D = run{ name = "menu pick, later", plan = plan(look), start = at("20:40:10"), hours = 0.12, store = D.store }; eq(D.frames[1].face, "hand", "menu: the pick shows"); eq(face(D, "20:45:30"), "callig", "menu: until the plan names another")

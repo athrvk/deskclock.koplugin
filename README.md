@@ -52,7 +52,7 @@ Both work with TRMNL's service or your own server, such as [LaraPaper](https://g
 1. Download `deskclock.koplugin-vX.Y.Z.zip` from the [latest release](https://github.com/athrvk/deskclock.koplugin/releases/latest).
 2. Unzip it into `koreader/plugins/` on your device, so you get `koreader/plugins/deskclock.koplugin/`. If you download the repository instead (**Code › Download ZIP**), rename the folder from `deskclock.koplugin-main` to `deskclock.koplugin`.
 3. Restart KOReader.
-4. Open the **Tools** menu (🛠) › **Desk clock**, then tap **Start desk clock**.
+4. Open KOReader's menu, tap the **clock icon** in the top bar, then **Start desk clock**.
 
 The plugin is also tagged `koreader-plugin`, so you can find and install it with the community [AppStore plugin](https://github.com/omer-faruq/appstore.koplugin).
 
@@ -79,7 +79,7 @@ All controls and menus: [docs/using-it.md](docs/using-it.md).
 
 Portrait and landscape both work: the clock opens in whichever way KOReader is turned, and lays itself out again if you rotate while it's open.
 
-> **Note:** deep sleep goes around the Kindle's power manager, `powerd`. It worked reliably in testing, but treat it as experimental. If anything misbehaves, turn off *Battery › Advanced › Deep sleep between minutes* in the menu. A reboot, or holding power for about 40 s, always recovers the device.
+> **Note:** deep sleep goes around the Kindle's power manager, `powerd`. It worked reliably in testing, but treat it as experimental. If anything misbehaves, turn off *More › Deep sleep between minutes* in the menu. A reboot, or holding power for about 40 s, always recovers the device.
 
 **Tried it on another device?** Please [open an issue](https://github.com/athrvk/deskclock.koplugin/issues) and say how it went; it helps everyone. If you enjoy the clock, a star on the repo is much appreciated.
 

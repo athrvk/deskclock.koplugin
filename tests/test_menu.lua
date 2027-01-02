@@ -38,11 +38,10 @@ Start desk clock
 Use as lock screen [ ]
 ]]
 local LOOK = [[
-Look: Classic
-  Clock face: Classic
-  Font: face default
-  Show the date [ ]
-  Show the battery [ ]
+Clock face: Classic
+Font: face default
+Show the date [ ]
+Show the battery [ ]
 ]]
 local REST = [[
 Weather and sun
@@ -50,32 +49,37 @@ Weather and sun
   Location: not set (look up now)
   Show the weather [ ]
   Temperature in °F [ ]
-Battery
+Quiet at night: 0:00 to 7:00
+  From: 0:00
+  To: 7:00
+More
   Turn the frontlight off while running [ ]
   Charge limit: install Smart charge limit
-  Advanced
-    Deep sleep between minutes [x]
-    Keep a battery log [ ]
-    Clear battery log
+  Icon in the top bar [x]
+  Deep sleep between minutes [x]
+  Keep a battery log [ ]
+  Clear battery log
 ]]
-same(run{ name = "new", plan = false }, TOP .. [[
+same(run{ name = "new", plan = false }, TOP .. LOOK .. [[
 TRMNL: not connected
   Connect
   Show TRMNL screen [ ]
   Show screens without the clock [ ]
-  Quiet at night: 0:00 to 7:00
-    From: 0:00
-    To: 7:00
   Sync with TRMNL
   Advanced
     Type the API key
     Server: trmnl.com
     Plugin ID: none
     Upright screen: none
-]] .. LOOK .. REST, "a new Kindle")
--- TRMNL sits in the first section: the line under the section is its own now
-local top = run{ name = "sections", plan = false }.menu()
-eq(top[2].separator, nil, "first section: no line under sleeping"); eq(top[3].separator, true, "first section: ends after TRMNL")
+]] .. REST, "a new Kindle")
+-- the lines between the sections, and a page is enough (KOReader shows ten entries)
+local function lines(list) local t = {}; for _, it in ipairs(list) do if it.separator then t[#t + 1] = text(it) end end; return table.concat(t, "|") end
+local sections = run{ name = "sections", plan = false }; local top = sections.menu()
+eq(lines(top), "Use as lock screen|Show the battery", "the sections"); eq(#top, 10, "one page"); eq(lines(find(top, "More").sub_item_table), "Icon in the top bar", "More: what one rarely changes is under a line")
+-- the icon in the top bar: a switch (what it does: test_topbar.lua)
+local icon = find(find(top, "More").sub_item_table, "Icon in the top bar")
+icon.callback(); eq(icon.checked_func(), false, "the icon: off"); eq(sections.store.deskclock.top_icon, false, "the icon: kept"); eq(sections.message, "Next time you open the menu, Desk clock is under Tools.", "the icon: says where to")
+icon.callback(); eq(icon.checked_func(), true, "the icon: on again"); eq(sections.message, "Next time you open the menu, Desk clock has an icon in the top bar.", "the icon: says so")
 local whole = run{ name = "whole screens", plan = false }; local it = find(find(whole.menu(), "TRMNL").sub_item_table, "Show screens without")
 eq(it.checked_func(), false, "whole screens: off unless the user wants it"); it.callback(); eq(it.checked_func(), true, "whole screens: ticked"); eq(whole.store.deskclock.trmnl_whole, true, "whole screens: kept"); it.callback(); eq(whole.store.deskclock.trmnl_whole, nil, "whole screens: off again")
 local net = { plan = function() return plan() end }
@@ -132,8 +136,8 @@ local said = tapped("mistake, refused", { net = { plan = function() return plan(
 said = tapped("both files wrong", { first = function(x) local f = assert(io.open(x.dir .. "/deskclock-account.json", "wb")); f:write("{}"); f:close() end }); eq(said:find("lunch", 1, true) ~= nil and said:find("account file", 1, true) ~= nil, true, "both files wrong: both said: " .. said)
 -- not a Kindle: no TRMNL, just the list
 D = run{ name = "not a Kindle", not_kindle = true, plan = plan() }
-eq(find(D.menu(), "TRMNL"), nil, "not a Kindle: no TRMNL"); eq(text(D.menu()[3]):find("What's next", 1, true), 1, "not a Kindle: the list in the first section"); eq(D.menu()[3].separator, true, "not a Kindle: the section ends there"); t = find(D.menu(), "What's next"); eq(text(t), "What's next: 6 items", "not a Kindle: the list"); eq(table.concat(tree(t.sub_item_table), "|"), "Quiet at night: 0:00 to 7:00|  From: 0:00|  To: 7:00|About your list", "not a Kindle: its entries")
-t.sub_item_table[2].callback(); eq(D.message:find(D.dir .. "/deskclock-plan.json", 1, true) ~= nil, true, "not a Kindle: says where the file is")
+eq(find(D.menu(), "TRMNL"), nil, "not a Kindle: no TRMNL"); eq(text(D.menu()[7]):find("What's next", 1, true), 1, "not a Kindle: the list in TRMNL's place"); t = find(D.menu(), "What's next"); eq(text(t), "What's next: 6 items", "not a Kindle: the list"); eq(table.concat(tree(t.sub_item_table), "|"), "About your list", "not a Kindle: its entries")
+t.sub_item_table[1].callback(); eq(D.message:find(D.dir .. "/deskclock-plan.json", 1, true) ~= nil, true, "not a Kindle: says where the file is")
 
 -- a clock started by hand: only a Kindle keeps a timer for it (to say it is in use)
 for _, c in ipairs({ { "a Kindle", false, 1 }, { "not a Kindle", true, 0 } }) do

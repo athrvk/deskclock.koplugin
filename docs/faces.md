@@ -34,6 +34,6 @@ Switch faces with `‹ face ›` on screen, or pick one from the menu. Every fac
 
 Want your own look? Any font from KOReader's font list can replace a face's font. The menus show each face and font in its own typeface. You can also add a small date line, and the battery.
 
-**The battery** (*Look › Show the battery*, off by default) is drawn to match each face and follows the font you pick:
+**The battery** (*Show the battery* in the menu, off by default) is drawn to match each face and follows the font you pick:
 
 ![Every face with the battery](faces-battery.png)

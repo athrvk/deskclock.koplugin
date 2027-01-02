@@ -37,6 +37,7 @@ local Reading = require("deskclock_reading")
 local Weather = require("deskclock_weather")
 local Battery = require("deskclock_battery")
 local ClockScreen = require("deskclock_screen")
+local Topbar = require("deskclock_topbar")
 
 local IS_KINDLE = Device:isKindle()
 local SETTINGS_KEY = "deskclock"
@@ -65,6 +66,7 @@ local DEFAULTS = {
     face = "classic",         -- clock face id (see deskclock_screen FACES)
     show_date = false,        -- small date line under the time
     show_battery = false,     -- the battery on the face, drawn to match it
+    top_icon = true,          -- an icon in KOReader's top bar opens the menu; off: it is under Tools
     battery_log = false,      -- append a battery line to BATTERY_LOG every 10 min (kept 30 days)
     -- charge_limit / charge_stop / charge_resume: the 1.3.0 charge limit. No
     -- longer used here (no default written), but kept in saved settings: the
@@ -1727,6 +1729,10 @@ local function hook_power_button()
     end
 end
 
+local function top_icon()
+    return Topbar.icon_name(Topbar.DIR, lfs.currentdir(), function(path) return lfs.attributes(path, "mode") == "file" end)
+end
+
 function DeskClock:init()
     hook_power_button()
     -- An earlier run that crashed may have left the light blinking or apps paused,
@@ -1750,6 +1756,7 @@ function DeskClock:init()
         end
     end
     self.ui.menu:registerToMainMenu(self)
+    Topbar.attach(self.ui.menu, function() return settings().top_icon and not switched_off() end, top_icon)
     -- Idle clock: hear every input event (registerWidget also unhooks us on close).
     self.idle_task = function() self:idleCheck() end
     UIManager.event_hook:registerWidget("InputEvent", self)
@@ -2054,8 +2061,8 @@ local function check_now(touchmenu_instance)
     with_wifi(function() check_online(account, touchmenu_instance) end, list_mistake(not account.plan))
 end
 
--- The last entry of the menu's first section: a line under it.
-local function first_section(item)
+-- The last entry of a section of the menu: a line under it.
+local function section_end(item)
     item.separator = true
     return item
 end
@@ -2077,7 +2084,7 @@ function DeskClock:addToMainMenu(menu_items)
                     end)
                 end,
             },
-            {
+            section_end({
                 text = _("Use as lock screen"),
                 help_text = IS_KINDLE
                     and _("The desk clock takes the place of the screensaver: when KOReader would go to sleep because you stopped using it, and when you press the power button.\n\nPress the power button again to go straight back to where you were. While a timer runs, the clock stays.\n\nIt uses a little battery, about 4 % a day. The cover still puts the Kindle fully to sleep. Skipped while Keep-alive is on or Deep sleep is off.")
@@ -2090,11 +2097,92 @@ function DeskClock:addToMainMenu(menu_items)
                     Idle.last = os.time()
                     self:scheduleIdle()
                 end,
+            }),
+            {
+                text_func = function()
+                    local f = ClockScreen.FACE_BY_ID[settings().face] or ClockScreen.FACES[1]
+                    return _("Clock face") .. ": " .. f.name
+                end,
+                help_text = _("25 faces in four families. Each entry is shown in the face's own font. You can also switch faces on the clock itself with ‹ face ›."),
+                -- One submenu per family (Digits, Dials, Type, Ambient).
+                sub_item_table_func = function()
+                    local items, by_family = {}, {}
+                    for _, f in ipairs(ClockScreen.FACES) do
+                        local fam = f.family or "Digits"
+                        if not by_family[fam] then
+                            by_family[fam] = {}
+                            local list = by_family[fam]
+                            items[#items + 1] = {
+                                text_func = function()
+                                    local cur = ClockScreen.FACE_BY_ID[settings().face]
+                                    return fam .. ((cur and cur.family == fam) and "  ✓" or "")
+                                end,
+                                sub_item_table = list,
+                            }
+                        end
+                        local list = by_family[fam]
+                        list[#list + 1] = {
+                            text = f.name .. "   21:45",
+                            -- draw this entry in the face's own font
+                            font_func = function(size) return ClockScreen.menuFaceFor(f, size) end,
+                            radio = true,
+                            checked_func = function() return settings().face == f.id end,
+                            callback = function()
+                                local s = settings()
+                                s.face = f.id
+                                local ok, pf = pcall(read_plan)
+                                s.face_hold = ok and pf.plan and "?" or nil
+                                save_settings(s)
+                            end,
+                        }
+                    end
+                    return items
+                end,
             },
-            first_section(IS_KINDLE and connect:menu{
+            {
+                text_func = function()
+                    local p = settings().font_path
+                    local f = p and io.open(p, "rb")
+                    if f then f:close() else p = nil end
+                    return _("Font") .. ": " .. (p and p:match("([^/]+)$") or _("face default"))
+                end,
+                help_text = _("Each face comes with its own font. Pick another font here to use it on every face instead (each entry is shown in its own font)."),
+                sub_item_table_func = function()
+                    local items = { {
+                        text = _("Face default"),
+                        radio = true,
+                        checked_func = function() return settings().font_path == nil end,
+                        callback = function() local s = settings(); s.font_path = nil; save_settings(s) end,
+                        separator = true,
+                    } }
+                    local ok, FontList = pcall(require, "fontlist")
+                    local list = ok and FontList:getFontList() or {}
+                    local seen = {}
+                    for _, path in ipairs(list) do
+                        local base = path:match("([^/]+)$") or path
+                        if not seen[base] and base:lower():match("%.[ot]t[fc]$") then
+                            seen[base] = true
+                            items[#items + 1] = {
+                                text = base:gsub("%.[^.]+$", "") .. "   21:45",
+                                -- draw this entry in the font itself
+                                font_func = function(size) return ClockScreen.menuFaceForPath(path, size) end,
+                                radio = true,
+                                checked_func = function() return settings().font_path == path end,
+                                callback = function() local s = settings(); s.font_path = path; save_settings(s) end,
+                            }
+                        end
+                    end
+                    return items
+                end,
+            },
+            toggle_item(_("Show the date"), "show_date",
+                _("Show the day and date with the time. (On the 12-hour clock, AM or PM is always shown.)")),
+            section_end(toggle_item(_("Show the battery"), "show_battery",
+                _("Show how full the battery is, drawn to match each face. A lightning bolt means it is charging."))),
+            IS_KINDLE and connect:menu{
                 title = trmnl_text,
                 screen = screen_item(),
-                more = { whole_item(), quiet_item(), {
+                more = { whole_item(), {
                     text_func = check_text,
                     help_text = _("Gets your TRMNL screen and what's next from the server now, and says what came. While it runs, the clock does that by itself, if Wi-Fi was on when you started it."),
                     keep_menu_open = true,
@@ -2103,100 +2191,11 @@ function DeskClock:addToMainMenu(menu_items)
             } or {
                 text_func = list_text,
                 help_text = _("The next thing in your day, in one line under the clock face, and reminders. They come from a small file."),
-                sub_item_table = { quiet_item(), {
+                sub_item_table = { {
                     text = _("About your list"),
                     keep_menu_open = true,
                     callback = function() say(list_info()) end,
                 } },
-            }),
-            {
-                text_func = function()
-                    local f = ClockScreen.FACE_BY_ID[settings().face] or ClockScreen.FACES[1]
-                    return _("Look") .. ": " .. f.name
-                end,
-                sub_item_table = {
-                    {
-                        text_func = function()
-                            local f = ClockScreen.FACE_BY_ID[settings().face] or ClockScreen.FACES[1]
-                            return _("Clock face") .. ": " .. f.name
-                        end,
-                        help_text = _("25 faces in four families. Each entry is shown in the face's own font. You can also switch faces on the clock itself with ‹ face ›."),
-                        -- One submenu per family (Digits, Dials, Type, Ambient).
-                        sub_item_table_func = function()
-                            local items, by_family = {}, {}
-                            for _, f in ipairs(ClockScreen.FACES) do
-                                local fam = f.family or "Digits"
-                                if not by_family[fam] then
-                                    by_family[fam] = {}
-                                    local list = by_family[fam]
-                                    items[#items + 1] = {
-                                        text_func = function()
-                                            local cur = ClockScreen.FACE_BY_ID[settings().face]
-                                            return fam .. ((cur and cur.family == fam) and "  ✓" or "")
-                                        end,
-                                        sub_item_table = list,
-                                    }
-                                end
-                                local list = by_family[fam]
-                                list[#list + 1] = {
-                                    text = f.name .. "   21:45",
-                                    -- draw this entry in the face's own font
-                                    font_func = function(size) return ClockScreen.menuFaceFor(f, size) end,
-                                    radio = true,
-                                    checked_func = function() return settings().face == f.id end,
-                                    callback = function()
-                                        local s = settings()
-                                        s.face = f.id
-                                        local ok, pf = pcall(read_plan)
-                                        s.face_hold = ok and pf.plan and "?" or nil
-                                        save_settings(s)
-                                    end,
-                                }
-                            end
-                            return items
-                        end,
-                    },
-                    {
-                        text_func = function()
-                            local p = settings().font_path
-                            local f = p and io.open(p, "rb")
-                            if f then f:close() else p = nil end
-                            return _("Font") .. ": " .. (p and p:match("([^/]+)$") or _("face default"))
-                        end,
-                        help_text = _("Each face comes with its own font. Pick another font here to use it on every face instead (each entry is shown in its own font)."),
-                        sub_item_table_func = function()
-                            local items = { {
-                                text = _("Face default"),
-                                radio = true,
-                                checked_func = function() return settings().font_path == nil end,
-                                callback = function() local s = settings(); s.font_path = nil; save_settings(s) end,
-                                separator = true,
-                            } }
-                            local ok, FontList = pcall(require, "fontlist")
-                            local list = ok and FontList:getFontList() or {}
-                            local seen = {}
-                            for _, path in ipairs(list) do
-                                local base = path:match("([^/]+)$") or path
-                                if not seen[base] and base:lower():match("%.[ot]t[fc]$") then
-                                    seen[base] = true
-                                    items[#items + 1] = {
-                                        text = base:gsub("%.[^.]+$", "") .. "   21:45",
-                                        -- draw this entry in the font itself
-                                        font_func = function(size) return ClockScreen.menuFaceForPath(path, size) end,
-                                        radio = true,
-                                        checked_func = function() return settings().font_path == path end,
-                                        callback = function() local s = settings(); s.font_path = path; save_settings(s) end,
-                                    }
-                                end
-                            end
-                            return items
-                        end,
-                    },
-                    toggle_item(_("Show the date"), "show_date",
-                        _("Show the day and date with the time. (On the 12-hour clock, AM or PM is always shown.)")),
-                    toggle_item(_("Show the battery"), "show_battery",
-                        _("Show how full the battery is, drawn to match each face. A lightning bolt means it is charging.")),
-                },
             },
             {
                 text = _("Weather and sun"),
@@ -2256,9 +2255,10 @@ function DeskClock:addToMainMenu(menu_items)
                     toggle_item(_("Temperature in °F"), "fahrenheit"),
                 },
             },
+            quiet_item(),
             {
-                text = _("Battery"),
-                help_text = _("How the clock saves battery while it runs. The defaults are the measured best; you rarely need to change them."),
+                text = _("More"),
+                help_text = _("How the clock saves battery while it runs, and the icon in the top bar. The defaults are the measured best; you rarely need to change them."),
                 sub_item_table = {
                     toggle_item(_("Turn the frontlight off while running"), "frontlight_off",
                         _("The frontlight is switched off while the clock runs and restored when you exit. The light uses a lot of battery.")),
@@ -2284,30 +2284,38 @@ function DeskClock:addToMainMenu(menu_items)
                             UIManager:show(InfoMessage:new{ text = text })
                         end,
                     },
+                    section_end({
+                        text = _("Icon in the top bar"),
+                        help_text = _("Opens this menu with one tap. Without the icon, Desk clock is under Tools."),
+                        checked_func = function() return settings().top_icon end,
+                        callback = function()
+                            local s = settings()
+                            s.top_icon = not s.top_icon
+                            save_settings(s)
+                            Topbar.update(self.ui.menu)
+                            say(s.top_icon and _("Next time you open the menu, Desk clock has an icon in the top bar.")
+                                or _("Next time you open the menu, Desk clock is under Tools."))
+                        end,
+                    }),
+                    toggle_item(_("Deep sleep between minutes"), "deep_sleep",
+                        _("Between minute updates the Kindle deep-sleeps and wakes itself on a timer. This is what makes the clock last weeks on one charge.\n\nWhile it sleeps, touch doesn't work: press the power button first. When off, the clock stays awake: touch always works, but it uses much more battery. Only turn it off if something misbehaves.")),
+                    toggle_item(_("Keep a battery log"), "battery_log",
+                        _("While the clock runs, every 10 minutes add a line with the battery level and how often the clock slept and woke to /mnt/us/deskclock-battery.csv. Rows older than 30 days are removed when the clock starts.")),
                     {
-                        text = _("Advanced"),
-                        sub_item_table = {
-                            toggle_item(_("Deep sleep between minutes"), "deep_sleep",
-                                _("Between minute updates the Kindle deep-sleeps and wakes itself on a timer. This is what makes the clock last weeks on one charge.\n\nWhile it sleeps, touch doesn't work: press the power button first. When off, the clock stays awake: touch always works, but it uses much more battery. Only turn it off if something misbehaves.")),
-                            toggle_item(_("Keep a battery log"), "battery_log",
-                                _("While the clock runs, every 10 minutes add a line with the battery level and how often the clock slept and woke to /mnt/us/deskclock-battery.csv. Rows older than 30 days are removed when the clock starts.")),
-                            {
-                                text = _("Clear battery log"),
-                                enabled_func = function() return lfs.attributes(BATTERY_LOG, "mode") == "file" end,
-                                keep_menu_open = true,
-                                callback = function(touchmenu_instance)
-                                    local ConfirmBox = require("ui/widget/confirmbox")
-                                    UIManager:show(ConfirmBox:new{
-                                        text = _("Delete the battery log?\n\n/mnt/us/deskclock-battery.csv\n\nThis can't be undone."),
-                                        ok_text = _("Delete"),
-                                        ok_callback = function()
-                                            os.remove(BATTERY_LOG)
-                                            if touchmenu_instance then touchmenu_instance:updateItems() end
-                                        end,
-                                    })
+                        text = _("Clear battery log"),
+                        enabled_func = function() return lfs.attributes(BATTERY_LOG, "mode") == "file" end,
+                        keep_menu_open = true,
+                        callback = function(touchmenu_instance)
+                            local ConfirmBox = require("ui/widget/confirmbox")
+                            UIManager:show(ConfirmBox:new{
+                                text = _("Delete the battery log?\n\n/mnt/us/deskclock-battery.csv\n\nThis can't be undone."),
+                                ok_text = _("Delete"),
+                                ok_callback = function()
+                                    os.remove(BATTERY_LOG)
+                                    if touchmenu_instance then touchmenu_instance:updateItems() end
                                 end,
-                            },
-                        },
+                            })
+                        end,
                     },
                 },
             },
@@ -2325,6 +2333,7 @@ function DeskClock:onRestart() connect:drop(); Ctl:quit() end
 -- because no clock starts any more.
 function DeskClock:stopPlugin()
     stopped = true
+    Topbar.update(self.ui.menu)
     Ctl:stop()
     connect:drop()
     drop_check()

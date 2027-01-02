@@ -30,7 +30,7 @@
 - **The face makes no clear difference.** In hours without a check, black Chalkboard drew 2.7 mA in one week and 3.0 mA in another; white Typewriter drew 2.7 mA.
 - **Failing checks cost battery, too.** So after four failures in a row the clock leaves about 3 hours between them, until one works.
 
-**Measure your own:** turn on **Battery › Advanced › Keep a battery log** (off by default). While the clock runs, it writes a CSV row to `/mnt/us/deskclock-battery.csv` every 10 minutes. Rows older than 30 days are removed when the clock starts, and **Clear battery log** deletes the file. The columns are:
+**Measure your own:** turn on **More › Keep a battery log** (off by default). While the clock runs, it writes a CSV row to `/mnt/us/deskclock-battery.csv` every 10 minutes. Rows older than 30 days are removed when the clock starts, and **Clear battery log** deletes the file. The columns are:
 - battery %, charge, current, voltage and temperature;
 - the PMIC coulomb counter;
 - wakes, early wakes and failed suspends;
