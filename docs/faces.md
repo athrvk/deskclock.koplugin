@@ -21,6 +21,8 @@ Switch faces with `‹ face ›` on screen, or pick one from the menu. Every fac
 | Bold Corners | Inter Black | hours top-left, minutes bottom-right |
 | Words | Dancing Script | *"eleven / forty / seven"*, one calm size all day |
 
+![Classic, and Classic Big beside it](classic-big.png)
+
 ![Classic Stacked and the aligned faces](faces-aligned.png)
 
 ![Word clock](words-preview.png)
